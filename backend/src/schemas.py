@@ -264,6 +264,21 @@ class MemoryReviewResponse(BaseModel):
     items: list[MemoryReviewItemResponse] = Field(default_factory=list)
 
 
+class MemoryReviewDecisionRequest(BaseModel):
+    reviewer_note: str = ""
+
+
+class MemoryReviewDecisionResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = False
+    id: str
+    previous_status: str = ""
+    new_status: str = ""
+    audit_event_id: str = ""
+    redacted_summary: str = ""
+    reason: str = ""
+
+
 class ActionReviewApprovalItemResponse(BaseModel):
     id: str
     created_at: str = ""

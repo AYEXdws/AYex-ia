@@ -25,6 +25,7 @@ export default function StatusPanel({
   projects,
   grants,
   selectedProjectId,
+  onMemoryReviewDecision,
   onLogout
 }) {
   const { model = '-', latency = '-', mode = '-', source = '-', ready = false } = status;
@@ -129,7 +130,11 @@ export default function StatusPanel({
       </Panel>
 
       <Panel title="MEMORY REVIEW">
-        <MemoryReviewPanel memoryReview={memoryReview} operatorPending={operator.memory_review_pending_count} />
+        <MemoryReviewPanel
+          memoryReview={memoryReview}
+          operatorPending={operator.memory_review_pending_count}
+          onDecision={onMemoryReviewDecision}
+        />
       </Panel>
 
       <Panel title="ACTION REVIEW">
@@ -365,7 +370,7 @@ function InsightCard({ card }) {
   );
 }
 
-function MemoryReviewPanel({ memoryReview, operatorPending }) {
+function MemoryReviewPanel({ memoryReview, operatorPending, onDecision }) {
   const items = Array.isArray(memoryReview?.items) ? memoryReview.items.slice(0, 5) : [];
   const pending = memoryReview?.total_pending ?? operatorPending ?? 0;
   const loaded = Boolean(memoryReview);
@@ -387,7 +392,7 @@ function MemoryReviewPanel({ memoryReview, operatorPending }) {
       {items.length ? (
         <div className="space-y-2">
           {items.map((item) => (
-            <MemoryReviewItem key={item.id} item={item} />
+            <MemoryReviewItem key={item.id} item={item} onDecision={onDecision} />
           ))}
         </div>
       ) : (
@@ -397,7 +402,8 @@ function MemoryReviewPanel({ memoryReview, operatorPending }) {
   );
 }
 
-function MemoryReviewItem({ item }) {
+function MemoryReviewItem({ item, onDecision }) {
+  const canDecide = item.status === 'pending_review' && typeof onDecision === 'function';
   return (
     <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
@@ -419,6 +425,24 @@ function MemoryReviewItem({ item }) {
       <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
         {item.reason || 'review_required_candidate'}
       </div>
+      {canDecide ? (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onDecision(item.id, 'approve')}
+            className="rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--accent-strong)] transition-colors hover:border-[var(--line-strong)]"
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            onClick={() => onDecision(item.id, 'reject')}
+            className="rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
+          >
+            Reject
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

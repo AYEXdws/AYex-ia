@@ -183,6 +183,23 @@ export default function SystemPage() {
     }
   }
 
+  const handleMemoryReviewDecision = useCallback(
+    async (itemId, decision) => {
+      if (!itemId || !decision) return;
+      try {
+        await fetchAuthed(`/memory/review/${encodeURIComponent(itemId)}/${decision}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reviewer_note: '' })
+        });
+        await loadSurface();
+      } catch (err) {
+        setStatus((prev) => ({ ...prev, source: `memory_review_error:${err.message}` }));
+      }
+    },
+    [fetchAuthed, loadSurface]
+  );
+
   const activeProject = projects.find((item) => item.id === selectedProjectId) || projects[0] || null;
   const latestDecision = Array.isArray(selfOverview?.recent_decisions) ? selfOverview.recent_decisions[0] : null;
 
@@ -295,6 +312,7 @@ export default function SystemPage() {
                 projects={projects}
                 grants={grants}
                 selectedProjectId={selectedProjectId}
+                onMemoryReviewDecision={handleMemoryReviewDecision}
                 onLogout={logout}
               />
             </section>

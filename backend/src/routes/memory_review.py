@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+import json
 import re
+import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 
 from backend.src.context_engine.review_queue import (
     MemoryReviewStatus,
     memory_review_queue_path,
     read_memory_review_queue_items,
+    update_memory_review_queue_item_status,
 )
-from backend.src.schemas import MemoryReviewItemResponse, MemoryReviewResponse
+from backend.src.schemas import MemoryReviewDecisionRequest, MemoryReviewDecisionResponse, MemoryReviewItemResponse, MemoryReviewResponse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MAX_ITEMS = 10
 MAX_SUMMARY_CHARS = 120
 MAX_REASON_CHARS = 140
+MEMORY_REVIEW_AUDIT_PATH = PROJECT_ROOT / ".ayex" / "memory_review_audit.jsonl"
 
 router = APIRouter()
 
@@ -35,6 +40,91 @@ def memory_review() -> MemoryReviewResponse:
         total_pending=len(pending),
         items=[_safe_item(item) for item in pending[:MAX_ITEMS]],
     )
+
+
+@router.post("/memory/review/{item_id}/approve", response_model=MemoryReviewDecisionResponse)
+def approve_memory_review_item(
+    item_id: str,
+    request: Request,
+    payload: MemoryReviewDecisionRequest | None = None,
+) -> MemoryReviewDecisionResponse:
+    return _decide_memory_review_item(
+        item_id=item_id,
+        new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
+        payload=payload,
+        request=request,
+    )
+
+
+@router.post("/memory/review/{item_id}/reject", response_model=MemoryReviewDecisionResponse)
+def reject_memory_review_item(
+    item_id: str,
+    request: Request,
+    payload: MemoryReviewDecisionRequest | None = None,
+) -> MemoryReviewDecisionResponse:
+    return _decide_memory_review_item(
+        item_id=item_id,
+        new_status=MemoryReviewStatus.REJECTED,
+        payload=payload,
+        request=request,
+    )
+
+
+def _decide_memory_review_item(
+    *,
+    item_id: str,
+    new_status: MemoryReviewStatus,
+    payload: MemoryReviewDecisionRequest | None,
+    request: Request,
+) -> MemoryReviewDecisionResponse:
+    previous, updated, reason = update_memory_review_queue_item_status(
+        memory_review_queue_path(PROJECT_ROOT),
+        review_item_id=item_id,
+        new_status=new_status,
+        reviewer_note=(payload.reviewer_note if payload else ""),
+    )
+    if not previous or not updated:
+        raise HTTPException(status_code=404 if reason == "memory_review_item_not_found" else 409, detail=reason)
+
+    audit_event_id = _append_memory_review_audit_event(
+        previous=previous,
+        updated=updated,
+        user_id=str(getattr(getattr(request, "state", None), "user_id", "ayex")),
+        decision=new_status.value,
+        reason=reason or "memory_review_decision_recorded",
+    )
+    safe = _safe_item(updated)
+    return MemoryReviewDecisionResponse(
+        ok=True,
+        read_only=False,
+        id=safe.id,
+        previous_status=previous.review_status.value,
+        new_status=updated.review_status.value,
+        audit_event_id=audit_event_id,
+        redacted_summary=safe.redacted_summary,
+        reason=safe.reason,
+    )
+
+
+def _append_memory_review_audit_event(*, previous, updated, user_id: str, decision: str, reason: str) -> str:
+    event_id = f"memreview_audit_{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(4)}"
+    event = {
+        "event_id": event_id,
+        "created_at": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "user_id": _redact_sensitive_text(user_id),
+        "review_item_id": updated.review_item_id,
+        "candidate_id": updated.candidate_id,
+        "candidate_type": updated.candidate_type.value,
+        "decision": decision,
+        "previous_status": previous.review_status.value,
+        "new_status": updated.review_status.value,
+        "reason": _redact_sensitive_text(reason),
+        "redaction": "raw_evidence_not_recorded",
+    }
+    MEMORY_REVIEW_AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with MEMORY_REVIEW_AUDIT_PATH.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+    return event_id
 
 
 def _safe_item(item) -> MemoryReviewItemResponse:

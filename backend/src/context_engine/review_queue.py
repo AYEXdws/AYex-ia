@@ -139,6 +139,45 @@ def append_memory_review_queue_item(path: str | Path, item: MemoryReviewQueueIte
         handle.write(json.dumps(validated.model_dump(mode="json"), ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def write_memory_review_queue_items(path: str | Path, items: list[MemoryReviewQueueItem]) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps(validate_memory_review_queue_item(item).model_dump(mode="json"), ensure_ascii=False, sort_keys=True)
+        for item in items
+    ]
+    target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def update_memory_review_queue_item_status(
+    path: str | Path,
+    *,
+    review_item_id: str,
+    new_status: MemoryReviewStatus,
+    reviewer_note: str = "",
+    reviewed_at: str | None = None,
+) -> tuple[MemoryReviewQueueItem | None, MemoryReviewQueueItem | None, str]:
+    items, malformed, _exists = read_memory_review_queue_items(path)
+    if malformed:
+        return None, None, "memory_review_queue_has_malformed_rows"
+    for index, item in enumerate(items):
+        if item.review_item_id != review_item_id:
+            continue
+        if item.review_status != MemoryReviewStatus.PENDING_REVIEW:
+            return item, item, "memory_review_item_not_pending"
+        updated = item.model_copy(
+            update={
+                "review_status": new_status,
+                "reviewer_note": _safe_text(reviewer_note) if reviewer_note else None,
+                "reviewed_at": reviewed_at or _utc_now(),
+            }
+        )
+        items[index] = validate_memory_review_queue_item(updated)
+        write_memory_review_queue_items(path, items)
+        return item, items[index], ""
+    return None, None, "memory_review_item_not_found"
+
+
 def enqueue_memory_review_candidates(
     candidates: list[MemoryCandidate],
     *,
