@@ -457,6 +457,31 @@ class ProposalOnlyPatchSystemPlanResponse(BaseModel):
     recommended_next_step: str = ""
 
 
+class ProposalPreviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    status: str = ""
+    proposal_id: str = ""
+    title: str = ""
+    intent: str = ""
+    why_now: str = ""
+    affected_files: list[str] = Field(default_factory=list)
+    risk_level: str = "unknown"
+    proposed_change_summary: str = ""
+    verification_plan: list[str] = Field(default_factory=list)
+    approval_required: bool = True
+    write_enabled: bool = False
+    apply_enabled: bool = False
+    patch_proposal_enabled: bool = False
+    readiness_label: str = ""
+    readiness_reasons: list[str] = Field(default_factory=list)
+    blocked_by: list[str] = Field(default_factory=list)
+    safety_boundaries: list[str] = Field(default_factory=list)
+    evidence: Dict[str, Any] = Field(default_factory=dict)
+    next_step: str = ""
+
+
 class NextFivePhasePlanResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

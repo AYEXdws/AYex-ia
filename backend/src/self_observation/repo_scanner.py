@@ -611,7 +611,84 @@ def build_proposal_only_patch_system_plan(project_root: str | Path) -> dict[str,
             "changed_entries": (repo.get("git") or {}).get("changed_count", 0),
             "working_tree_state": (repo.get("git") or {}).get("working_tree_state", "unknown"),
         },
-        "recommended_next_step": "Build a proposal preview endpoint before enabling any proposal write command from the UI.",
+        "recommended_next_step": "Use proposal preview to review one recommended change before enabling any proposal write command from the UI.",
+    }
+
+
+def build_proposal_preview(project_root: str | Path) -> dict[str, Any]:
+    repo = build_repo_map(project_root)
+    architect = build_architect_review(project_root)
+    stabilization = build_stabilization_check(project_root)
+    patch_plan = build_proposal_only_patch_system_plan(project_root)
+    changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
+    preview = {
+        "proposal_id": "proposal-preview-bridge-v0",
+        "title": "Proposal Preview Bridge v0",
+        "intent": "make_next_self_improvement_visible_before_any_write",
+        "why_now": (
+            "AYEX-IA can already observe its repo and plan agentic phases. "
+            "The missing bridge is a human-readable proposal preview that turns that understanding into one reviewable next change without writing a patch."
+        ),
+        "affected_files": [
+            "backend/src/self_observation/repo_scanner.py",
+            "backend/src/routes/self_observation.py",
+            "backend/src/schemas.py",
+            "frontend/src/pages/SystemPage.jsx",
+            "frontend/src/components/StatusPanel.jsx",
+            "backend/tests/test_self_observation_repo_scanner.py",
+        ],
+        "risk_level": "medium" if changed_count else "low",
+        "proposed_change_summary": (
+            "Add a read-only proposal preview layer that selects the next recommended self-improvement, explains its purpose, "
+            "shows affected files and verification plan, and keeps patch writing/apply disabled."
+        ),
+        "verification_plan": [
+            "python3 -m compileall -q backend/src",
+            "PYTHONPATH=. .venv/bin/python -m pytest backend/tests/test_self_observation_repo_scanner.py backend/tests/test_chat_route.py -q",
+            "npm --prefix frontend run build",
+            "git diff --check -- backend/src/self_observation/repo_scanner.py backend/src/routes/self_observation.py backend/src/schemas.py frontend/src/pages/SystemPage.jsx frontend/src/components/StatusPanel.jsx backend/tests/test_self_observation_repo_scanner.py",
+        ],
+        "approval_required": True,
+        "write_enabled": False,
+        "apply_enabled": False,
+        "patch_proposal_enabled": False,
+    }
+    blocked_by = [
+        "Human review is required before converting this preview into a patch proposal.",
+        "Patch proposal writing remains a separate future phase.",
+        "Patch apply remains approval-gated and disabled from this preview.",
+    ]
+    if changed_count:
+        blocked_by.append(f"Worktree has {changed_count} changed entries; keep the implementation scoped and commit cleanly.")
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_16_proposal_preview_bridge_v0",
+        "status": "preview_only_ready",
+        **preview,
+        "readiness_label": "Ready for review, not ready for automatic write.",
+        "readiness_reasons": [
+            f"Architect layer: {architect.get('architecture_label', 'unknown')}",
+            f"Stabilization verdict: {stabilization.get('verdict', 'unknown')}",
+            f"Patch core status: {patch_plan.get('status', 'unknown')}",
+            "The preview uses safe metadata and fixed affected-file boundaries.",
+        ],
+        "blocked_by": blocked_by,
+        "safety_boundaries": [
+            "No patch proposal file is written.",
+            "No patch content or diff is returned.",
+            "No .env or raw .ayex runtime payload is read or shown.",
+            "No apply, restore, delete, commit, or push action is exposed.",
+            "The next write-capable step must be a separate approval-gated phase.",
+        ],
+        "evidence": {
+            "branch": (repo.get("git") or {}).get("branch", ""),
+            "working_tree_state": (repo.get("git") or {}).get("working_tree_state", "unknown"),
+            "changed_entries": changed_count,
+            "architect_weakest_layer": architect.get("weakest_layer", ""),
+            "existing_patch_surfaces": list(patch_plan.get("existing_surfaces") or []),
+        },
+        "next_step": "After this preview is reviewed, build a controlled patch proposal writer that only writes after explicit user approval.",
     }
 
 

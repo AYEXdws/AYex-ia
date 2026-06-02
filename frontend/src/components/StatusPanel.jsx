@@ -29,6 +29,7 @@ export default function StatusPanel({
   selfVerifiedApplyLoop,
   selfLearningCandidates,
   selfNextFivePhases,
+  selfProposalPreview,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -208,6 +209,7 @@ export default function StatusPanel({
           selfVerifiedApplyLoop={selfVerifiedApplyLoop}
           selfLearningCandidates={selfLearningCandidates}
           selfNextFivePhases={selfNextFivePhases}
+          selfProposalPreview={selfProposalPreview}
         />
       </Panel>
 
@@ -747,7 +749,8 @@ function SelfObservationPanel({
   selfEditProposals,
   selfVerifiedApplyLoop,
   selfLearningCandidates,
-  selfNextFivePhases
+  selfNextFivePhases,
+  selfProposalPreview
 }) {
   const priorities = Array.isArray(selfImprovementPlan?.priorities) ? selfImprovementPlan.priorities.slice(0, 5) : [];
   const centralFiles = Array.isArray(selfRepoMap?.central_files) ? selfRepoMap.central_files.slice(0, 4) : [];
@@ -762,7 +765,8 @@ function SelfObservationPanel({
     !selfArchitectReview &&
     !selfEditProposals &&
     !selfVerifiedApplyLoop &&
-    !selfLearningCandidates
+    !selfLearningCandidates &&
+    !selfProposalPreview
   ) {
     return <EmptyCard text="Self-observation henuz yuklenmedi." />;
   }
@@ -778,6 +782,7 @@ function SelfObservationPanel({
           ['Self proposals', selfEditProposals?.proposals?.length ?? '-'],
           ['Apply enabled', selfVerifiedApplyLoop?.apply_enabled ? 'yes' : 'no'],
           ['Learning preview', selfLearningCandidates?.candidates?.length ?? '-'],
+          ['Proposal preview', selfProposalPreview?.status || '-'],
         ]}
       />
       <DecisionCard
@@ -809,6 +814,7 @@ function SelfObservationPanel({
           ...(Array.isArray(selfVerifiedApplyLoop?.blocked_until) ? selfVerifiedApplyLoop.blocked_until.slice(0, 2) : []),
         ].filter(Boolean)}
       />
+      <ProposalPreviewPanel proposalPreview={selfProposalPreview} />
       <NextFivePhasesPanel nextFivePhases={selfNextFivePhases} />
       <ReasonList
         title="Central files"
@@ -834,6 +840,35 @@ function SelfObservationPanel({
         title="Improvement plan"
         items={priorities.map((item) => `${item.priority}. ${item.title}`)}
       />
+    </div>
+  );
+}
+
+function ProposalPreviewPanel({ proposalPreview }) {
+  if (!proposalPreview) {
+    return <EmptyCard text="Proposal preview henuz yuklenmedi." />;
+  }
+  const affectedFiles = Array.isArray(proposalPreview.affected_files) ? proposalPreview.affected_files.slice(0, 5) : [];
+  const blockers = Array.isArray(proposalPreview.blocked_by) ? proposalPreview.blocked_by.slice(0, 4) : [];
+  const verification = Array.isArray(proposalPreview.verification_plan) ? proposalPreview.verification_plan.slice(0, 4) : [];
+  return (
+    <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <MeaningRow label="Next proposal" value={proposalPreview.title || 'Proposal preview'} />
+      <div className="grid grid-cols-2 gap-2">
+        <MiniMetric label="Risk" value={proposalPreview.risk_level || 'unknown'} />
+        <MiniMetric label="Write" value={proposalPreview.write_enabled ? 'enabled' : 'blocked'} />
+        <MiniMetric label="Apply" value={proposalPreview.apply_enabled ? 'enabled' : 'blocked'} />
+        <MiniMetric label="Patch proposal" value={proposalPreview.patch_proposal_enabled ? 'enabled' : 'blocked'} />
+      </div>
+      <div className="text-sm leading-6 text-[var(--text)]">
+        {proposalPreview.proposed_change_summary || 'Proposal summary yok.'}
+      </div>
+      <div className="text-sm leading-6 text-[var(--muted)]">
+        {proposalPreview.why_now || 'Neden simdi bilgisi yok.'}
+      </div>
+      <ReasonList title="Affected files" items={affectedFiles} />
+      <ReasonList title="Blocked by" items={blockers} />
+      <ReasonList title="Verification" items={verification} />
     </div>
   );
 }

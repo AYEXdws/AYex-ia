@@ -8,6 +8,7 @@ from backend.src.self_observation.repo_scanner import (
     build_learning_candidates,
     build_next_five_phase_plan,
     build_proposal_only_patch_system_plan,
+    build_proposal_preview,
     build_reader_contract,
     build_reader_agent_v1_plan,
     build_reader_summaries,
@@ -139,3 +140,32 @@ def test_next_five_phase_plan_keeps_agentic_work_gated(tmp_path):
     assert next_five["read_only"] is True
     assert len(next_five["phases"]) == 5
     assert "may not apply" in next_five["final_guardrail"]
+
+
+def test_proposal_preview_bridge_is_visible_but_not_write_capable(tmp_path):
+    (tmp_path / "backend" / "src" / "routes").mkdir(parents=True)
+    (tmp_path / "frontend" / "src" / "components").mkdir(parents=True)
+    (tmp_path / "backend" / "src" / "index.py").write_text("from fastapi import FastAPI\n", encoding="utf-8")
+    (tmp_path / "backend" / "src" / "routes" / "chat.py").write_text("def chat():\n    return {}\n", encoding="utf-8")
+    (tmp_path / "frontend" / "src" / "components" / "StatusPanel.jsx").write_text(
+        "export default function StatusPanel(){ return null }\n",
+        encoding="utf-8",
+    )
+
+    preview = build_proposal_preview(tmp_path)
+    rendered = str(preview)
+
+    assert preview["ok"] is True
+    assert preview["read_only"] is True
+    assert preview["phase"] == "phase_16_proposal_preview_bridge_v0"
+    assert preview["proposal_id"] == "proposal-preview-bridge-v0"
+    assert preview["approval_required"] is True
+    assert preview["write_enabled"] is False
+    assert preview["apply_enabled"] is False
+    assert preview["patch_proposal_enabled"] is False
+    assert "frontend/src/components/StatusPanel.jsx" in preview["affected_files"]
+    assert preview["verification_plan"]
+    assert preview["blocked_by"]
+    assert "No patch proposal file is written." in preview["safety_boundaries"]
+    assert ".env/" not in rendered
+    assert "raw .ayex runtime payload" in rendered

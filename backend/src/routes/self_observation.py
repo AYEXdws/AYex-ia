@@ -11,6 +11,7 @@ from backend.src.schemas import (
     LearningCandidateListResponse,
     NextFivePhasePlanResponse,
     ProposalOnlyPatchSystemPlanResponse,
+    ProposalPreviewResponse,
     ReaderAgentContractResponse,
     ReaderAgentV1PlanResponse,
     ReaderAgentSummaryResponse,
@@ -33,6 +34,7 @@ from backend.src.self_observation.repo_scanner import (
     build_learning_candidates,
     build_next_five_phase_plan,
     build_proposal_only_patch_system_plan,
+    build_proposal_preview,
     build_reader_agent_v1_plan,
     build_reader_contract,
     build_reader_summaries,
@@ -125,6 +127,11 @@ def self_architect_agent_v1_plan() -> ArchitectAgentV1PlanResponse:
 @router.get("/self/proposal-only-patch-plan", response_model=ProposalOnlyPatchSystemPlanResponse)
 def self_proposal_only_patch_plan() -> ProposalOnlyPatchSystemPlanResponse:
     return ProposalOnlyPatchSystemPlanResponse(**build_proposal_only_patch_system_plan(PROJECT_ROOT))
+
+
+@router.get("/self/proposal-preview", response_model=ProposalPreviewResponse)
+def self_proposal_preview() -> ProposalPreviewResponse:
+    return ProposalPreviewResponse(**build_proposal_preview(PROJECT_ROOT))
 
 
 @router.get("/self/next-five-phases", response_model=NextFivePhasePlanResponse)

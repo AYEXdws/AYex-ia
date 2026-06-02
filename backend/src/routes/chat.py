@@ -27,6 +27,7 @@ from backend.src.schemas import ChatRequest, ChatResponse
 from backend.src.self_observation.repo_scanner import (
     build_architect_review,
     build_improvement_plan,
+    build_proposal_preview,
     build_reader_summaries,
     build_repo_map,
     build_self_edit_proposals,
@@ -294,6 +295,8 @@ class _SelfObservationChatSummary:
     architecture_summary: str
     weakest_layer: str
     proposal_count: int
+    proposal_preview_title: str
+    proposal_preview_risk: str
     reader_summary_count: int
     apply_enabled: bool
     source_status: dict[str, bool]
@@ -575,6 +578,7 @@ def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
         "architect_review": False,
         "improvement_plan": False,
         "self_edit_proposals": False,
+        "proposal_preview": False,
         "verified_apply_loop": False,
     }
     repo: dict[str, Any] = {}
@@ -583,6 +587,7 @@ def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
     architect: dict[str, Any] = {}
     plan: dict[str, Any] = {}
     proposals: dict[str, Any] = {}
+    proposal_preview: dict[str, Any] = {}
     apply_loop: dict[str, Any] = {}
 
     try:
@@ -615,6 +620,11 @@ def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
         source_status["self_edit_proposals"] = bool(proposals.get("read_only"))
     except Exception:
         proposals = {}
+    try:
+        proposal_preview = build_proposal_preview(PROJECT_ROOT)
+        source_status["proposal_preview"] = bool(proposal_preview.get("read_only"))
+    except Exception:
+        proposal_preview = {}
     try:
         apply_loop = build_verified_apply_loop(PROJECT_ROOT)
         source_status["verified_apply_loop"] = bool(apply_loop.get("read_only"))
@@ -649,6 +659,8 @@ def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
         architecture_summary=_safe_text(architect.get("architecture_summary"), "Architect review şu an okunamadı."),
         weakest_layer=_safe_text(architect.get("weakest_layer"), "Zayıf katman okunamadı."),
         proposal_count=len(list(proposals.get("proposals") or [])),
+        proposal_preview_title=_safe_text(proposal_preview.get("title"), "Proposal preview okunamadı."),
+        proposal_preview_risk=_safe_text(proposal_preview.get("risk_level"), "unknown"),
         reader_summary_count=_safe_int(readers.get("summary_count")),
         apply_enabled=bool(apply_loop.get("apply_enabled", False)),
         source_status=source_status,
@@ -671,6 +683,7 @@ def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary) ->
             f"En zayıf katman: {summary.weakest_layer}",
             f"En büyük risk: {summary.top_risk}",
             f"Sıradaki geliştirme: {summary.next_best_step}",
+            f"Önerilen preview: {summary.proposal_preview_title} · risk {summary.proposal_preview_risk}",
             f"Bekleyen agentic katman: {summary.reader_summary_count} reader summary, {summary.proposal_count} proposal-only self-edit önerisi; apply yolu {apply_note}.",
             f"Kaynak durumu: {source_ok}/{source_total} read-only self-observation kaynağı okundu.",
             "Güvenlik sınırı: Bu cevap dosya içeriği, secret, .env, .ayex payload, diff veya patch content basmadan üretildi; approve/apply/restore yapılmadı.",
@@ -729,6 +742,8 @@ def _build_self_observation_chat_response(
             "repo_files_indexed": repo_files_indexed,
             "reader_summary_count": summary.reader_summary_count,
             "improvement_priority_count": summary.proposal_count,
+            "proposal_preview_title": summary.proposal_preview_title,
+            "proposal_preview_risk": summary.proposal_preview_risk,
             "central_file_count": len(summary.central_files),
             "apply_enabled": summary.apply_enabled,
             **project_metrics,
