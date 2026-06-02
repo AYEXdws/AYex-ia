@@ -1,166 +1,94 @@
-# AYEX-IA - IMPLEMENTATION PLAN
+# AYEX-IA - RESET IMPLEMENTATION PLAN
 
-Last Updated: 2026-03-23
+Last Updated: 2026-04-12
 
-## 1. Purpose
+## 1. Product Thesis
 
-Vizyon buyuk.
-Ama uygulama sirasi daha da onemli.
+AYEX-IA:
+- sadece Ahmet icin vardir
+- Ahmet'i taniyan ve Ahmet'e hizali dusunen bir sistemdir
+- projeler yurutebilen bir personal cognitive OS olacaktir
 
-Bu dosya, bugunden vizyona giderken neyi hangi sirayla yapacagimizi netlestirir.
+Bu planin amaci:
+- eski yonu tasfiye etmek
+- cekirdegi sadelemek
+- yeni urun omurgasini hazirlamaktir
 
-## 2. Current Stage
+## 2. Current Reset Stage
 
-Bugunku gercek durum:
-- identity docs guclu
-- backend calisiyor
-- frontend MVP calisiyor
-- intel ingest mevcut
-- voice/device hattinin ilk calisan hali mevcut
+Su an asama:
+- eski n8n/public-intel yonunu sokme
+- public urun izlerini temizleme
+- yeni tez etrafinda repo sadeleme
 
-Ama eksik olan sey:
-- tek cognitive spine
-- ortak context composer
-- public axis urunu
-- production-grade deploy discipline
+Bu nedenle oncelik:
+- yeni feature degil
+- reset hazirligi
 
-Bu nedenle proje su an:
-- late Phase 1
-- early Phase 2 hazirligi
+## 3. Workstream Order
 
-durumundadir.
-
-## 3. Immediate Mission
-
-Su an ana hedef:
-- sistemi buyutmek degil
-- sistemi hizalamak
-
-Yanlis hareket:
-- yeni tool eklemek
-- yeni workflow acmak
-- public surface'i erken buyutmek
-- fiziksel tarafi erken sismek
-
-Dogru hareket:
-- omurgayi tek yapmak
-- context katmanini birlestirmek
-- repo sorumluluklarini netlestirmek
-
-## 4. Workstream Order
-
-### Workstream 1 - Single Spine
+### Workstream 1 - Product Reset
 
 Goal:
-`backend/src` ana cognitive runtime olsun.
+- ne oldugunu netlestirmek
+- ne olmadigini netlestirmek
 
 Required outcomes:
-- chat/action/audio ayni zihinsel omurgaya baglansin
-- `src/ayex_core` yeni feature merkezi olmaktan ciksin
-- compatibility layer sadece wrapper rolunde kalsin
+- public intel urunu repo merkezinden cikar
+- personal AI OS tezi ana referans olur
 
-Success condition:
-- "AYEX'in asil zihni nerede?" sorusunun tek cevabi vardir
-
-### Workstream 2 - Unified Context Layer
+### Workstream 2 - Core Runtime Simplification
 
 Goal:
-tek bir context composition sistemi kurmak
+- sadece gerekli runtime kalsin
 
-Should combine:
-- profile context
-- session history
-- recalled cross-session context
-- long memory
-- intel context
-- response style
+Required outcomes:
+- n8n bagimliligi kalksin
+- gereksiz public feed surface kaldirilsin
+- IA tek cekirdek yuzey olarak kalsin
 
-Success condition:
-- `/chat`, `/action`, `/audio` farkli zihinler gibi davranmaz
-
-### Workstream 3 - Public Axis Separation
+### Workstream 3 - Personal Cognitive Core
 
 Goal:
-private assistant ile public insight surface'i ayirmak
+- hafiza
+- karar
+- operator modu
+- proje modu
 
-Should define:
-- private responses
-- public-ready summaries
-- publish eligibility rules
-- public data shaping
+tek omurgada tanimlansin
 
-Success condition:
-- sistemin kamusal yuzu, private asistandan ayri ama ayni omurgaya bagli calisir
-
-### Workstream 4 - Physical Alignment
+### Workstream 4 - Permissioned Action Layer
 
 Goal:
-voice/device katmanini cognitive core ile tam hizalamak
+- hesaplar, mesajlasma, dosyalar ve sosyal sistemlere erisim
+- ancak izinli, sinirli ve audit edilebilir sekilde
 
-Should define:
-- same memory/context behavior
-- same response identity
-- stable audio turn contracts
-- device config discipline
-
-Success condition:
-- cihaz uzerinden gelen AYEX, web uzerinden gelen AYEX ile ayni sistem hissini verir
-
-### Workstream 5 - Operational Hardening
+### Workstream 5 - Self-Model
 
 Goal:
-deploy, CI, secrets, runtime state ve repo hijyenini guclendirmek
+- sistem kendi durumunu gorebilsin
+- kendini analiz edebilsin
+- nerede zayif oldugunu anlayabilsin
 
-Should include:
-- real deploy script/runbook parity
-- frontend build checks
-- integration smoke checks
-- secret-safe firmware config strategy
-- runtime data hygiene
+## 4. Immediate Priority Queue
 
-Success condition:
-- sistem sadece calismaz; guvenilir sekilde buyur
+1. n8n/public-intel katmaninin repo merkezinden cikarilmasi
+2. yeni urun tezinin dokumante edilmesi
+3. IA surface'in tek ana yuzey olarak birakilmasi
+4. memory / decision / action mimarisinin yeniden tasarimi
 
-## 5. Concrete Priority Queue
+## 5. Non-Goals
 
-Siradaki uygulanacak isler:
-1. repo structure ve ownership map
-2. canonical runtime karari ve gecis notlari
-3. unified context design
-4. chat/action flow convergence
-5. public surface data contract
-6. device config hardening
-7. deploy and CI alignment
+Simdilik yapilmayacaklar:
+- public publishing surface geri kurmak
+- yeni feed workflow acmak
+- dashboard buyutmek
+- intel site urunu yapmak
 
-## 6. What We Should Not Do Yet
+## 6. Definition of Progress
 
-Simdilik ertelenecek alanlar:
-- sensor-heavy context expansion
-- high autonomy
-- genis n8n workflow buyumesi
-- fazla tool surface genislemesi
-- public siteye icerik yigmak
-
-Sebep:
-omurga oturmadan genisleme, hiz yerine kaos uretir.
-
-## 7. Definition Of Progress
-
-Ilerleme sunlarla olculecek:
-- daha fazla feature sayisi ile degil
-- daha net sistem sinirlari ile
-- daha tutarli AYEX davranisi ile
-- daha temiz repo sorumluluklari ile
-- daha guvenli deploy ve state yonetimi ile
-
-## 8. Immediate Build Rule
-
-Bugunden itibaren temel kural:
-
-Once spine.
-Sonra context.
-Sonra public surface.
-Sonra physical derinlesme.
-Sonra autonomy.
-
-Bu sira bozulmamalidir.
+Ilerleme su sekilde olculecek:
+- daha fazla panel ile degil
+- daha az daginiklik ile
+- daha net urun kimligi ile
+- Ahmet'e daha yakin bir sistem davranisi ile

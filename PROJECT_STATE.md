@@ -1,0 +1,282 @@
+# AYEX-IA — PROJECT STATE
+
+Last Updated: 2026-04-28
+Owner: Ahmet / AYEXdws
+Status: Active
+Project Type: Layered cognitive system with physical, personal, and public surfaces
+
+---
+Related Core Docs:
+- CORE_IDENTITY.md
+- VISION.md
+- PHASES.md
+- ARCHITECTURE.md
+
+## 1. Project Definition
+
+AYEX-IA, sıradan bir yapay zeka asistanı değildir.
+AYEX-IA aynı zamanda yalnızca bir project manager, project executor veya Codex clone değildir.
+
+Bu proje; fiziksel donanım (ESP32, mikrofon, hoparlör ve ileride sensörler), dijital bilişsel çekirdek (hafıza, analiz, görev yürütme, araç kullanımı) ve kamusal çıktı yüzeyi (ayexdws.com.tr üzerinde analiz, haber, içgörü ve sunum katmanı) arasında kurulan çok katmanlı bir varlık sistemidir.
+
+Ana kimlik:
+AYEX-IA, Ahmet'in personal IA operating core'udur. Bu çekirdek context, memory, decisions, tasks, safe actions, digital workflows, personal reasoning ve gelecekteki device/tool entegrasyonlarını yönetir.
+
+Bu sistemin amacı yalnızca cevap vermek değil:
+- Ahmet’in düşünme stilini teknolojiye dönüştürmek,
+- Ahmet’in zihinsel ve operasyonel kapasitesini genişletmek,
+- Ahmet'in en net stratejik düşünme stiline doğru hareket etmek,
+- bağlamı ve hafızayı güvenilir taşımak,
+- karar ve task state'lerini yönetmek,
+- dış dünyadan veri toplayıp anlamlı içgörüye çevirmek,
+- gerektiğinde Ahmet’e yardımcı olmak,
+- gerektiğinde Ahmet’i temsil etmek,
+- gerektiğinde kamusal yüzeyde değer üretmektir.
+
+---
+
+## 2. Origin Story
+
+Projenin çıkış noktası, YouTube’da görülen bir örnekten sonra fiziksel bir sesli zihin arayüzü kurma fikridir.
+
+İlk kıvılcım:
+- ESP32
+- mikrofon modülü
+- hoparlör modülü
+- yerel cihazla entegrasyon
+- sesli AI etkileşimi
+
+Ahmet bu sistemi yalnızca tekrar etmek istemedi.
+Zamanla fikir büyüdü ve sistem, tek bir konuşan cihaz olmaktan çıkarak:
+- fiziksel bedeni olan,
+- dijital zekâ katmanına sahip,
+- kişisel bağlamla çalışan,
+- kamusal içerik üretebilen
+bir yapıya evrildi.
+
+---
+
+## 3. Core Identity
+
+AYEX-IA:
+- sadece araç değildir,
+- sadece chatbot değildir,
+- sadece otomasyon sistemi değildir,
+- sadece haber motoru değildir.
+- sadece proje takip sistemi değildir.
+- sadece Codex benzeri proje executor'ı değildir.
+
+AYEX-IA, Ahmet’in dikkat tarzını, estetik imzasını, anlam arayışını, kurucu iradesini ve seçici zihinsel filtresini teknoloji içinde taşıyan bir çekirdek sistemdir.
+
+Sistem Ahmet’in karikatürü olmayacak;
+onun değer yapısını ve zihinsel ilkesini taşıyacaktır.
+
+Proje yürütme ve kod üretimi bu sistemde önemli bir capability module'dur; fakat project-state bütün sistemin kendisi değil, state domain'lerinden biridir.
+
+---
+
+## 4. System Axes
+
+### A. Physical Axis
+Dünyayla doğrudan temas eden beden.
+
+Current / possible elements:
+- ESP32
+- microphone module
+- speaker module
+- MacBook local integration
+- future Raspberry Pi integration
+- future sensors for expanded context reading
+
+### B. Cognitive Axis
+Düşünme, analiz, hafıza ve görev yürütme çekirdeği.
+
+Includes:
+- models
+- memory/context logic
+- reasoning
+- personal decisions
+- tasks and routines
+- task execution
+- tool usage
+- project assistance
+- software production support
+- user-aware interaction
+
+Primary runtime surfaces:
+- `/chat`: düşünme, konuşma, context, memory ve karar yüzeyi
+- `/action`: güvenli execution, tool kullanımı ve onaylı aksiyon yüzeyi
+
+Future state domains:
+- goals
+- routines
+- personal decisions
+- business ops
+- devices
+- creative work
+- research
+- projects
+
+### C. Public Axis
+Dış dünyaya sunulan değer ve görünür yüz.
+
+Main surface:
+- `ayexdws.com.tr`
+
+Possible public outputs:
+- crypto/piyasa analizi
+- haber akışları
+- anlamlandırılmış veri sunumları
+- gösterim panelleri
+- curated insight pages
+
+---
+
+## 5. Current Vision
+
+Uzun vadede AYEX-IA:
+- Ahmet’in kişisel sistem çekirdeği olacak,
+- context, memory, decisions, tasks ve safe actions yönetecek,
+- yazılım ve araştırma işlerinde destek verecek,
+- kamusal bilgi yüzeyi üretecek,
+- fiziksel cihaz üzerinden de etkileşim kuracak,
+- ileride daha otonom iş akışları üstlenebilecek.
+
+Ancak bu vizyonun tamamı tek seferde inşa edilmeyecek.
+Sistem, çekirdekten dış halkalara doğru büyütülecek.
+
+---
+
+## 6. Current Technical Reality
+
+### Physical Reality
+- ESP32 modülü alındı
+- mikrofon ve hoparlör modülleri bağlandı
+- MacBook üzerinde lokal entegrasyon denendi / kuruldu
+
+### Server Reality
+- ayrı bir sunucu satın alındı / kullanılmak isteniyor
+- amaç: fiziksel cihaz + güçlü model + web yüzeyi arasında birleşik yapı kurmak
+
+### Runtime Reality
+- Backend API: `backend/src/index.py`
+- Frontend: `frontend/src/*`
+- Compatibility wrapper: `src/ayex_api/server.py`
+
+### Important Top-Level Folders
+- `backend/src` → API, routes, services, middleware, intel-style logic
+- `frontend/src` → login + chat UI + user interaction surface
+- `src/ayex_core` → core / legacy logic
+- `src/ayex_api` → compatibility surface
+
+### Deployment Flow
+- Codex writes/edits code
+- Codex commit + push
+- Ahmet connects to server
+- Ahmet runs `./deploy.sh`
+- latest version deploy edilir
+
+---
+
+## 7. Current Functional Intent
+
+Sistem şu alanlarda rol alabilmeli:
+
+### Personal Support
+- konuşma
+- düşünce yardımcılığı
+- bilgi süzme
+- karar desteği
+- task ve rutin desteği
+- proje desteği
+- yazılım geliştirme yardımı
+- günlük yaşamda bağlamsal yardımcı rol
+
+### Operational Support
+- veri toplama
+- araç kullanımı
+- akış yönetimi
+- görev zinciri
+- safe action boundary
+- development assistance
+- future semi-autonomous workflows
+
+### Public Publishing
+- n8n veya diğer akışlardan veri alma
+- veriyi sadeleştirme
+- anlamlandırılmış sunum üretme
+- ayexdws.com.tr üzerinde yayınlama
+
+---
+
+## 8. Non-Negotiable Truths
+
+- Bu proje basit bir chatbot değildir.
+- Bu proje tek bir model üzerine kurulamaz.
+- Bu proje yalnızca teknik değil, kimliksel bir projedir.
+- Bu proje modüler olmak zorundadır.
+- Bu proje Ahmet’in zihinsel imzasını taşırken kontrolünü kaybetmemelidir.
+- Bu proje büyük olabilir, ama kaotik olmamalıdır.
+- Project execution ana kimlik değil, modüldür.
+- Project-state tek state domain'i değil, ilk görünür domain'lerden biridir.
+
+---
+
+## 9. Current Problems
+
+- proje tanımı geçmişte fazla dar yapılmış
+- sistem zaman zaman project manager / executor gibi fazla dar okunabiliyor
+- bağlam merkezi tek dosyada tutulmuyor
+- AI handoff zayıf
+- fiziksel katman / dijital katman / kamusal katman ayrımı yeterince net değil
+- teknik state parçalı halde
+- n8n / yayın / kişisel asistan / fiziksel cihaz vizyonu tek omurgada birleştirilmemiş
+
+---
+
+## 10. Current Priority
+
+Immediate priority:
+- core identity'yi personal IA operating core olarak netleştirmek
+- projenin kimlik ve sistem belgelerini doğru yazmak
+- projenin katmanlarını net ayırmak
+- bilgi omurgasını kurmak
+- yapının dağılmasını önlemek
+
+Near-term priority:
+- repo sorumluluklarını netleştirmek
+- çekirdek çalışma mantığını düzenlemek
+- public output ve personal core ayrımını tanımlamak
+
+Later priority:
+- n8n orchestration
+- stronger automation
+- physical layer expansion
+- deeper public publishing system
+
+---
+
+## 11. Next Actions
+
+1. Core/system docs tamamlanacak
+2. repo structure ve responsibility map yazılacak
+3. architecture daha teknik düzeyde katmanlandırılacak
+4. public output flow tanımlanacak
+5. physical-to-core communication mantığı netleştirilecek
+6. sonrasında orchestration / n8n katmanı tekrar kurulacak
+
+---
+
+## 12. Status Summary
+
+This project is not a toy assistant.
+This is the early structural phase of a layered system that aims to become:
+
+- a personal cognitive extension,
+- a physical interaction body,
+- and a public insight surface.
+
+The main danger is not lack of ambition.
+The main danger is uncontrolled sprawl.
+
+The current task is to give the project a spine.
