@@ -22,6 +22,7 @@ export default function SystemPage() {
   const [grants, setGrants] = useState([]);
   const [profile, setProfile] = useState(null);
   const [selfOverview, setSelfOverview] = useState(null);
+  const [personalDomains, setPersonalDomains] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -65,6 +66,7 @@ export default function SystemPage() {
     setGrants([]);
     setProfile(null);
     setSelfOverview(null);
+    setPersonalDomains(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -103,6 +105,7 @@ export default function SystemPage() {
         projectData,
         profileData,
         selfData,
+        domainData,
         grantData,
         intelData,
         operatorData,
@@ -116,6 +119,7 @@ export default function SystemPage() {
         fetchAuthed('/projects?limit=16'),
         fetchAuthed('/profile'),
         fetchAuthed('/self/overview'),
+        fetchAuthed('/self/domains').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -132,6 +136,7 @@ export default function SystemPage() {
       setProjects(nextProjects);
       setProfile(profileData?.profile || null);
       setSelfOverview(selfData || null);
+      setPersonalDomains(domainData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -328,6 +333,7 @@ export default function SystemPage() {
                 insight={insight}
                 profile={profile}
                 selfOverview={selfOverview}
+                personalDomains={personalDomains}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}

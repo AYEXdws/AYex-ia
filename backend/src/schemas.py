@@ -218,6 +218,22 @@ class SelfOverviewResponse(BaseModel):
     recent_decisions: list[Dict[str, Any]] = Field(default_factory=list)
 
 
+class PersonalDomainCardResponse(BaseModel):
+    id: str
+    title: str
+    status: str = "not_started"
+    summary: str = ""
+    current_count: int = 0
+    next_step: str = ""
+
+
+class PersonalDomainsResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    summary: str = ""
+    domains: list[PersonalDomainCardResponse] = Field(default_factory=list)
+
+
 class OperatorStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
