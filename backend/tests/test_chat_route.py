@@ -242,7 +242,7 @@ def test_chat_success_persists_user_and_assistant_messages():
 
 def test_chat_project_status_query_uses_context_engine_packet():
     services = _FakeServices(model_text="AYEX-IA su an Context Engine fazinda.")
-    payload = ChatRequest(text="Şu an AYEX-IA projesinde neredeyiz?")
+    payload = ChatRequest(text="AYEX-IA hangi aşamada?")
 
     out = asyncio.run(chat(payload, _FakeRequest(), services=services))
 
@@ -256,6 +256,21 @@ def test_chat_project_status_query_uses_context_engine_packet():
     assert "AYEX-IA" in memory_context
     assert out.metrics["project_ingestion_used"] is True
     assert out.metrics["project_ingestion_ok"] is True
+
+
+def test_chat_cockpit_status_query_uses_read_only_cockpit_summary():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="AYEX-IA ne durumda?")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert out.metrics["intent"] == "cockpit_status"
+    assert out.metrics["response_mode"] == "cockpit_status"
+    assert out.metrics["read_only"] is True
+    assert out.metrics["source"] == "cockpit_status"
+    assert "Şu anki durum:" in out.reply
+    assert "Sıradaki mantıklı adım:" in out.reply
+    assert services.model.calls == 0
 
 
 def test_chat_product_vision_query_uses_context_engine_packet():
@@ -305,7 +320,7 @@ def test_chat_context_engine_seed_failure_is_fail_soft(monkeypatch):
 
     monkeypatch.setattr(chat_route, "load_default_seed_context_bundle", fail_seed)
 
-    out = asyncio.run(chat(ChatRequest(text="Şu an AYEX-IA projesinde neredeyiz?"), _FakeRequest(), services=services))
+    out = asyncio.run(chat(ChatRequest(text="AYEX-IA hangi aşamada?"), _FakeRequest(), services=services))
 
     assert out.reply == "Context olmadan normal cevap."
     assert out.metrics["context_engine_enabled"] is True
@@ -338,7 +353,7 @@ def test_chat_project_ingestion_failure_is_fail_soft(monkeypatch):
 
     monkeypatch.setattr(chat_route, "ingest_ayex_project_knowledge", fail_ingestion)
 
-    out = asyncio.run(chat(ChatRequest(text="Şu an AYEX-IA projesinde neredeyiz?"), _FakeRequest(), services=services))
+    out = asyncio.run(chat(ChatRequest(text="AYEX-IA hangi aşamada?"), _FakeRequest(), services=services))
 
     assert out.reply == "Ingestion olmasa da seed context ile cevap."
     assert out.metrics["context_packet_used"] is True
