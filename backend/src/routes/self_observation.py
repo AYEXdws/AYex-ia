@@ -5,20 +5,30 @@ from pathlib import Path
 from fastapi import APIRouter
 
 from backend.src.schemas import (
+    ArchitectReviewResponse,
+    LearningCandidateListResponse,
     ReaderAgentContractResponse,
+    ReaderAgentSummaryResponse,
     SelfCodeMapResponse,
+    SelfEditProposalListResponse,
     SelfFileCatalogResponse,
     SelfImprovementPlanResponse,
     SelfRepoMapResponse,
     SelfSystemUnderstandingResponse,
+    VerifiedApplyLoopResponse,
 )
 from backend.src.self_observation.repo_scanner import (
+    build_architect_review,
     build_code_map,
     build_file_catalog,
     build_improvement_plan,
+    build_learning_candidates,
     build_reader_contract,
+    build_reader_summaries,
     build_repo_map,
+    build_self_edit_proposals,
     build_system_understanding,
+    build_verified_apply_loop,
 )
 
 router = APIRouter()
@@ -53,3 +63,28 @@ def self_system_understanding() -> SelfSystemUnderstandingResponse:
 @router.get("/self/improvement-plan", response_model=SelfImprovementPlanResponse)
 def self_improvement_plan() -> SelfImprovementPlanResponse:
     return SelfImprovementPlanResponse(**build_improvement_plan(PROJECT_ROOT))
+
+
+@router.get("/self/reader-summaries", response_model=ReaderAgentSummaryResponse)
+def self_reader_summaries() -> ReaderAgentSummaryResponse:
+    return ReaderAgentSummaryResponse(**build_reader_summaries(PROJECT_ROOT))
+
+
+@router.get("/self/architect-review", response_model=ArchitectReviewResponse)
+def self_architect_review() -> ArchitectReviewResponse:
+    return ArchitectReviewResponse(**build_architect_review(PROJECT_ROOT))
+
+
+@router.get("/self/self-edit-proposals", response_model=SelfEditProposalListResponse)
+def self_edit_proposals() -> SelfEditProposalListResponse:
+    return SelfEditProposalListResponse(**build_self_edit_proposals(PROJECT_ROOT))
+
+
+@router.get("/self/verified-apply-loop", response_model=VerifiedApplyLoopResponse)
+def self_verified_apply_loop() -> VerifiedApplyLoopResponse:
+    return VerifiedApplyLoopResponse(**build_verified_apply_loop(PROJECT_ROOT))
+
+
+@router.get("/self/learning-candidates", response_model=LearningCandidateListResponse)
+def self_learning_candidates() -> LearningCandidateListResponse:
+    return LearningCandidateListResponse(**build_learning_candidates(PROJECT_ROOT))

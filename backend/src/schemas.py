@@ -296,6 +296,92 @@ class SelfImprovementPlanResponse(BaseModel):
     priorities: list[Dict[str, Any]] = Field(default_factory=list)
 
 
+class ReaderAgentSummaryItemResponse(BaseModel):
+    path: str
+    purpose: str = ""
+    public_interfaces: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    change_sensitivity: str = "unknown"
+    recommended_reader_confidence: str = "unknown"
+
+
+class ReaderAgentSummaryResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    model_role: str = ""
+    summary_count: int = 0
+    items: list[ReaderAgentSummaryItemResponse] = Field(default_factory=list)
+    safety_rules_applied: list[str] = Field(default_factory=list)
+
+
+class ArchitectReviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    architecture_label: str = ""
+    architecture_summary: str = ""
+    strongest_layer: str = ""
+    weakest_layer: str = ""
+    next_architecture_move: str = ""
+    risk_level: str = "unknown"
+    constraints: list[str] = Field(default_factory=list)
+    evidence_paths: list[str] = Field(default_factory=list)
+    reader_summary_count: int = 0
+    improvement_priority_count: int = 0
+    biggest_risk: str = ""
+
+
+class SelfEditProposalResponse(BaseModel):
+    id: str
+    title: str = ""
+    intent: str = ""
+    affected_files: list[str] = Field(default_factory=list)
+    risk_level: str = "unknown"
+    why_now: str = ""
+    proposed_change_summary: str = ""
+    verification_plan: list[str] = Field(default_factory=list)
+    requires_user_approval: bool = True
+    apply_allowed: bool = False
+
+
+class SelfEditProposalListResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    proposal_only: bool = True
+    apply_enabled: bool = False
+    proposals: list[SelfEditProposalResponse] = Field(default_factory=list)
+    safety_note: str = ""
+
+
+class VerifiedApplyLoopResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    apply_enabled: bool = False
+    current_gate: str = ""
+    required_steps: list[str] = Field(default_factory=list)
+    blocked_until: list[str] = Field(default_factory=list)
+    verification_commands: list[str] = Field(default_factory=list)
+    safety_note: str = ""
+
+
+class LearningCandidateResponse(BaseModel):
+    id: str
+    candidate_type: str = ""
+    summary: str = ""
+    reason: str = ""
+    requires_review: bool = True
+
+
+class LearningCandidateListResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    auto_persist_enabled: bool = False
+    review_queue_write_enabled: bool = False
+    candidates: list[LearningCandidateResponse] = Field(default_factory=list)
+    source_summary: Dict[str, Any] = Field(default_factory=dict)
+    safety_note: str = ""
+
+
 class VoiceStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

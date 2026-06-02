@@ -6,6 +6,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -23,6 +24,15 @@ from backend.src.context_engine.review_queue import enqueue_memory_review_candid
 from backend.src.context_engine.store import ContextStoreError
 from backend.src.routes.deps import get_services
 from backend.src.schemas import ChatRequest, ChatResponse
+from backend.src.self_observation.repo_scanner import (
+    build_architect_review,
+    build_improvement_plan,
+    build_reader_summaries,
+    build_repo_map,
+    build_self_edit_proposals,
+    build_system_understanding,
+    build_verified_apply_loop,
+)
 from backend.src.services.container import BackendServices
 from backend.src.services.live_feed_status import build_live_inventory, render_live_inventory_reply
 from backend.src.services.market_decision import (
@@ -46,6 +56,7 @@ from backend.src.utils.logging import get_logger, log_event
 
 router = APIRouter()
 logger = get_logger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 CHAT_EXTERNAL_INTEL_ENABLED = False
 
@@ -272,6 +283,22 @@ class _CockpitChatSummary:
     source_status: dict[str, bool]
 
 
+@dataclass(frozen=True)
+class _SelfObservationChatSummary:
+    ok: bool
+    repo_summary: str
+    current_identity: str
+    central_files: list[str]
+    top_risk: str
+    next_best_step: str
+    architecture_summary: str
+    weakest_layer: str
+    proposal_count: int
+    reader_summary_count: int
+    apply_enabled: bool
+    source_status: dict[str, bool]
+
+
 def _run_chat_model_execution(
     *,
     services: BackendServices,
@@ -407,6 +434,37 @@ def _is_cockpit_status_query(text: str) -> bool:
     return has_status_word and has_system_scope
 
 
+def _is_self_observation_query(text: str) -> bool:
+    normalized = _normalize_cockpit_intent_text(text)
+    if not normalized:
+        return False
+    markers = (
+        "kendini nasil goruyor",
+        "kendini nasil goruyorsun",
+        "kendi dosyalarini oku",
+        "dosyalarini oku",
+        "repo durumun ne",
+        "repo durumu ne",
+        "dosya haritan ne",
+        "hangi dosyalar merkezi",
+        "merkezi dosyalar",
+        "self observation ne diyor",
+        "self observation",
+        "kendini gelistirmek icin",
+        "kendi mevcut durumunu",
+        "proje dosyalarini okuyabilsin",
+        "tam olcekli gorebilsin",
+        "agentic olarak kendisini",
+    )
+    if any(marker in normalized for marker in markers):
+        return True
+    tokens = set(normalized.split())
+    has_self_scope = bool(tokens & {"kendini", "kendi", "repo", "dosya", "dosyalar", "dosyalarini", "self"})
+    has_observation = bool(tokens & {"oku", "okuyabilsin", "gor", "goruyor", "goruyorsun", "harita", "merkezi", "gelistir"})
+    has_ayex = "ayex" in tokens or "ayexia" in normalized or "ayex ia" in normalized
+    return has_ayex and has_self_scope and has_observation
+
+
 def _safe_text(value: Any, fallback: str = "") -> str:
     text = str(value or "").strip()
     return text if text else fallback
@@ -502,6 +560,179 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
         approvals=approvals,
         patch_proposals=patch_proposals,
         source_status=source_status,
+    )
+
+
+def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
+    source_status = {
+        "repo_map": False,
+        "system_understanding": False,
+        "reader_summaries": False,
+        "architect_review": False,
+        "improvement_plan": False,
+        "self_edit_proposals": False,
+        "verified_apply_loop": False,
+    }
+    repo: dict[str, Any] = {}
+    understanding: dict[str, Any] = {}
+    readers: dict[str, Any] = {}
+    architect: dict[str, Any] = {}
+    plan: dict[str, Any] = {}
+    proposals: dict[str, Any] = {}
+    apply_loop: dict[str, Any] = {}
+
+    try:
+        repo = build_repo_map(PROJECT_ROOT)
+        source_status["repo_map"] = bool(repo.get("read_only"))
+    except Exception:
+        repo = {}
+    try:
+        understanding = build_system_understanding(PROJECT_ROOT)
+        source_status["system_understanding"] = bool(understanding.get("read_only"))
+    except Exception:
+        understanding = {}
+    try:
+        readers = build_reader_summaries(PROJECT_ROOT)
+        source_status["reader_summaries"] = bool(readers.get("read_only"))
+    except Exception:
+        readers = {}
+    try:
+        architect = build_architect_review(PROJECT_ROOT)
+        source_status["architect_review"] = bool(architect.get("read_only"))
+    except Exception:
+        architect = {}
+    try:
+        plan = build_improvement_plan(PROJECT_ROOT)
+        source_status["improvement_plan"] = bool(plan.get("read_only"))
+    except Exception:
+        plan = {}
+    try:
+        proposals = build_self_edit_proposals(PROJECT_ROOT)
+        source_status["self_edit_proposals"] = bool(proposals.get("read_only"))
+    except Exception:
+        proposals = {}
+    try:
+        apply_loop = build_verified_apply_loop(PROJECT_ROOT)
+        source_status["verified_apply_loop"] = bool(apply_loop.get("read_only"))
+    except Exception:
+        apply_loop = {}
+
+    central_files = [
+        str(item.get("path") or "").strip()
+        for item in list(repo.get("central_files") or [])[:6]
+        if str(item.get("path") or "").strip()
+    ]
+    priorities = list(plan.get("priorities") or [])
+    fallback_next = ""
+    if priorities:
+        fallback_next = str(priorities[0].get("title") or "").strip()
+    return _SelfObservationChatSummary(
+        ok=any(source_status.values()),
+        repo_summary=_safe_text(repo.get("summary"), "Repo self-observation şu an okunamadı."),
+        current_identity=_safe_text(
+            understanding.get("current_identity"),
+            "AYEX-IA kendini private personal cognitive OS ve operator cockpit prototipi olarak konumlandırıyor.",
+        ),
+        central_files=central_files,
+        top_risk=_safe_text(
+            architect.get("biggest_risk"),
+            _safe_text(understanding.get("biggest_risk"), "Self-observation riski okunamadı."),
+        ),
+        next_best_step=_safe_text(
+            architect.get("next_architecture_move"),
+            _safe_text(understanding.get("next_best_step"), fallback_next or "Önce self-observation kaynaklarını doğrula."),
+        ),
+        architecture_summary=_safe_text(architect.get("architecture_summary"), "Architect review şu an okunamadı."),
+        weakest_layer=_safe_text(architect.get("weakest_layer"), "Zayıf katman okunamadı."),
+        proposal_count=len(list(proposals.get("proposals") or [])),
+        reader_summary_count=_safe_int(readers.get("summary_count")),
+        apply_enabled=bool(apply_loop.get("apply_enabled", False)),
+        source_status=source_status,
+    )
+
+
+def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary) -> str:
+    prefix = "" if summary.ok else "Self-observation kaynakları şu an kısmen okunamadı, ama mevcut güvenli bağlama göre: "
+    source_total = len(summary.source_status)
+    source_ok = sum(1 for value in summary.source_status.values() if value)
+    central = ", ".join(summary.central_files[:5]) if summary.central_files else "Merkezi dosya listesi şu an okunamadı."
+    apply_note = "kapalı" if not summary.apply_enabled else "açık"
+    return "\n\n".join(
+        [
+            f"{prefix}Kısa hüküm: AYEX-IA şu an kendini okuyabilen read-only operator/self-observation prototipi; henüz kendi kodunu otomatik değiştiren agent değil.",
+            f"Repo durumu: {summary.repo_summary}",
+            f"Kimlik: {summary.current_identity}",
+            f"Merkezi dosyalar: {central}",
+            f"Architect okuması: {summary.architecture_summary}",
+            f"En zayıf katman: {summary.weakest_layer}",
+            f"En büyük risk: {summary.top_risk}",
+            f"Sıradaki geliştirme: {summary.next_best_step}",
+            f"Bekleyen agentic katman: {summary.reader_summary_count} reader summary, {summary.proposal_count} proposal-only self-edit önerisi; apply yolu {apply_note}.",
+            f"Kaynak durumu: {source_ok}/{source_total} read-only self-observation kaynağı okundu.",
+            "Güvenlik sınırı: Bu cevap dosya içeriği, secret, .env, .ayex payload, diff veya patch content basmadan üretildi; approve/apply/restore yapılmadı.",
+        ]
+    )
+
+
+def _build_self_observation_chat_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    project_metrics: dict[str, Any],
+    memory_candidate_metrics: dict[str, Any],
+    memory_review_enqueue_metrics: dict[str, Any],
+    understanding_metrics: dict[str, Any],
+    answer_specificity_metrics: dict[str, Any],
+) -> ChatResponse:
+    summary = _build_self_observation_chat_summary()
+    reply = _render_self_observation_chat_reply(summary)
+    repo_files_match = re.search(r"with ([0-9]+) files", summary.repo_summary)
+    repo_files_indexed = _safe_int(repo_files_match.group(1)) if repo_files_match else 0
+    assistant_message = services.chat_store.append_message(
+        session_id,
+        role="assistant",
+        text=reply,
+        source="self_observation",
+        latency_ms=0,
+        metrics={
+            "ok": summary.ok,
+            "source": "self_observation",
+            "intent": "self_observation",
+            "response_mode": "self_observation",
+            "read_only": True,
+            **project_metrics,
+        },
+    )
+    append_state_message(
+        services,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        response_mode="self_observation",
+        metadata={"source": "self_observation", "message_id": assistant_message.get("id", ""), **project_metrics},
+    )
+    return ChatResponse(
+        reply=reply,
+        session_id=session_id,
+        metrics={
+            "message_id": assistant_message.get("id", ""),
+            "source": "self_observation",
+            "ok": summary.ok,
+            "read_only": True,
+            "intent": "self_observation",
+            "response_mode": "self_observation",
+            "self_observation_source_status": summary.source_status,
+            "repo_files_indexed": repo_files_indexed,
+            "reader_summary_count": summary.reader_summary_count,
+            "improvement_priority_count": summary.proposal_count,
+            "central_file_count": len(summary.central_files),
+            "apply_enabled": summary.apply_enabled,
+            **project_metrics,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **answer_specificity_metrics,
+            **understanding_metrics,
+        },
     )
 
 
@@ -1012,6 +1243,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     answer_specificity_metrics = {"answer_specificity": "project_v0"} if answer_specificity_policy else {}
     memory_candidate_batch, memory_candidate_metrics = _extract_memory_candidate_preview(text)
     memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
+    self_observation_query = _is_self_observation_query(text)
     cockpit_status_query = _is_cockpit_status_query(text)
     project_work_turn = message_understanding.mode == "project_work"
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
@@ -1032,7 +1264,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             },
         )
 
-    if not cockpit_status_query:
+    if not cockpit_status_query and not self_observation_query:
         memory_review_enqueue_metrics = _build_memory_review_enqueue_metrics(memory_candidate_batch, services.settings)
 
     session = services.chat_store.ensure_session(payload.session_id, title_hint=text)
@@ -1046,6 +1278,16 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     )
     if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
         return _build_live_data_response(services=services, session_id=session.id)
+    if self_observation_query:
+        return _build_self_observation_chat_response(
+            services=services,
+            session_id=session.id,
+            project_metrics=project_metrics,
+            memory_candidate_metrics=memory_candidate_metrics,
+            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+            understanding_metrics=understanding_metrics,
+            answer_specificity_metrics=answer_specificity_metrics,
+        )
     if cockpit_status_query:
         return _build_cockpit_chat_response(
             services=services,

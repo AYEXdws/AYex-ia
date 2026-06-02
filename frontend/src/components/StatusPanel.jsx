@@ -23,6 +23,11 @@ export default function StatusPanel({
   selfRepoMap,
   selfSystemUnderstanding,
   selfImprovementPlan,
+  selfReaderSummaries,
+  selfArchitectReview,
+  selfEditProposals,
+  selfVerifiedApplyLoop,
+  selfLearningCandidates,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -196,6 +201,11 @@ export default function StatusPanel({
           selfRepoMap={selfRepoMap}
           selfSystemUnderstanding={selfSystemUnderstanding}
           selfImprovementPlan={selfImprovementPlan}
+          selfReaderSummaries={selfReaderSummaries}
+          selfArchitectReview={selfArchitectReview}
+          selfEditProposals={selfEditProposals}
+          selfVerifiedApplyLoop={selfVerifiedApplyLoop}
+          selfLearningCandidates={selfLearningCandidates}
         />
       </Panel>
 
@@ -726,10 +736,31 @@ function PersonalDomainsPanel({ personalDomains }) {
   );
 }
 
-function SelfObservationPanel({ selfRepoMap, selfSystemUnderstanding, selfImprovementPlan }) {
+function SelfObservationPanel({
+  selfRepoMap,
+  selfSystemUnderstanding,
+  selfImprovementPlan,
+  selfReaderSummaries,
+  selfArchitectReview,
+  selfEditProposals,
+  selfVerifiedApplyLoop,
+  selfLearningCandidates
+}) {
   const priorities = Array.isArray(selfImprovementPlan?.priorities) ? selfImprovementPlan.priorities.slice(0, 5) : [];
   const centralFiles = Array.isArray(selfRepoMap?.central_files) ? selfRepoMap.central_files.slice(0, 4) : [];
-  if (!selfRepoMap && !selfSystemUnderstanding && !selfImprovementPlan) {
+  const readerItems = Array.isArray(selfReaderSummaries?.items) ? selfReaderSummaries.items.slice(0, 3) : [];
+  const proposals = Array.isArray(selfEditProposals?.proposals) ? selfEditProposals.proposals.slice(0, 3) : [];
+  const learningCandidates = Array.isArray(selfLearningCandidates?.candidates) ? selfLearningCandidates.candidates.slice(0, 3) : [];
+  if (
+    !selfRepoMap &&
+    !selfSystemUnderstanding &&
+    !selfImprovementPlan &&
+    !selfReaderSummaries &&
+    !selfArchitectReview &&
+    !selfEditProposals &&
+    !selfVerifiedApplyLoop &&
+    !selfLearningCandidates
+  ) {
     return <EmptyCard text="Self-observation henuz yuklenmedi." />;
   }
   return (
@@ -740,6 +771,10 @@ function SelfObservationPanel({ selfRepoMap, selfSystemUnderstanding, selfImprov
           ['Git state', selfRepoMap?.git?.working_tree_state || 'unknown'],
           ['Changed', selfRepoMap?.git?.changed_count ?? '-'],
           ['Confidence', selfSystemUnderstanding?.confidence || 'unknown'],
+          ['Reader summaries', selfReaderSummaries?.summary_count ?? '-'],
+          ['Self proposals', selfEditProposals?.proposals?.length ?? '-'],
+          ['Apply enabled', selfVerifiedApplyLoop?.apply_enabled ? 'yes' : 'no'],
+          ['Learning preview', selfLearningCandidates?.candidates?.length ?? '-'],
         ]}
       />
       <DecisionCard
@@ -750,9 +785,42 @@ function SelfObservationPanel({ selfRepoMap, selfSystemUnderstanding, selfImprov
           selfSystemUnderstanding?.next_best_step ? `Next: ${selfSystemUnderstanding.next_best_step}` : '',
         ].filter(Boolean)}
       />
+      <DecisionCard
+        label={selfArchitectReview?.architecture_label || 'Architect review'}
+        summary={selfArchitectReview?.architecture_summary || 'Architect review henuz yuklenmedi.'}
+        reasons={[
+          selfArchitectReview?.strongest_layer ? `Strongest: ${selfArchitectReview.strongest_layer}` : '',
+          selfArchitectReview?.weakest_layer ? `Weakest: ${selfArchitectReview.weakest_layer}` : '',
+          selfArchitectReview?.next_architecture_move ? `Next: ${selfArchitectReview.next_architecture_move}` : '',
+        ].filter(Boolean)}
+      />
+      <DecisionCard
+        label="Verified apply gate"
+        summary={
+          selfVerifiedApplyLoop?.apply_enabled
+            ? 'Apply yolu acik gorunuyor.'
+            : 'Apply yolu kapali; sistem proposal-only ve approval-gated kalmali.'
+        }
+        reasons={[
+          selfVerifiedApplyLoop?.current_gate ? `Gate: ${selfVerifiedApplyLoop.current_gate}` : '',
+          ...(Array.isArray(selfVerifiedApplyLoop?.blocked_until) ? selfVerifiedApplyLoop.blocked_until.slice(0, 2) : []),
+        ].filter(Boolean)}
+      />
       <ReasonList
         title="Central files"
         items={centralFiles.map((item) => `${item.path} · ${item.reason || item.importance}`)}
+      />
+      <ReasonList
+        title="Reader summaries"
+        items={readerItems.map((item) => `${item.path} · ${item.purpose || item.change_sensitivity}`)}
+      />
+      <ReasonList
+        title="Self-edit proposals"
+        items={proposals.map((item) => `${item.title} · ${item.risk_level || 'unknown'} · apply ${item.apply_allowed ? 'allowed' : 'blocked'}`)}
+      />
+      <ReasonList
+        title="Learning preview"
+        items={learningCandidates.map((item) => `${item.candidate_type}: ${item.summary}`)}
       />
       <ReasonList
         title="Risk flags"

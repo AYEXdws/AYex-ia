@@ -28,6 +28,11 @@ export default function SystemPage() {
   const [selfRepoMap, setSelfRepoMap] = useState(null);
   const [selfSystemUnderstanding, setSelfSystemUnderstanding] = useState(null);
   const [selfImprovementPlan, setSelfImprovementPlan] = useState(null);
+  const [selfReaderSummaries, setSelfReaderSummaries] = useState(null);
+  const [selfArchitectReview, setSelfArchitectReview] = useState(null);
+  const [selfEditProposals, setSelfEditProposals] = useState(null);
+  const [selfVerifiedApplyLoop, setSelfVerifiedApplyLoop] = useState(null);
+  const [selfLearningCandidates, setSelfLearningCandidates] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -77,6 +82,11 @@ export default function SystemPage() {
     setSelfRepoMap(null);
     setSelfSystemUnderstanding(null);
     setSelfImprovementPlan(null);
+    setSelfReaderSummaries(null);
+    setSelfArchitectReview(null);
+    setSelfEditProposals(null);
+    setSelfVerifiedApplyLoop(null);
+    setSelfLearningCandidates(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -121,6 +131,11 @@ export default function SystemPage() {
         repoMapData,
         systemUnderstandingData,
         improvementPlanData,
+        readerSummariesData,
+        architectReviewData,
+        selfEditProposalsData,
+        verifiedApplyLoopData,
+        learningCandidatesData,
         grantData,
         intelData,
         operatorData,
@@ -140,6 +155,11 @@ export default function SystemPage() {
         fetchAuthed('/self/repo-map').catch(() => null),
         fetchAuthed('/self/system-understanding').catch(() => null),
         fetchAuthed('/self/improvement-plan').catch(() => null),
+        fetchAuthed('/self/reader-summaries').catch(() => null),
+        fetchAuthed('/self/architect-review').catch(() => null),
+        fetchAuthed('/self/self-edit-proposals').catch(() => null),
+        fetchAuthed('/self/verified-apply-loop').catch(() => null),
+        fetchAuthed('/self/learning-candidates').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -162,6 +182,11 @@ export default function SystemPage() {
       setSelfRepoMap(repoMapData || null);
       setSelfSystemUnderstanding(systemUnderstandingData || null);
       setSelfImprovementPlan(improvementPlanData || null);
+      setSelfReaderSummaries(readerSummariesData || null);
+      setSelfArchitectReview(architectReviewData || null);
+      setSelfEditProposals(selfEditProposalsData || null);
+      setSelfVerifiedApplyLoop(verifiedApplyLoopData || null);
+      setSelfLearningCandidates(learningCandidatesData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -364,6 +389,11 @@ export default function SystemPage() {
                 selfRepoMap={selfRepoMap}
                 selfSystemUnderstanding={selfSystemUnderstanding}
                 selfImprovementPlan={selfImprovementPlan}
+                selfReaderSummaries={selfReaderSummaries}
+                selfArchitectReview={selfArchitectReview}
+                selfEditProposals={selfEditProposals}
+                selfVerifiedApplyLoop={selfVerifiedApplyLoop}
+                selfLearningCandidates={selfLearningCandidates}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}

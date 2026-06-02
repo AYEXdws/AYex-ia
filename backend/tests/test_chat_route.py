@@ -273,6 +273,23 @@ def test_chat_cockpit_status_query_uses_read_only_cockpit_summary():
     assert services.model.calls == 0
 
 
+def test_chat_self_observation_query_uses_read_only_repo_summary():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="AYEX-IA kendi dosyalarını oku ve repo durumun ne söyle")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert out.metrics["intent"] == "self_observation"
+    assert out.metrics["response_mode"] == "self_observation"
+    assert out.metrics["read_only"] is True
+    assert out.metrics["source"] == "self_observation"
+    assert out.metrics["reader_summary_count"] >= 0
+    assert out.metrics["apply_enabled"] is False
+    assert "Kısa hüküm:" in out.reply
+    assert "Güvenlik sınırı:" in out.reply
+    assert services.model.calls == 0
+
+
 def test_chat_product_vision_query_uses_context_engine_packet():
     services = _FakeServices(model_text="AYEX-IA'nin farki kalici baglam ve anlam.")
     payload = ChatRequest(text="Beni ChatGPT yerine AYEX-IA kullanmaya itecek temel fark ne?")

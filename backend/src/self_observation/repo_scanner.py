@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
@@ -20,6 +21,11 @@ EXCLUDED_DIRS = {
 SECRET_FILE_NAMES = {".env"}
 RUNTIME_DIRS = {".ayex"}
 MAX_FILES = 1200
+MAX_READER_SUMMARIES = 12
+MAX_READER_CHARS = 6000
+SENSITIVE_LOOKING_RE = re.compile(
+    r"(?i)(api[_-]?key|token|secret|password|passwd|jwt|credential|private[_-]?url)\s*[:=]\s*['\"]?[^'\"\s]{8,}"
+)
 
 
 @dataclass(frozen=True)
@@ -245,6 +251,182 @@ def build_improvement_plan(project_root: str | Path) -> dict[str, Any]:
     }
 
 
+def build_reader_summaries(project_root: str | Path, limit: int = MAX_READER_SUMMARIES) -> dict[str, Any]:
+    root = Path(project_root).resolve()
+    contract = build_reader_contract(root)
+    safe_limit = max(1, min(MAX_READER_SUMMARIES, int(limit or MAX_READER_SUMMARIES)))
+    summaries = []
+    for rel in list(contract.get("allowed_inputs") or [])[:safe_limit]:
+        path = (root / rel).resolve()
+        if not _path_inside_root(path, root) or not path.exists() or path.is_dir() or _is_excluded(path):
+            continue
+        area = _area(Path(rel))
+        kind = _kind(path)
+        if not _safe_summary_allowed(rel, area=area, kind=kind):
+            continue
+        summaries.append(_build_reader_summary_for_file(path, root=root, rel=rel, area=area, kind=kind))
+    return {
+        "ok": True,
+        "read_only": True,
+        "model_role": "deterministic_reader_agent_v0",
+        "summary_count": len(summaries),
+        "items": summaries,
+        "safety_rules_applied": [
+            "No .env files read.",
+            "No raw .ayex runtime payloads read.",
+            "No full file contents returned.",
+            "Sensitive-looking key/value lines are replaced with a detection note.",
+        ],
+    }
+
+
+def build_architect_review(project_root: str | Path) -> dict[str, Any]:
+    repo = build_repo_map(project_root)
+    understanding = build_system_understanding(project_root)
+    readers = build_reader_summaries(project_root)
+    plan = build_improvement_plan(project_root)
+    area_counts = dict(repo.get("area_counts") or {})
+    central_paths = [str(item.get("path") or "") for item in list(repo.get("central_files") or [])[:8] if item.get("path")]
+    changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
+    weakest = "verified self-edit and learning loop"
+    strongest = "read-only cockpit, safety gates, and backend route structure"
+    if not area_counts.get("frontend"):
+        weakest = "frontend operator surface"
+    elif not readers.get("summary_count"):
+        weakest = "safe file reading contract execution"
+    risk = "warning" if changed_count else "medium"
+    next_move = "Stabilize deterministic reader summaries, then connect proposal-only self-edit to approval-gated patch flow."
+    if changed_count:
+        next_move = "Stabilize or commit the dirty worktree before enabling any write-capable self-improvement step."
+    return {
+        "ok": True,
+        "read_only": True,
+        "architecture_label": "agentic_cockpit_foundation",
+        "architecture_summary": (
+            "AYEX-IA currently has a private FastAPI/React operator cockpit with read-only self-observation. "
+            "It can inspect its repo shape and produce deterministic planning signals, but it is not yet an autonomous self-editing agent."
+        ),
+        "strongest_layer": strongest,
+        "weakest_layer": weakest,
+        "next_architecture_move": next_move,
+        "risk_level": risk,
+        "constraints": [
+            "No raw secret, .env, .ayex payload, diff, or private runtime content may be exposed.",
+            "Reader and architect layers are deterministic v0; no external model orchestration is wired here.",
+            "Self-edit must remain proposal-only until user approval and verification gates exist.",
+        ],
+        "evidence_paths": central_paths,
+        "reader_summary_count": int(readers.get("summary_count") or 0),
+        "improvement_priority_count": len(list(plan.get("priorities") or [])),
+        "biggest_risk": str(understanding.get("biggest_risk") or ""),
+    }
+
+
+def build_self_edit_proposals(project_root: str | Path) -> dict[str, Any]:
+    plan = build_improvement_plan(project_root)
+    proposals = []
+    for item in list(plan.get("priorities") or [])[:5]:
+        priority = _safe_number(item.get("priority"))
+        title = str(item.get("title") or f"Priority {priority}").strip()
+        proposals.append(
+            {
+                "id": f"self-edit-{priority or len(proposals) + 1}",
+                "title": title,
+                "intent": _proposal_intent_from_title(title),
+                "affected_files": list(item.get("affected_files") or []),
+                "risk_level": str(item.get("risk_level") or "medium"),
+                "why_now": str(item.get("why_now") or ""),
+                "proposed_change_summary": _proposal_summary_from_title(title),
+                "verification_plan": list(item.get("verification_plan") or []),
+                "requires_user_approval": True,
+                "apply_allowed": False,
+            }
+        )
+    return {
+        "ok": True,
+        "read_only": True,
+        "proposal_only": True,
+        "apply_enabled": False,
+        "proposals": proposals,
+        "safety_note": "These are self-edit intentions only; no patch file is written and no apply path is invoked.",
+    }
+
+
+def build_verified_apply_loop(project_root: str | Path) -> dict[str, Any]:
+    repo = build_repo_map(project_root)
+    changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
+    return {
+        "ok": True,
+        "read_only": True,
+        "apply_enabled": False,
+        "current_gate": "proposal_only",
+        "required_steps": [
+            "Select one proposal.",
+            "Create a patch proposal without applying it.",
+            "Get explicit user approval.",
+            "Apply the patch in a scoped change.",
+            "Run Python AST validation.",
+            "Run frontend parse/build validation when frontend files change.",
+            "Run targeted tests.",
+            "Report result, risks, and changed files.",
+            "Create memory candidate for reviewed outcome only.",
+        ],
+        "blocked_until": [
+            "User approves a specific proposal.",
+            "Patch proposal exists and contains no raw secret/private payload.",
+            "Verification plan is selected.",
+            "Worktree hygiene is acceptable for the selected change." if changed_count else "No blocking dirty-worktree signal detected.",
+        ],
+        "verification_commands": [
+            "python3 -m compileall -q backend/src",
+            "npm --prefix frontend run build",
+            "PYTHONPATH=. .venv/bin/python -m pytest <targeted-tests> -q",
+            "git diff --check -- <changed-files>",
+        ],
+        "safety_note": "This endpoint describes the loop only; it does not approve, apply, restore, delete, or write memory.",
+    }
+
+
+def build_learning_candidates(project_root: str | Path) -> dict[str, Any]:
+    architect = build_architect_review(project_root)
+    proposals = build_self_edit_proposals(project_root)
+    candidates = [
+        {
+            "id": "learning-self-observation",
+            "candidate_type": "project_knowledge",
+            "summary": "AYEX-IA has deterministic self-observation endpoints for repo, file, code, reader contract, understanding, and improvement plan.",
+            "reason": "This is stable project-state knowledge after verification.",
+            "requires_review": True,
+        },
+        {
+            "id": "learning-reader-agent-v0",
+            "candidate_type": "architecture_note",
+            "summary": "Reader Agent v0 is deterministic and summarizes allowed files without external model calls.",
+            "reason": "It defines the safe handoff shape for a future cheap reader model.",
+            "requires_review": True,
+        },
+        {
+            "id": "learning-self-edit-gate",
+            "candidate_type": "safety_rule",
+            "summary": "Self-edit remains proposal-only until user approval and verification gates are satisfied.",
+            "reason": "This protects AYEX-IA from uncontrolled mutation while building agentic capability.",
+            "requires_review": True,
+        },
+    ]
+    return {
+        "ok": True,
+        "read_only": True,
+        "auto_persist_enabled": False,
+        "review_queue_write_enabled": False,
+        "candidates": candidates[:5],
+        "source_summary": {
+            "architecture_label": architect.get("architecture_label", ""),
+            "proposal_count": len(list(proposals.get("proposals") or [])),
+        },
+        "safety_note": "Candidates are preview-only and are not enqueued into memory review.",
+    }
+
+
 def scan_files(project_root: str | Path) -> list[ObservedFile]:
     root = Path(project_root).resolve()
     out: list[ObservedFile] = []
@@ -364,6 +546,189 @@ def _route_decorators(parsed: ast.AST) -> list[dict[str, Any]]:
                     path = str(dec.args[0].value or "")
                 routes.append({"method": method.upper(), "route": path, "handler": node.name})
     return routes
+
+
+def _build_reader_summary_for_file(path: Path, *, root: Path, rel: str, area: str, kind: str) -> dict[str, Any]:
+    text, truncated, sensitive_detected = _safe_read_limited(path)
+    if sensitive_detected:
+        return {
+            "path": rel,
+            "purpose": _purpose_for_path(rel, area=area, kind=kind),
+            "public_interfaces": ["sensitive-looking value detected; interfaces suppressed"],
+            "dependencies": [],
+            "risks": ["sensitive-looking value detected"],
+            "change_sensitivity": "high",
+            "recommended_reader_confidence": "low",
+        }
+    interfaces: list[str] = []
+    dependencies: list[str] = []
+    risks: list[str] = []
+    if kind == "python":
+        parsed = _parse_python(path)
+        if parsed is not None:
+            interfaces = _python_public_interfaces(parsed)
+            dependencies = _python_dependencies(parsed)
+            routes = _route_decorators(parsed)
+            if routes:
+                interfaces.extend([f"{route['method']} {route['route']} -> {route['handler']}" for route in routes[:6]])
+        else:
+            risks.append("python_parse_failed")
+    elif kind in {"javascript", "jsx"}:
+        interfaces = _js_public_interfaces(text)
+        dependencies = _js_dependencies(text)
+    elif kind == "markdown":
+        interfaces = _markdown_headings(text)
+    elif kind in {"json", "config", "text"}:
+        interfaces = [f"{kind} configuration/text artifact"]
+    if truncated:
+        risks.append("summary_input_truncated")
+    if rel.startswith("backend/src/routes/") or rel in {"backend/src/index.py", "backend/src/schemas.py"}:
+        sensitivity = "high"
+    elif rel.startswith("frontend/src/"):
+        sensitivity = "medium"
+    else:
+        sensitivity = "medium" if area in {"docs", "scripts", "tests"} else "low"
+    confidence = "medium" if risks else "high"
+    return {
+        "path": _rel(path, root),
+        "purpose": _purpose_for_path(rel, area=area, kind=kind),
+        "public_interfaces": interfaces[:10] or ["No public interface detected from safe metadata."],
+        "dependencies": dependencies[:10],
+        "risks": risks[:6],
+        "change_sensitivity": sensitivity,
+        "recommended_reader_confidence": confidence,
+    }
+
+
+def _safe_read_limited(path: Path, max_chars: int = MAX_READER_CHARS) -> tuple[str, bool, bool]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "", False, False
+    sample = text[: max_chars + 1]
+    sensitive_detected = bool(SENSITIVE_LOOKING_RE.search(sample))
+    return sample[:max_chars], len(text) > max_chars, sensitive_detected
+
+
+def _python_public_interfaces(parsed: ast.AST) -> list[str]:
+    out = []
+    for node in getattr(parsed, "body", []):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            out.append(f"{prefix} {node.name}")
+        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+            out.append(f"class {node.name}")
+    return out[:10]
+
+
+def _python_dependencies(parsed: ast.AST) -> list[str]:
+    deps = []
+    for node in getattr(parsed, "body", []):
+        if isinstance(node, ast.Import):
+            deps.extend(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = str(node.module or "").split(".", 1)[0]
+            if module:
+                deps.append(module)
+    return sorted(set(deps))[:12]
+
+
+def _js_public_interfaces(text: str) -> list[str]:
+    patterns = [
+        r"export\s+default\s+function\s+([A-Za-z0-9_]+)",
+        r"export\s+function\s+([A-Za-z0-9_]+)",
+        r"function\s+([A-Z][A-Za-z0-9_]+)",
+        r"const\s+([A-Z][A-Za-z0-9_]+)\s*=",
+    ]
+    out = []
+    for pattern in patterns:
+        out.extend(re.findall(pattern, text))
+    return [f"component/function {name}" for name in list(dict.fromkeys(out))[:10]]
+
+
+def _js_dependencies(text: str) -> list[str]:
+    deps = []
+    for line in text.splitlines()[:120]:
+        match = re.search(r"from\s+['\"]([^'\"]+)['\"]", line)
+        if match:
+            deps.append(match.group(1))
+    return list(dict.fromkeys(deps))[:12]
+
+
+def _markdown_headings(text: str) -> list[str]:
+    headings = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            if heading:
+                headings.append(f"heading: {heading[:120]}")
+        if len(headings) >= 10:
+            break
+    return headings
+
+
+def _purpose_for_path(path: str, *, area: str, kind: str) -> str:
+    if path == "backend/src/routes/chat.py":
+        return "Chat orchestration route and model/context decision surface."
+    if path.startswith("backend/src/routes/"):
+        return "Backend API route module."
+    if path == "backend/src/schemas.py":
+        return "Shared API response/request schema definitions."
+    if path == "backend/src/index.py":
+        return "FastAPI app composition and route registration."
+    if path.startswith("backend/src/self_observation/"):
+        return "AYEX-IA self-observation and repo understanding layer."
+    if path.startswith("frontend/src/components/"):
+        return "Frontend operator UI component."
+    if path.startswith("frontend/src/pages/"):
+        return "Frontend page-level operator surface."
+    if area == "docs" or kind == "markdown":
+        return "Project documentation or checkpoint knowledge."
+    return f"{area} {kind} artifact."
+
+
+def _proposal_intent_from_title(title: str) -> str:
+    normalized = title.lower()
+    if "reader" in normalized:
+        return "reader_agent"
+    if "chat" in normalized:
+        return "chat_self_observation"
+    if "proposal" in normalized or "self-edit" in normalized:
+        return "proposal_only_self_edit"
+    if "memory" in normalized:
+        return "reviewed_learning"
+    return "repo_stabilization"
+
+
+def _proposal_summary_from_title(title: str) -> str:
+    normalized = title.lower()
+    if "commit" in normalized or "push" in normalized:
+        return "Cleanly stabilize the current baseline before expanding agentic behavior."
+    if "reader" in normalized:
+        return "Add safe deterministic reader output first, then later connect a cheap reader model behind the same contract."
+    if "chat" in normalized:
+        return "Let chat answer self/project-state questions from safe self-observation metadata."
+    if "proposal" in normalized or "self-edit" in normalized:
+        return "Produce proposed changes without applying them until approval and verification gates pass."
+    if "memory" in normalized:
+        return "Turn verified outcomes into reviewable memory candidates instead of automatic memory writes."
+    return "Improve AYEX-IA through a scoped, approval-gated change."
+
+
+def _safe_number(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _path_inside_root(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def _parse_python(path: Path) -> ast.AST | None:
