@@ -325,4 +325,8 @@ class InsightsOverviewResponse(BaseModel):
     top_risk: str = ""
     next_best_step: str = ""
     pending_attention: str = ""
+    decision_label: str = ""
+    decision_reason: str = ""
+    today_focus: str = ""
+    avoid_now: str = ""
     insight_cards: list[InsightCardResponse] = Field(default_factory=list)

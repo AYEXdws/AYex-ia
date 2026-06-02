@@ -41,6 +41,14 @@ def insights_overview() -> InsightsOverviewResponse:
     )
     top_risk = _top_risk(operator.changed_entries, actions.patch_proposals_count, memory.total_pending, projects.risk_level)
     next_best_step = _next_best_step(active_name, operator.changed_entries, actions.patch_proposals_count, memory.total_pending)
+    decision = _decision_surface(
+        active_project=active_name,
+        changed_entries=operator.changed_entries,
+        memory_pending=memory.total_pending,
+        approvals=actions.approvals_count,
+        patch_proposals=actions.patch_proposals_count,
+        project_risk=projects.risk_level,
+    )
 
     return InsightsOverviewResponse(
         ok=True,
@@ -50,6 +58,10 @@ def insights_overview() -> InsightsOverviewResponse:
         top_risk=top_risk,
         next_best_step=next_best_step,
         pending_attention=_pending_attention(memory.total_pending, actions.approvals_count, actions.patch_proposals_count),
+        decision_label=decision["decision_label"],
+        decision_reason=decision["decision_reason"],
+        today_focus=decision["today_focus"],
+        avoid_now=decision["avoid_now"],
         insight_cards=cards[:5],
     )
 
@@ -147,6 +159,58 @@ def _pending_attention(memory_pending: int, approvals: int, patch_proposals: int
     if not visible:
         return "Bekleyen operator kaydi gorunmuyor."
     return "Bekleyenler: " + ", ".join(visible) + "."
+
+
+def _decision_surface(
+    *,
+    active_project: str,
+    changed_entries: int,
+    memory_pending: int,
+    approvals: int,
+    patch_proposals: int,
+    project_risk: str,
+) -> dict[str, str]:
+    if changed_entries > 100:
+        return {
+            "decision_label": "Once stabilize et",
+            "decision_reason": "Worktree cok kirli oldugunda yeni capability eklemek review ve deploy riskini buyutur.",
+            "today_focus": "Degisiklikleri commit/alan gruplarina ayir ve cockpit karar yuzeyini temiz tut.",
+            "avoid_now": "Yeni write-capable memory/action davranisi ekleme.",
+        }
+    if patch_proposals or approvals:
+        return {
+            "decision_label": "Action safety'yi incele",
+            "decision_reason": "Bekleyen approval veya patch proposal varken once risk ve niyet netlestirilmeli.",
+            "today_focus": "Action Review ozetlerini oku; apply/restore akisini ayri fazda tut.",
+            "avoid_now": "Tek tik apply, restore veya otomatik approval ekleme.",
+        }
+    if memory_pending:
+        return {
+            "decision_label": "Memory review'e odaklan",
+            "decision_reason": "Kalici hafiza guven siniridir; pending adaylar truth kabul edilmeden incelenmeli.",
+            "today_focus": "Memory adaylarini tip, confidence ve redacted summary seviyesinde siniflandir.",
+            "avoid_now": "Raw evidence gostermek veya otomatik memory apply yapmak.",
+        }
+    if project_risk in {"warning", "critical"}:
+        return {
+            "decision_label": "Project state'i netlestir",
+            "decision_reason": "Proje alanlari zayifsa AYEX-IA siradaki adimi dogru baglama oturtamaz.",
+            "today_focus": "Aktif proje icin open loop, risk, karar ve next action alanlarini tamamla.",
+            "avoid_now": "Public/physical genislemeye gecme.",
+        }
+    if active_project:
+        return {
+            "decision_label": "Uretime devam et",
+            "decision_reason": "Buyuk pending veya safety riski gorunmuyor; aktif proje uzerinden ilerlemek mantikli.",
+            "today_focus": f"{active_project} icin en yakin next action'i tamamla.",
+            "avoid_now": "Cekirdege baglanmayan yeni yan ozellik ekleme.",
+        }
+    return {
+        "decision_label": "Ana odagi sec",
+        "decision_reason": "Aktif proje yoksa cockpit sayilari karar uretmek icin yeterli baglama sahip degil.",
+        "today_focus": "Once tek ana proje odagini belirle.",
+        "avoid_now": "Ayni anda public, physical ve automation katmanlarini buyutme.",
+    }
 
 
 def _insight_cards(

@@ -307,6 +307,14 @@ function InsightOverviewPanel({ insightOverview }) {
   const cards = Array.isArray(insightOverview?.insight_cards) ? insightOverview.insight_cards.slice(0, 5) : [];
   return (
     <div className="space-y-3">
+      <DecisionCard
+        label={insightOverview?.decision_label || 'Decision surface'}
+        summary={insightOverview?.decision_reason || 'AYEX henuz bugunku karar yuzeyini hesaplamadi.'}
+        reasons={[
+          insightOverview?.today_focus ? `Bugunku odak: ${insightOverview.today_focus}` : '',
+          insightOverview?.avoid_now ? `Simdilik kacin: ${insightOverview.avoid_now}` : '',
+        ].filter(Boolean)}
+      />
       <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
         <MeaningRow label="System state" value={insightOverview?.system_state || 'Insight henuz yuklenmedi.'} />
         <div className="mt-3">
