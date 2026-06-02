@@ -2,16 +2,48 @@
 
 #include <Arduino.h>
 
+#if defined(__has_include) && __has_include("device_config.local.h")
+#include "device_config.local.h"
+#endif
+
+#ifndef DEVICE_CONFIG_WIFI_SSID
+#define DEVICE_CONFIG_WIFI_SSID "CHANGE_ME_WIFI_SSID"
+#endif
+
+#ifndef DEVICE_CONFIG_WIFI_PASS
+#define DEVICE_CONFIG_WIFI_PASS "CHANGE_ME_WIFI_PASSWORD"
+#endif
+
+#ifndef DEVICE_CONFIG_AYEX_VOICE_HOST
+#define DEVICE_CONFIG_AYEX_VOICE_HOST "CHANGE_ME_BACKEND_HOST"
+#endif
+
+#ifndef DEVICE_CONFIG_AYEX_VOICE_PORT
+#define DEVICE_CONFIG_AYEX_VOICE_PORT 8000
+#endif
+
+#ifndef DEVICE_CONFIG_AYEX_VOICE_PATH
+#define DEVICE_CONFIG_AYEX_VOICE_PATH "/voice/turn"
+#endif
+
+#ifndef DEVICE_CONFIG_AYEX_WORKSPACE
+#define DEVICE_CONFIG_AYEX_WORKSPACE ""
+#endif
+
+#ifndef DEVICE_CONFIG_AYEX_VOICE_NAME
+#define DEVICE_CONFIG_AYEX_VOICE_NAME "alloy"
+#endif
+
 namespace device_config {
 
-// Fill these before uploading.
-inline constexpr const char* WIFI_SSID = "AYEX";
-inline constexpr const char* WIFI_PASS = "AYEX293905a";
-inline constexpr const char* AYEX_VOICE_HOST = "192.168.1.10";
-inline constexpr uint16_t AYEX_VOICE_PORT = 8000;
-inline constexpr const char* AYEX_VOICE_PATH = "/voice/turn";  // Backward-compatible endpoint alias.
-inline constexpr const char* AYEX_WORKSPACE = "/Users/ayexdws/ayex-ia";
-inline constexpr const char* AYEX_VOICE_NAME = "alloy";
+// Override local values in ignored `device_config.local.h` before uploading.
+inline constexpr const char* WIFI_SSID = DEVICE_CONFIG_WIFI_SSID;
+inline constexpr const char* WIFI_PASS = DEVICE_CONFIG_WIFI_PASS;
+inline constexpr const char* AYEX_VOICE_HOST = DEVICE_CONFIG_AYEX_VOICE_HOST;
+inline constexpr uint16_t AYEX_VOICE_PORT = DEVICE_CONFIG_AYEX_VOICE_PORT;
+inline constexpr const char* AYEX_VOICE_PATH = DEVICE_CONFIG_AYEX_VOICE_PATH;  // Backward-compatible endpoint alias.
+inline constexpr const char* AYEX_WORKSPACE = DEVICE_CONFIG_AYEX_WORKSPACE;
+inline constexpr const char* AYEX_VOICE_NAME = DEVICE_CONFIG_AYEX_VOICE_NAME;
 
 inline constexpr uint32_t SAMPLE_RATE = 24000;
 inline constexpr uint32_t HTTP_TIMEOUT_MS = 180000;
