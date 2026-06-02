@@ -25,6 +25,9 @@ export default function SystemPage() {
   const [personalDomains, setPersonalDomains] = useState(null);
   const [voiceStatus, setVoiceStatus] = useState(null);
   const [publicInsightPreview, setPublicInsightPreview] = useState(null);
+  const [selfRepoMap, setSelfRepoMap] = useState(null);
+  const [selfSystemUnderstanding, setSelfSystemUnderstanding] = useState(null);
+  const [selfImprovementPlan, setSelfImprovementPlan] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -71,6 +74,9 @@ export default function SystemPage() {
     setPersonalDomains(null);
     setVoiceStatus(null);
     setPublicInsightPreview(null);
+    setSelfRepoMap(null);
+    setSelfSystemUnderstanding(null);
+    setSelfImprovementPlan(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -112,6 +118,9 @@ export default function SystemPage() {
         domainData,
         voiceData,
         publicPreviewData,
+        repoMapData,
+        systemUnderstandingData,
+        improvementPlanData,
         grantData,
         intelData,
         operatorData,
@@ -128,6 +137,9 @@ export default function SystemPage() {
         fetchAuthed('/self/domains').catch(() => null),
         fetchAuthed('/voice/status').catch(() => null),
         fetchAuthed('/public/insights/preview').catch(() => null),
+        fetchAuthed('/self/repo-map').catch(() => null),
+        fetchAuthed('/self/system-understanding').catch(() => null),
+        fetchAuthed('/self/improvement-plan').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -147,6 +159,9 @@ export default function SystemPage() {
       setPersonalDomains(domainData || null);
       setVoiceStatus(voiceData || null);
       setPublicInsightPreview(publicPreviewData || null);
+      setSelfRepoMap(repoMapData || null);
+      setSelfSystemUnderstanding(systemUnderstandingData || null);
+      setSelfImprovementPlan(improvementPlanData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -346,6 +361,9 @@ export default function SystemPage() {
                 personalDomains={personalDomains}
                 voiceStatus={voiceStatus}
                 publicInsightPreview={publicInsightPreview}
+                selfRepoMap={selfRepoMap}
+                selfSystemUnderstanding={selfSystemUnderstanding}
+                selfImprovementPlan={selfImprovementPlan}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}

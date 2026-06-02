@@ -234,6 +234,68 @@ class PersonalDomainsResponse(BaseModel):
     domains: list[PersonalDomainCardResponse] = Field(default_factory=list)
 
 
+class SelfRepoMapResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total_files_indexed: int = 0
+    area_counts: Dict[str, int] = Field(default_factory=dict)
+    kind_counts: Dict[str, int] = Field(default_factory=dict)
+    central_files: list[Dict[str, Any]] = Field(default_factory=list)
+    risk_flags: list[str] = Field(default_factory=list)
+    git: Dict[str, Any] = Field(default_factory=dict)
+    summary: str = ""
+
+
+class SelfFileCatalogResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total_files_indexed: int = 0
+    items: list[Dict[str, Any]] = Field(default_factory=list)
+    excluded: list[str] = Field(default_factory=list)
+
+
+class SelfCodeMapResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    backend_modules: list[Dict[str, Any]] = Field(default_factory=list)
+    routes: list[Dict[str, Any]] = Field(default_factory=list)
+    frontend_files: list[Dict[str, Any]] = Field(default_factory=list)
+    summary: str = ""
+
+
+class ReaderAgentContractResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    model_role: str = ""
+    objective: str = ""
+    allowed_inputs: list[str] = Field(default_factory=list)
+    forbidden_inputs: list[str] = Field(default_factory=list)
+    max_chars_per_file: int = 0
+    required_output_fields: list[str] = Field(default_factory=list)
+    handoff_target: str = ""
+    safety_rules: list[str] = Field(default_factory=list)
+
+
+class SelfSystemUnderstandingResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    current_identity: str = ""
+    implemented_capabilities: list[str] = Field(default_factory=list)
+    designed_not_implemented: list[str] = Field(default_factory=list)
+    repo_shape: Dict[str, int] = Field(default_factory=dict)
+    code_summary: str = ""
+    biggest_risk: str = ""
+    next_best_step: str = ""
+    confidence: str = "unknown"
+
+
+class SelfImprovementPlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    summary: str = ""
+    priorities: list[Dict[str, Any]] = Field(default_factory=list)
+
+
 class VoiceStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

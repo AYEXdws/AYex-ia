@@ -20,6 +20,9 @@ export default function StatusPanel({
   personalDomains,
   voiceStatus,
   publicInsightPreview,
+  selfRepoMap,
+  selfSystemUnderstanding,
+  selfImprovementPlan,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -186,6 +189,14 @@ export default function StatusPanel({
           items={Object.entries(selfOverview?.model_roles || {}).map(([key, value]) => `${key}: ${value}`)}
         />
         <PersonalDomainsPanel personalDomains={personalDomains} />
+      </Panel>
+
+      <Panel title="SELF OBSERVATION">
+        <SelfObservationPanel
+          selfRepoMap={selfRepoMap}
+          selfSystemUnderstanding={selfSystemUnderstanding}
+          selfImprovementPlan={selfImprovementPlan}
+        />
       </Panel>
 
       <Panel title="VOICE / PHYSICAL">
@@ -711,6 +722,46 @@ function PersonalDomainsPanel({ personalDomains }) {
           <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{domain.next_step || 'Siradaki adim yok.'}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function SelfObservationPanel({ selfRepoMap, selfSystemUnderstanding, selfImprovementPlan }) {
+  const priorities = Array.isArray(selfImprovementPlan?.priorities) ? selfImprovementPlan.priorities.slice(0, 5) : [];
+  const centralFiles = Array.isArray(selfRepoMap?.central_files) ? selfRepoMap.central_files.slice(0, 4) : [];
+  if (!selfRepoMap && !selfSystemUnderstanding && !selfImprovementPlan) {
+    return <EmptyCard text="Self-observation henuz yuklenmedi." />;
+  }
+  return (
+    <div className="space-y-3">
+      <MetricGrid
+        items={[
+          ['Indexed files', selfRepoMap?.total_files_indexed ?? '-'],
+          ['Git state', selfRepoMap?.git?.working_tree_state || 'unknown'],
+          ['Changed', selfRepoMap?.git?.changed_count ?? '-'],
+          ['Confidence', selfSystemUnderstanding?.confidence || 'unknown'],
+        ]}
+      />
+      <DecisionCard
+        label="System understanding"
+        summary={selfSystemUnderstanding?.current_identity || selfRepoMap?.summary || 'Self-understanding ozeti yok.'}
+        reasons={[
+          selfSystemUnderstanding?.biggest_risk ? `Risk: ${selfSystemUnderstanding.biggest_risk}` : '',
+          selfSystemUnderstanding?.next_best_step ? `Next: ${selfSystemUnderstanding.next_best_step}` : '',
+        ].filter(Boolean)}
+      />
+      <ReasonList
+        title="Central files"
+        items={centralFiles.map((item) => `${item.path} · ${item.reason || item.importance}`)}
+      />
+      <ReasonList
+        title="Risk flags"
+        items={selfRepoMap?.risk_flags || []}
+      />
+      <ReasonList
+        title="Improvement plan"
+        items={priorities.map((item) => `${item.priority}. ${item.title}`)}
+      />
     </div>
   );
 }

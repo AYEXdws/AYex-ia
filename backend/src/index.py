@@ -26,6 +26,7 @@ from backend.src.routes.projects_cockpit import router as projects_cockpit_route
 from backend.src.routes.projects import router as projects_router
 from backend.src.routes.profile import router as profile_router
 from backend.src.routes.self_model import router as self_model_router
+from backend.src.routes.self_observation import router as self_observation_router
 from backend.src.routes.actions import router as actions_router
 from backend.src.routes.actions_review import router as actions_review_router
 from backend.src.routes.usage import router as usage_router
@@ -69,6 +70,7 @@ app.include_router(projects_cockpit_router)
 app.include_router(projects_router)
 app.include_router(profile_router)
 app.include_router(self_model_router)
+app.include_router(self_observation_router)
 app.include_router(usage_router)
 app.include_router(events_router)
 
