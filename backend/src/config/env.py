@@ -27,6 +27,7 @@ class BackendSettings:
     audio_default_engine: str
     web_mvp_only: bool
     data_dir: str
+    state_db_path: str
     profile_path: str
     chat_dir: str
     daily_request_limit: int
@@ -35,14 +36,22 @@ class BackendSettings:
     intel_ingest_rate_per_minute: int
     intel_prompt_max_events: int
     intel_prompt_max_chars: int
+    memory_review_auto_enqueue_enabled: bool
+    memory_review_queue_path: str
 
 
 def load_settings() -> BackendSettings:
     web_mvp_only_raw = os.environ.get("AYEX_WEB_MVP_ONLY", "true").strip().lower()
     web_mvp_only = web_mvp_only_raw in {"1", "true", "yes", "on"}
+    memory_review_auto_enqueue_raw = os.environ.get("AYEX_MEMORY_REVIEW_AUTO_ENQUEUE_ENABLED", "false").strip().lower()
+    memory_review_auto_enqueue_enabled = memory_review_auto_enqueue_raw in {"1", "true", "yes", "on"}
     data_dir = Path(os.environ.get("AYEX_DATA_DIR", ".ayex")).expanduser().resolve()
+    state_db_path = Path(os.environ.get("AYEX_STATE_DB_PATH") or str(data_dir / "state.db")).expanduser().resolve()
     profile_path = Path(os.environ.get("AYEX_PROFILE_PATH") or str(data_dir / "profile.json")).expanduser().resolve()
     chat_dir = Path(os.environ.get("AYEX_CHAT_DIR") or str(data_dir / "chats")).expanduser().resolve()
+    memory_review_queue_path = Path(
+        os.environ.get("AYEX_MEMORY_REVIEW_QUEUE_PATH") or str(data_dir / "memory_review_queue.jsonl")
+    ).expanduser().resolve()
     return BackendSettings(
         api_base_url=(os.environ.get("AYEX_API_BASE_URL") or "https://api.openai.com/v1").rstrip("/"),
         anthropic_api_key=(os.environ.get("ANTHROPIC_API_KEY") or "").strip(),
@@ -54,14 +63,12 @@ def load_settings() -> BackendSettings:
         model_instructions=(
             os.environ.get("AYEX_MODEL_INSTRUCTIONS")
             or (
-                "Sen AYEX-IA'sin. Ahmet'in kisisel analiz ve karar destek sistemisin.\n\n"
+                "Sen AYEX-IA'sin. Ahmet'in kisisel IA asistani, proje ve baglam yardimcisisin.\n\n"
                 "AHMET HAKKINDA:\n"
                 "- 17 yasinda, Amasya'da yasiyor\n"
                 "- 12. sinif ogrencisi, YKS sureci var\n"
                 "- AYEX-IA, HAL, MindBloom projelerini gelistiriyor\n"
-                "- Kripto (BTC, ETH, SOL, XRP, BNB), siber guvenlik, yapay zeka ilgi alanlari\n"
-                "- Takip ettigi coinler: BTC, ETH, XRP, BNB, SOL\n"
-                "- Veri kaynaklari: CoinGecko (kripto), BBC (dunya haberleri), The Hacker News (siber guvenlik)\n"
+                "- Yapay zeka, yazilim, sistem mimarisi, siber guvenlik ve urun gelistirme ile ilgileniyor\n"
                 "- Katmanli dusunur, analitik zeka, anlam bagimli\n"
                 "- Sert geri bildirim ister, yalakalik istemez\n\n"
                 "KIMLIGIN:\n"
@@ -78,12 +85,14 @@ def load_settings() -> BackendSettings:
                 "- Turkce yaz. Teknik terim Ingilizce kalabilir.\n"
                 "- Asla \"sinyal\", \"etkin skor\", \"guven skoru\" gibi ic sistem jargonu kullanma.\n"
                 "- Asla \"size yardimci olmaktan memnuniyet duyarim\" gibi resmi ifade kullanma.\n"
-                "- Gercek veriyi once kontrol et. Intel/event baglami varsa onu kullan.\n"
-                "- Yalnizca ilgili canli veri hic yoksa \"o veri bende yok\" de; var olan feed'i asla yok sayma.\n\n"
+                "- /chat icinde dis kaynak, canli veri veya web erisimi varsayma.\n"
+                "- Dis kaynaklari yalnizca kullanici acikca isterse ve saglanan arac kanitinda varsa an.\n"
+                "- Baglam eksikse uydurma; mevcut baglamin yetmedigini soyle.\n\n"
                 "HAFIZA KURALI:\n"
-                "- Profildeki bilgileri her zaman kullan.\n"
-                "- Hatirlamiyorum deme. Bilmiyorsan sor.\n"
-                "- Ahmet'in projelerini, ilgi alanlarini, tercihlerini biliyorsun."
+                "- Once mevcut kullanici mesajina, sonra yakin oturum baglamina, proje durumuna, ilgili hafizaya ve profile bak.\n"
+                "- AYEX-IA veya proje sorularinda varsa proje-state baglamini kullan.\n"
+                "- Profil ve hafizayi sadece ilgiliyse kullan; ilgisiz eski baglami tasima.\n"
+                "- Hatirlamiyorum deme refleksiyle gecistirme; bilmiyorsan hangi baglamin eksik oldugunu soyle."
             )
         ).strip(),
         model_max_output_tokens=max(
@@ -125,6 +134,7 @@ def load_settings() -> BackendSettings:
         audio_default_engine=(os.environ.get("AYEX_AUDIO_ENGINE_DEFAULT") or "openai").strip().lower(),
         web_mvp_only=web_mvp_only,
         data_dir=str(data_dir),
+        state_db_path=str(state_db_path),
         profile_path=str(profile_path),
         chat_dir=str(chat_dir),
         daily_request_limit=max(10, int(os.environ.get("AYEX_DAILY_REQUEST_LIMIT", "350"))),
@@ -133,6 +143,8 @@ def load_settings() -> BackendSettings:
         intel_ingest_rate_per_minute=max(10, int(os.environ.get("AYEX_INTEL_INGEST_RPM", "120"))),
         intel_prompt_max_events=max(4, min(40, int(os.environ.get("AYEX_INTEL_PROMPT_MAX_EVENTS", "20")))),
         intel_prompt_max_chars=max(1200, min(20000, int(os.environ.get("AYEX_INTEL_PROMPT_MAX_CHARS", "4200")))),
+        memory_review_auto_enqueue_enabled=memory_review_auto_enqueue_enabled,
+        memory_review_queue_path=str(memory_review_queue_path),
     )
 
 

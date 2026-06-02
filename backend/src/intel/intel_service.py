@@ -710,7 +710,7 @@ class IntelService:
                 if len(tags) >= 5:
                     break
 
-        source = _normalize_text(_clean_text(payload.get("source") or "n8n"))
+        source = _normalize_text(_clean_text(payload.get("source") or "external_ingest"))
         source = re.sub(r"[^a-z0-9_\-.:]+", "_", source).strip("_")
         if len(source) < 2 or len(source) > 64:
             raise ValueError("source_invalid")
@@ -761,7 +761,7 @@ class IntelService:
             "official_feed": 0.93,
             "trusted_feed": 0.90,
             "manual": 0.88,
-            "n8n": 0.82,
+            "external_ingest": 0.82,
             "seed": 0.78,
             "tool_router": 0.75,
             "unknown": 0.45,
@@ -784,7 +784,7 @@ class IntelService:
             "official_feed": 1.06,
             "trusted_feed": 1.04,
             "manual": 1.02,
-            "n8n": 1.0,
+            "external_ingest": 1.0,
             "seed": 0.96,
             "tool_router": 0.95,
             "unknown": 0.88,

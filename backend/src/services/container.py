@@ -5,9 +5,15 @@ import os
 from pathlib import Path
 
 from backend.src.config.env import BackendSettings, load_settings
+from backend.src.core.context import CoreContextBuilder
 from backend.src.intel.intel_archive import IntelArchive
 from backend.src.intel.intel_service import IntelService
 from backend.src.intel.intel_store import IntelStore
+from backend.src.memory.sqlite_state import SQLiteStateStore
+from backend.src.projects.service import ProjectService
+from backend.src.actions.policy import ActionPolicyService
+from backend.src.self_model.service import SelfModelService
+from backend.src.decision.engine import DecisionEngine
 from backend.src.services.agent_mode import AgentModeService
 from backend.src.services.agent_registry import AgentRegistry
 from backend.src.services.anthropic_client import AnthropicClient
@@ -51,6 +57,12 @@ class BackendServices:
     agent_mode: AgentModeService
     intel: IntelService
     cost_guard: CostGuardService
+    state: SQLiteStateStore
+    core_context: CoreContextBuilder
+    decision_engine: DecisionEngine
+    projects: ProjectService
+    action_policy: ActionPolicyService
+    self_model: SelfModelService
 
 
 def build_services() -> BackendServices:
@@ -81,11 +93,17 @@ def build_services() -> BackendServices:
             logger.warning("ANTHROPIC_CLIENT_FAILED error=%s", str(e))
     model_service = ModelService(settings, anthropic_client=anthropic_client)
     chat_store = ChatStore(settings)
-    profile = ProfileService(settings)
+    state = SQLiteStateStore(settings.state_db_path)
+    profile = ProfileService(settings, state_store=state)
     auth = AuthService()
     style = ResponseStyleService()
     long_memory = LongMemoryService(settings)
     long_memory.sync_profile(profile.load())
+    core_context = CoreContextBuilder(state_store=state)
+    decision_engine = DecisionEngine()
+    projects = ProjectService(state)
+    action_policy = ActionPolicyService(state_store=state, tools=tools)
+    self_model = SelfModelService(settings=settings, state_store=state)
     agent_mode = AgentModeService(model_service=model_service, tools=tools)
     intel_archive = IntelArchive(data_dir=Path(settings.data_dir))
     intel_store = IntelStore(persist_path=Path(settings.data_dir) / "intel_events.json", archive=intel_archive)
@@ -133,4 +151,10 @@ def build_services() -> BackendServices:
         agent_mode=agent_mode,
         intel=intel,
         cost_guard=cost_guard,
+        state=state,
+        core_context=core_context,
+        decision_engine=decision_engine,
+        projects=projects,
+        action_policy=action_policy,
+        self_model=self_model,
     )

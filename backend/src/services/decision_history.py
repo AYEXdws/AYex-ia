@@ -9,11 +9,46 @@ from backend.src.services.market_decision import CRYPTO_ASSETS, EQUITY_ASSETS, b
 def build_recent_decisions(
     chat_store: Any,
     *,
+    state_store: Any | None = None,
     latest_events: list[Any] | None = None,
     profile_data: dict[str, Any] | None = None,
     limit: int = 6,
     sessions_window: int = 18,
 ) -> list[dict[str, Any]]:
+    if state_store:
+        try:
+            rows = list(state_store.recent_decisions(limit=limit) or [])
+        except Exception:
+            rows = []
+        if rows:
+            out: list[dict[str, Any]] = []
+            for item in rows[: max(1, min(20, limit))]:
+                feedback_status = str(item.get("outcome_status") or "").strip().lower()
+                clean = {
+                    "message_id": str(item.get("message_id") or ""),
+                    "session_id": str(item.get("session_id") or ""),
+                    "session_title": str(item.get("metadata", {}).get("session_title") or "Oturum"),
+                    "timestamp": str(item.get("updated_at") or item.get("created_at") or ""),
+                    "age_label": _age_label(str(item.get("updated_at") or item.get("created_at") or "")),
+                    "age_status": _status_for_decision(str(item.get("created_at") or "")),
+                    "response_mode": "decision",
+                    "asset": str(item.get("metadata", {}).get("asset") or ""),
+                    "stance": str(item.get("metadata", {}).get("stance") or ""),
+                    "summary": str(item.get("verdict") or ""),
+                    "reasons": [str(item.get("why") or "")] if str(item.get("why") or "").strip() else [],
+                    "risks": list(item.get("risks") or [])[:1],
+                    "source": str(item.get("metadata", {}).get("source") or ""),
+                    "feedback": {
+                        "outcome_status": feedback_status,
+                        "note": str(item.get("outcome_note") or ""),
+                    } if feedback_status else {},
+                    "outcome_status": feedback_status or "beklemede",
+                    "outcome_note": str(item.get("outcome_note") or ""),
+                    "status": feedback_status or "beklemede",
+                }
+                out.append(clean)
+            return out
+
     if not chat_store:
         return []
 

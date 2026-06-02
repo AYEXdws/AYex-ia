@@ -1,7 +1,8 @@
 """Compatibility wrapper.
 
-Legacy imports (`ayex_api.server:app`) still work, while the implementation now
-lives in `backend/src` with modular routes/services.
+Legacy imports (`ayex_api.server:app`) still work. The canonical application
+entrypoint is `backend.src.index:app`; this module only re-exports existing
+runtime objects for compatibility.
 """
 
 from backend.src.index import app

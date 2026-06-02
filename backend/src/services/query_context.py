@@ -33,6 +33,33 @@ class ToolEvidence:
     has_data: bool = False
 
 
+@dataclass(frozen=True)
+class MessageUnderstanding:
+    domain: str
+    intent: str
+    mode: str
+    confidence: float
+    reasons: tuple[str, ...]
+
+
+def build_answer_specificity_policy(message_understanding: MessageUnderstanding) -> str:
+    domain = str(getattr(message_understanding, "domain", "") or "").strip().lower()
+    intent = str(getattr(message_understanding, "intent", "") or "").strip().lower()
+    mode = str(getattr(message_understanding, "mode", "") or "").strip().lower()
+    if domain != "project" or mode != "project_work":
+        return ""
+    if intent not in {"next_step", "project_status", "explanation"}:
+        return ""
+    return "\n".join(
+        (
+            "Proje cevabi kurali: Proje sorularinda Proje durumu, yakin oturum baglami ve ilgili hafizayi birlikte kullan.",
+            "Varsa mevcut faz/asama, son teknik is, dogrulanan davranis, ilgili dosya/script/checkpoint, siradaki adimlar ve acik risk/eksikleri kapsa.",
+            "Eksik detayi uydurma; mevcut baglamda yoksa bunu acikca soyle.",
+            "Bu tamamlayiciligi sadece proje/teknik sorularda uygula; normal sohbeti kisa tut.",
+        )
+    )
+
+
 def build_query_context(
     services: Any,
     *,
@@ -41,6 +68,7 @@ def build_query_context(
     user_id: str,
     use_profile: bool = True,
     max_intel_events: int = 6,
+    include_intel: bool = True,
 ) -> QueryContextBundle:
     profile_data = {}
     profile_context = ""
@@ -68,11 +96,16 @@ def build_query_context(
     else:
         intent_result = SimpleNamespace(category="chat")
     intent_category = str(getattr(intent_result, "category", "chat") or "chat")
+    message_understanding = classify_message_v0(text)
     response_mode = detect_response_mode(
         text,
         intent_category=intent_category,
         response_style=response_style,
     )
+    if not include_intel and response_mode == "inventory":
+        response_mode = "normal"
+    if not include_intel and message_understanding.mode == "project_work" and response_mode == "decision":
+        response_mode = "analysis"
 
     memory_context = ""
     try:
@@ -105,22 +138,25 @@ def build_query_context(
 
     intel_context: dict[str, Any] = {}
     intel_context_text = ""
-    try:
-        intel_context = (
-            select_relevant_intel_context(
-                getattr(services, "intel"),
-                text,
-                user_id=user_id,
-                max_events=max(3, min(10, int(max_intel_events or 6))),
+    if include_intel:
+        try:
+            intel_context = (
+                select_relevant_intel_context(
+                    getattr(services, "intel"),
+                    text,
+                    user_id=user_id,
+                    max_events=max(3, min(10, int(max_intel_events or 6))),
+                )
+                or {}
             )
-            or {}
-        )
-    except Exception:
-        intel_context = {}
+        except Exception:
+            intel_context = {}
 
-    try:
-        daily_intel = str(get_intel_summary(getattr(services, "intel"), user_id=user_id, max_chars=1000) or "").strip()
-    except Exception:
+        try:
+            daily_intel = str(get_intel_summary(getattr(services, "intel"), user_id=user_id, max_chars=1000) or "").strip()
+        except Exception:
+            daily_intel = ""
+    else:
         daily_intel = ""
 
     intel_parts: list[str] = []
@@ -160,6 +196,8 @@ def build_query_context(
         response_mode=response_mode,
         profile_data=profile_data,
         intel_context=intel_context,
+        include_intel=include_intel,
+        suppress_market_decision=not include_intel and message_understanding.mode == "project_work",
     )
 
     return QueryContextBundle(
@@ -231,6 +269,8 @@ def build_response_policy(
     response_mode: str,
     profile_data: dict[str, Any] | None = None,
     intel_context: dict[str, Any] | None = None,
+    include_intel: bool = True,
+    suppress_market_decision: bool = False,
 ) -> str:
     profile_data = dict(profile_data or {})
     intel_context = dict(intel_context or {})
@@ -248,10 +288,16 @@ def build_response_policy(
             "Her satirda aktif/pasif durumu, freshness ve son eventi belirt."
         )
     elif response_mode == "decision":
-        parts.append(
-            "Bu bir karar modu cevabi. Ilk satirda tek hukum ver. Sonra en fazla 2 neden ve 1 risk yaz. "
-            "Eski sohbeti gereksiz yere tasima; canli sinyali oncele."
-        )
+        if include_intel:
+            parts.append(
+                "Bu bir karar modu cevabi. Ilk satirda tek hukum ver. Sonra en fazla 2 neden ve 1 risk yaz. "
+                "Eski sohbeti gereksiz yere tasima; canli sinyali oncele."
+            )
+        else:
+            parts.append(
+                "Bu bir karar modu cevabi. Ilk satirda tek hukum ver. Sonra en fazla 2 neden ve 1 risk yaz. "
+                "Mevcut mesaj, oturum baglami, proje baglami ve ilgili hafizaya dayan."
+            )
     elif response_mode == "analysis":
         parts.append(
             "Bu bir analiz modu cevabi. Gerekirse hedef, varsayim, plan, risk ve alternatif sirasi ile ilerle."
@@ -285,7 +331,7 @@ def build_response_policy(
             "ne alinmali",
         )
     )
-    if market_decision or intent_category == "market":
+    if not suppress_market_decision and (market_decision or intent_category == "market"):
         parts.append(
             "Bu bir karar sorgusu. Ilk cumlede tek bir ana secenek ver. Ardindan en fazla 3 kisa gerekce ve 1 temel risk ver. "
             "Net edge yoksa bunu acikca soyle ve beklemeyi oner."
@@ -308,6 +354,148 @@ def build_response_policy(
         parts.append("Ahmet'in tercih ettigi analiz sirasi: " + " > ".join(work_framework[:6]) + ".")
 
     return "\n".join(parts).strip()
+
+
+def classify_message_v0(text: str) -> MessageUnderstanding:
+    low = _normalize(text)
+    reasons: list[str] = []
+
+    project_domain_hits = _hits(
+        low,
+        (
+            "ayex-ia",
+            "ayex ia",
+            "ayex",
+            "proje",
+            "project",
+            "cekirdek",
+            "corecontext",
+            "chat",
+            "/chat",
+            "/action",
+            "memory relevance",
+            "memory relevance fazi",
+            "memory relevance fazini",
+            "hafiza alaka",
+        ),
+    )
+    technical_hits = _hits(low, ("kod", "test", "pytest", "backend", "frontend", "route", "context", "schema", "db", "sqlite", "endpoint"))
+    personal_hits = _hits(low, ("ben", "bana", "beni", "ahmet", "hedefim", "planim", "hayatim"))
+
+    project_status_hits = _hits(
+        low,
+        (
+            "hangi asama",
+            "su an hangi asamada",
+            "ayex-ia su an",
+            "proje durumu",
+            "ne durumdayiz",
+            "neredeyiz",
+            "bugunku ilerleme",
+            "ilerlemeyi ozetle",
+            "teknik olarak ozetle",
+        ),
+    )
+    next_step_hits = _hits(
+        low,
+        (
+            "siradaki adim",
+            "sonraki adim",
+            "ne kaldi",
+            "ne yapmaliyiz",
+            "en mantikli adim",
+            "ne eksik",
+            "eksikler",
+            "fazina gecmeden once",
+            "neyi dogrulamaliyiz",
+            "dogrulamamiz gereken",
+            "gecmeden once",
+            "dogrulamak icin",
+            "kontrol listesi",
+            "teknik kontrol",
+            "madde madde ve teknik",
+            "fazini dogrulamak",
+        ),
+    )
+    last_work_hits = _hits(
+        low,
+        (
+            "son yaptigimiz",
+            "son teknik is",
+            "ne yaptik",
+            "az once ne yaptik",
+        ),
+    )
+    action_hits = _hits(low, ("ekle", "duzelt", "sil", "calistir", "deploy et", "commit", "push"))
+    explanation_hits = _hits(low, ("neden", "acikla", "anlat", "yorumla"))
+    decision_hits = _hits(
+        low,
+        (
+            "hangi coin",
+            "hangi kripto",
+            "hangi token",
+            "hangi hisse",
+            "almaliyim",
+            "almam lazim",
+            "en mantikli",
+            "kisa vade",
+            "kisa vadede",
+        ),
+    )
+
+    project_intent_hits = project_status_hits + next_step_hits + last_work_hits
+    if project_domain_hits or project_intent_hits:
+        domain = "project"
+        reasons.extend(project_domain_hits[:2])
+    elif technical_hits:
+        domain = "technical"
+        reasons.extend(technical_hits[:2])
+    elif personal_hits:
+        domain = "personal"
+        reasons.extend(personal_hits[:2])
+    else:
+        domain = "general"
+
+    if next_step_hits:
+        intent = "next_step"
+        mode = "project_work" if domain == "project" else "normal_chat"
+        reasons.extend(next_step_hits[:3])
+    elif project_status_hits:
+        intent = "project_status"
+        mode = "project_work"
+        reasons.extend(project_status_hits[:3])
+    elif last_work_hits:
+        intent = "project_status"
+        mode = "project_work"
+        reasons.extend(last_work_hits[:3])
+    elif action_hits:
+        intent = "action_request"
+        mode = "coding_assistant" if domain == "technical" else "normal_chat"
+        reasons.extend(action_hits[:2])
+    elif decision_hits:
+        intent = "decision"
+        mode = "normal_chat"
+        reasons.extend(decision_hits[:2])
+    elif explanation_hits:
+        intent = "explanation"
+        mode = "coding_assistant" if domain == "technical" else "normal_chat"
+        reasons.extend(explanation_hits[:2])
+    else:
+        intent = "general_chat"
+        mode = "personal_chat" if domain == "personal" else "normal_chat"
+
+    confidence = 0.56
+    if mode == "project_work":
+        confidence = 0.9 if project_domain_hits else 0.78
+    elif reasons:
+        confidence = 0.72
+    return MessageUnderstanding(
+        domain=domain,
+        intent=intent,
+        mode=mode,
+        confidence=confidence,
+        reasons=tuple(_dedupe(reasons)),
+    )
 
 
 def detect_response_mode(text: str, *, intent_category: str, response_style: str) -> str:
@@ -337,7 +525,23 @@ def _normalize(text: str) -> str:
     }
     for src, dst in repl.items():
         out = out.replace(src, dst)
+    out = out.replace("\u0307", "")
     return " ".join(out.split())
+
+
+def _hits(text: str, markers: tuple[str, ...]) -> list[str]:
+    return [marker for marker in markers if marker in text]
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
 
 
 def _is_live_inventory_query(text: str) -> bool:

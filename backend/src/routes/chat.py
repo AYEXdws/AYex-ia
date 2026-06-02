@@ -3,11 +3,24 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
+import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
+from backend.src.context_engine.bootstrap import load_default_seed_context_bundle
+from backend.src.context_engine.candidates import extract_memory_candidates_from_user_text, summarize_memory_candidate_batch
+from backend.src.context_engine.prompt import format_context_packet_for_prompt
+from backend.src.context_engine.project_ingestion import (
+    ingest_ayex_project_knowledge,
+    merge_project_ingestion_into_bundle,
+    summarize_project_ingestion,
+)
+from backend.src.context_engine.retrieval import ContextRetrievalRequest, retrieve_context, summarize_context_packet
+from backend.src.context_engine.review_queue import enqueue_memory_review_candidates
+from backend.src.context_engine.store import ContextStoreError
 from backend.src.routes.deps import get_services
 from backend.src.schemas import ChatRequest, ChatResponse
 from backend.src.services.container import BackendServices
@@ -18,13 +31,23 @@ from backend.src.services.market_decision import (
     enforce_decision_reply,
     is_market_decision_query,
 )
+from backend.src.services.memory_relevance import MemoryRelevanceInput, build_memory_relevance
 from backend.src.services.model_router import ModelSelection, select_model
 from backend.src.services.proactive_briefing import build_proactive_briefing
-from backend.src.services.query_context import build_explainability_trace, build_query_context, collect_tool_evidence
+from backend.src.services.query_context import (
+    build_answer_specificity_policy,
+    build_explainability_trace,
+    build_query_context,
+    classify_message_v0,
+    collect_tool_evidence,
+)
+from backend.src.turns.persistence import append_state_message, record_state_decision
 from backend.src.utils.logging import get_logger, log_event
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+CHAT_EXTERNAL_INTEL_ENABLED = False
 
 
 _NO_DATA_MARKERS = (
@@ -160,7 +183,7 @@ def _build_system_prompt(
         parts.append(
             "===== GUNCEL ISTIHBARAT "
             f"({event_count} kayit) =====\n"
-            "Asagidaki veriler n8n otomasyon sisteminden her 15-30 dakikada guncellenir.\n"
+            "Asagidaki veriler dis veri kaynaklarindan periyodik olarak guncellenir.\n"
             "GERCEK ve GUNCEL verilerdir. Bu verileri HER ZAMAN kullan.\n"
             "\"Elimde veri yok\" ASLA deme. Fiyat sorulursa bu rakamlari ver.\n"
             "Analiz istenirse bu verileri yorumla. Sorulmasa bile ilgili ise bahset.\n"
@@ -224,8 +247,523 @@ def _select_model_simple(
     )
 
 
+@dataclass(frozen=True)
+class _ChatExecutionResult:
+    result: Any
+    reply: str
+    model_input: str
+    used_model_for_reply: str
+
+
+@dataclass(frozen=True)
+class _CockpitChatSummary:
+    ok: bool
+    system_state: str
+    primary_focus: str
+    top_risk: str
+    next_best_step: str
+    pending_attention: str
+    project_summary: str
+    health_label: str
+    risk_level: str
+    memory_pending: int
+    approvals: int
+    patch_proposals: int
+    source_status: dict[str, bool]
+
+
+def _run_chat_model_execution(
+    *,
+    services: BackendServices,
+    text: str,
+    workspace: str | None,
+    explicit_model: str,
+    history: Any,
+    model_selection: ModelSelection,
+    model_input: str,
+    combined_profile_context: str,
+    combined_memory_context: str,
+    response_style: str,
+) -> _ChatExecutionResult:
+    result = None
+    reply = ""
+    used_model_for_reply = explicit_model or model_selection.model
+    # Power sorularda iki model birlikte calisir:
+    # Sonnet analiz cikarir, Power model son karari verir.
+    if model_selection.route == "power" and not explicit_model:
+        reasoning_model = str(getattr(services.settings, "ayex_reasoning_model", "") or "").strip()
+        if reasoning_model and reasoning_model != model_selection.model:
+            try:
+                pre_result = services.model.run_action(
+                    text=f"{text}\n\nGorev: Yatirim/strateji sorusu icin riskleri, alternatifleri ve varsayimlari kisa analiz et.",
+                    workspace=workspace,
+                    model=reasoning_model,
+                    history=history,
+                    profile_context=combined_profile_context,
+                    memory_context=combined_memory_context,
+                    response_style="deep",
+                    route_name="chat_power_pre_reasoning",
+                )
+                pre_text = str(getattr(pre_result, "text", "") or "").strip()
+                if pre_text:
+                    model_input = f"{text}\n\nOn analiz notlari:\n{pre_text[:1800]}"
+                    logger.info(
+                        "CHAT_MODEL_COLLAB pre_model=%s pre_tokens=%s",
+                        reasoning_model,
+                        len(pre_text.split()),
+                    )
+            except Exception as exc:
+                logger.info("CHAT_MODEL_COLLAB_SKIP error=%s", exc)
+
+    fallback_chain = [explicit_model] if explicit_model else list(getattr(model_selection, "fallback_chain", ()) or (model_selection.model,))
+    max_attempts = 3
+    if not fallback_chain:
+        fallback_chain = [model_selection.model]
+    attempt_models = fallback_chain[:max_attempts]
+    try:
+        for idx, candidate_model in enumerate(attempt_models):
+            result = services.model.run_action(
+                model_input,
+                workspace=workspace,
+                model=candidate_model,
+                history=history,
+                profile_context=combined_profile_context,
+                memory_context=combined_memory_context,
+                response_style=response_style,
+                route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
+            )
+            reply = str(getattr(result, "text", "") or "").strip()
+            used_model_for_reply = str(getattr(result, "used_model", "") or candidate_model)
+            if reply and len(reply) >= 10:
+                if idx > 0:
+                    logger.info(
+                        "CHAT_MODEL_FAILOVER_SUCCESS attempt=%d model=%s",
+                        idx + 1,
+                        used_model_for_reply,
+                    )
+                break
+            logger.warning(
+                "CHAT_MODEL_FAILOVER_NEXT attempt=%d model=%s ok=%s text_len=%d",
+                idx + 1,
+                candidate_model,
+                bool(getattr(result, "ok", False)),
+                len(reply),
+            )
+    except Exception as exc:
+        logger.error("CHAT_LLM_ERROR error=%s", str(exc))
+        reply = ""
+    return _ChatExecutionResult(
+        result=result,
+        reply=reply,
+        model_input=model_input,
+        used_model_for_reply=used_model_for_reply,
+    )
+
+
+def _normalize_cockpit_intent_text(text: str) -> str:
+    lowered = str(text or "").lower().translate(
+        str.maketrans(
+            {
+                "ı": "i",
+                "ğ": "g",
+                "ü": "u",
+                "ş": "s",
+                "ö": "o",
+                "ç": "c",
+            }
+        )
+    )
+    normalized = unicodedata.normalize("NFKD", lowered)
+    ascii_text = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", ascii_text).strip()
+
+
+def _is_cockpit_status_query(text: str) -> bool:
+    normalized = _normalize_cockpit_intent_text(text)
+    if not normalized:
+        return False
+    markers = (
+        "ayex ia ne durumda",
+        "ayex ne durumda",
+        "su an neredeyiz",
+        "simdi neredeyiz",
+        "sistemin durumu ne",
+        "sistem durumu ne",
+        "ne yapmaliyiz",
+        "siradaki adim ne",
+        "sonraki adim ne",
+        "projede durum ne",
+        "proje durumu ne",
+        "cockpit ne diyor",
+        "operator cockpit ne diyor",
+        "bekleyen ne var",
+        "bekleyenler ne",
+        "hangi isler bekliyor",
+    )
+    if any(marker in normalized for marker in markers):
+        return True
+    has_status_word = any(word in normalized.split() for word in ("durum", "durumu", "neredeyiz", "bekleyen", "bekleyenler"))
+    has_system_scope = any(scope in normalized for scope in ("ayex", "sistem", "proje", "project", "cockpit", "operator"))
+    return has_status_word and has_system_scope
+
+
+def _safe_text(value: Any, fallback: str = "") -> str:
+    text = str(value or "").strip()
+    return text if text else fallback
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _build_cockpit_chat_summary() -> _CockpitChatSummary:
+    source_status = {"insights": False, "operator": False, "projects": False, "memory": False, "actions": False}
+    try:
+        from backend.src.routes.actions_review import review_actions
+        from backend.src.routes.insights import insights_overview
+        from backend.src.routes.memory_review import memory_review
+        from backend.src.routes.operator import operator_status
+        from backend.src.routes.projects_cockpit import projects_cockpit
+    except Exception:
+        return _CockpitChatSummary(
+            ok=False,
+            system_state="Operator verisi şu an okunamadı.",
+            primary_focus="Mevcut bağlama göre odak cockpit görünürlüğünü güvenli tutmak.",
+            top_risk="Cockpit kaynakları import edilemedi.",
+            next_best_step="Önce read-only cockpit kaynaklarını tek tek doğrula.",
+            pending_attention="Bekleyenler şu an okunamadı.",
+            project_summary="Project cockpit kaynağı okunamadı.",
+            health_label="Bilinmiyor",
+            risk_level="warning",
+            memory_pending=0,
+            approvals=0,
+            patch_proposals=0,
+            source_status=source_status,
+        )
+
+    insights: Any = None
+    operator: Any = None
+    projects: Any = None
+    memory: Any = None
+    actions: Any = None
+
+    try:
+        insights = insights_overview()
+        source_status["insights"] = bool(getattr(insights, "read_only", False))
+    except Exception:
+        insights = None
+    try:
+        operator = operator_status()
+        source_status["operator"] = bool(getattr(operator, "read_only", False))
+    except Exception:
+        operator = None
+    try:
+        projects = projects_cockpit()
+        source_status["projects"] = bool(getattr(projects, "read_only", False))
+    except Exception:
+        projects = None
+    try:
+        memory = memory_review()
+        source_status["memory"] = bool(getattr(memory, "read_only", False))
+    except Exception:
+        memory = None
+    try:
+        actions = review_actions()
+        source_status["actions"] = bool(getattr(actions, "read_only", False))
+    except Exception:
+        actions = None
+
+    memory_pending = _safe_int(getattr(memory, "total_pending", 0))
+    approvals = _safe_int(getattr(actions, "approvals_count", 0))
+    patch_proposals = _safe_int(getattr(actions, "patch_proposals_count", 0))
+    ok = any(source_status.values())
+    project_summary = _safe_text(getattr(projects, "project_summary", ""), "Project cockpit özeti okunamadı.")
+
+    return _CockpitChatSummary(
+        ok=ok,
+        system_state=_safe_text(getattr(insights, "system_state", ""), _safe_text(getattr(operator, "health_label", ""), "Operator verisi şu an okunamadı.")),
+        primary_focus=_safe_text(getattr(insights, "primary_focus", ""), "Ana odak cockpit görünürlüğünü güvenli tutmak."),
+        top_risk=_safe_text(getattr(insights, "top_risk", ""), _safe_text(getattr(operator, "health_reason", ""), "Risk özeti okunamadı.")),
+        next_best_step=_safe_text(
+            getattr(insights, "next_best_step", ""),
+            _safe_text(getattr(operator, "recommended_next_step", ""), "Read-only cockpit kaynaklarını doğrula."),
+        ),
+        pending_attention=_safe_text(
+            getattr(insights, "pending_attention", ""),
+            f"Bekleyenler: {memory_pending} memory, {approvals} approval, {patch_proposals} patch proposal.",
+        ),
+        project_summary=project_summary,
+        health_label=_safe_text(getattr(operator, "health_label", ""), "Bilinmiyor"),
+        risk_level=_safe_text(getattr(operator, "risk_level", ""), _safe_text(getattr(projects, "risk_level", ""), "unknown")),
+        memory_pending=memory_pending,
+        approvals=approvals,
+        patch_proposals=patch_proposals,
+        source_status=source_status,
+    )
+
+
+def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
+    prefix = "" if summary.ok else "Operator verisi şu an okunamadı, ama mevcut bağlama göre: "
+    pending = (
+        f"{summary.pending_attention} "
+        f"Sayılar: {summary.memory_pending} memory, {summary.approvals} approval, {summary.patch_proposals} patch proposal."
+    ).strip()
+    lines = [
+        f"{prefix}Şu anki durum: {summary.system_state}",
+        f"Ana odak: {summary.primary_focus}",
+        f"En büyük risk: {summary.top_risk}",
+        f"Bekleyenler: {pending}",
+        f"Sıradaki mantıklı adım: {summary.next_best_step}",
+    ]
+    if summary.project_summary:
+        lines.insert(2, f"Proje özeti: {summary.project_summary}")
+    return "\n\n".join(line for line in lines if line.strip())
+
+
+def _build_cockpit_chat_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    memory_candidate_metrics: dict[str, Any],
+    memory_review_enqueue_metrics: dict[str, Any],
+    understanding_metrics: dict[str, Any],
+    answer_specificity_metrics: dict[str, Any],
+) -> ChatResponse:
+    summary = _build_cockpit_chat_summary()
+    reply = _render_cockpit_chat_reply(summary)
+    assistant_message = services.chat_store.append_message(
+        session_id,
+        role="assistant",
+        text=reply,
+        source="cockpit_status",
+        latency_ms=0,
+        metrics={
+            "ok": summary.ok,
+            "source": "cockpit_status",
+            "intent": "cockpit_status",
+            "response_mode": "cockpit_status",
+            "read_only": True,
+        },
+    )
+    append_state_message(
+        services,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        response_mode="cockpit_status",
+        metadata={"source": "cockpit_status", "message_id": assistant_message.get("id", "")},
+    )
+    return ChatResponse(
+        reply=reply,
+        session_id=session_id,
+        metrics={
+            "message_id": assistant_message.get("id", ""),
+            "source": "cockpit_status",
+            "ok": summary.ok,
+            "read_only": True,
+            "intent": "cockpit_status",
+            "response_mode": "cockpit_status",
+            "cockpit_source_status": summary.source_status,
+            "system_state": summary.system_state,
+            "primary_focus": summary.primary_focus,
+            "risk_level": summary.risk_level,
+            "memory_pending": summary.memory_pending,
+            "approvals": summary.approvals,
+            "patch_proposals": summary.patch_proposals,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **answer_specificity_metrics,
+            **understanding_metrics,
+        },
+    )
+
+
 def _normalize_reply(text: str) -> str:
     return " ".join(str(text or "").lower().split())
+
+
+def _is_stale_intel_duplicate(dedup: dict[str, Any] | None) -> bool:
+    if not dedup:
+        return False
+    metrics = dict(dedup.get("metrics") or {})
+    source = str(dedup.get("source") or metrics.get("source") or "").strip().lower()
+    if source == "live_inventory":
+        return True
+    try:
+        if int(metrics.get("event_count") or 0) > 0:
+            return True
+    except Exception:
+        pass
+    route_reason = str(dedup.get("route_reason") or metrics.get("route_reason") or "").strip().lower()
+    if "intel" in route_reason or "live" in route_reason:
+        return True
+    text = str(dedup.get("text") or "").lower()
+    return "proaktif brief" in text or "sorguya ilgili intel" in text
+
+
+def _message_understanding_metrics(message_understanding: Any) -> dict[str, Any]:
+    return {
+        "message_domain": str(getattr(message_understanding, "domain", "") or ""),
+        "message_intent": str(getattr(message_understanding, "intent", "") or ""),
+        "message_mode": str(getattr(message_understanding, "mode", "") or ""),
+        "message_understanding_reasons": list(getattr(message_understanding, "reasons", ()) or ()),
+    }
+
+
+def _context_engine_failure_reason(exc: Exception) -> str:
+    reason = str(exc)
+    if reason == "default_seed_context_missing":
+        return "context_seed_missing"
+    if reason in {
+        "context_bundle_json_malformed",
+        "context_bundle_schema_invalid",
+        "context_bundle_root_must_be_object",
+        "context_bundle_read_failed",
+    }:
+        return "context_seed_invalid"
+    return "context_retrieval_failed"
+
+
+def _build_context_engine_context(text: str) -> tuple[str, dict[str, Any]]:
+    metrics: dict[str, Any] = {
+        "context_engine_enabled": True,
+        "context_packet_used": False,
+        "context_retrieval_intent": "",
+        "context_selected_item_count": 0,
+        "context_candidate_pattern_count": 0,
+        "context_selected_domains": [],
+    }
+    try:
+        bundle = load_default_seed_context_bundle()
+        metrics.update(
+            {
+                "project_ingestion_used": False,
+                "project_ingestion_ok": False,
+                "project_ingestion_warning_count": 0,
+            }
+        )
+        try:
+            ingestion = ingest_ayex_project_knowledge()
+            bundle = merge_project_ingestion_into_bundle(bundle, ingestion)
+            ingestion_summary = summarize_project_ingestion(ingestion)
+            metrics.update(
+                {
+                    "project_ingestion_used": bool(ingestion.ok and ingestion.project_record is not None),
+                    "project_ingestion_ok": bool(ingestion.ok),
+                    "project_ingestion_warning_count": len(ingestion_summary.get("warnings") or []),
+                }
+            )
+        except Exception:
+            metrics["project_ingestion_failure_reason"] = "project_ingestion_failed"
+        packet = retrieve_context(bundle, ContextRetrievalRequest(query=text, max_items=8))
+        summary = summarize_context_packet(packet)
+        metrics.update(
+            {
+                "context_retrieval_intent": summary.get("intent", ""),
+                "context_selected_item_count": int(summary.get("item_count", 0) or 0),
+                "context_candidate_pattern_count": int(summary.get("candidate_pattern_count", 0) or 0),
+                "context_selected_domains": list(summary.get("selected_domains") or []),
+            }
+        )
+        prompt_text = format_context_packet_for_prompt(packet)
+        if prompt_text:
+            metrics["context_packet_used"] = True
+        return prompt_text, metrics
+    except ContextStoreError as exc:
+        metrics["context_failure_reason"] = _context_engine_failure_reason(exc)
+        return "", metrics
+    except Exception:
+        metrics["context_failure_reason"] = "context_retrieval_failed"
+        return "", metrics
+
+
+def _extract_memory_candidate_preview(text: str) -> tuple[Any | None, dict[str, Any]]:
+    metrics: dict[str, Any] = {
+        "memory_candidate_extraction_used": True,
+        "memory_candidate_extraction_ok": False,
+        "memory_candidate_count": 0,
+        "memory_candidate_review_required_count": 0,
+        "memory_candidate_session_only_count": 0,
+        "memory_candidate_disposition_counts": {},
+        "memory_candidate_type_counts": {},
+    }
+    try:
+        batch = extract_memory_candidates_from_user_text(text)
+        summary = summarize_memory_candidate_batch(batch)
+        compact_summary = {
+            "candidate_count": int(summary.get("candidate_count", 0) or 0),
+            "disposition_counts": dict(summary.get("disposition_counts") or {}),
+            "type_counts": dict(summary.get("type_counts") or {}),
+            "review_required_count": int(summary.get("review_required_count", 0) or 0),
+            "session_only_count": int(summary.get("session_only_count", 0) or 0),
+            "top_candidate_summaries": list(summary.get("top_candidate_summaries") or [])[:3],
+            "warnings": list(summary.get("warnings") or []),
+            "discarded_reason_codes": list(summary.get("discarded_reason_codes") or []),
+        }
+        metrics.update(
+            {
+                "memory_candidate_extraction_ok": True,
+                "memory_candidate_count": compact_summary["candidate_count"],
+                "memory_candidate_review_required_count": compact_summary["review_required_count"],
+                "memory_candidate_session_only_count": compact_summary["session_only_count"],
+                "memory_candidate_disposition_counts": compact_summary["disposition_counts"],
+                "memory_candidate_type_counts": compact_summary["type_counts"],
+                "memory_candidate_preview": compact_summary,
+            }
+        )
+        return batch, metrics
+    except Exception:
+        metrics["memory_candidate_failure_reason"] = "memory_candidate_extraction_failed"
+        return None, metrics
+
+
+def _build_memory_candidate_preview(text: str) -> dict[str, Any]:
+    _batch, metrics = _extract_memory_candidate_preview(text)
+    return metrics
+
+
+def _memory_review_enqueue_base_metrics(settings: Any) -> dict[str, Any]:
+    enabled = bool(getattr(settings, "memory_review_auto_enqueue_enabled", False))
+    return {
+        "memory_review_auto_enqueue_enabled": enabled,
+        "memory_review_enqueue_attempted": False,
+        "memory_review_enqueue_ok": False,
+        "memory_review_enqueueable_count": 0,
+        "memory_review_enqueued_count": 0,
+        "memory_review_duplicate_suppressed_count": 0,
+    }
+
+
+def _build_memory_review_enqueue_metrics(candidate_batch: Any | None, settings: Any) -> dict[str, Any]:
+    metrics = _memory_review_enqueue_base_metrics(settings)
+    if not metrics["memory_review_auto_enqueue_enabled"]:
+        return metrics
+    if candidate_batch is None:
+        metrics["memory_review_enqueue_failure_reason"] = "memory_candidate_extraction_failed"
+        return metrics
+
+    metrics["memory_review_enqueue_attempted"] = True
+    try:
+        queue_path = getattr(settings, "memory_review_queue_path", ".ayex/memory_review_queue.jsonl")
+        result = enqueue_memory_review_candidates(list(getattr(candidate_batch, "candidates", []) or []), queue_path=queue_path)
+        metrics.update(
+            {
+                "memory_review_enqueue_ok": True,
+                "memory_review_enqueueable_count": int(result.get("enqueueable_count", 0) or 0),
+                "memory_review_enqueued_count": int(result.get("enqueued_count", 0) or 0),
+                "memory_review_duplicate_suppressed_count": int(result.get("duplicate_suppressed_count", 0) or 0),
+            }
+        )
+        malformed = int(result.get("malformed_queue_count", 0) or 0)
+        if malformed:
+            metrics["memory_review_malformed_queue_count"] = malformed
+        return metrics
+    except Exception:
+        metrics["memory_review_enqueue_failure_reason"] = "memory_review_enqueue_failed"
+        return metrics
 
 
 def _should_force_grounded_reply(reply: str) -> bool:
@@ -365,6 +903,14 @@ def _build_live_data_response(*, services: BackendServices, session_id: str) -> 
     live_inventory = build_live_inventory(inventory_events)
     reply = render_live_inventory_reply(inventory_events)
     assistant_message = services.chat_store.append_message(session_id, role="assistant", text=reply, source="live_inventory")
+    append_state_message(
+        services,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        response_mode="inventory",
+        metadata={"source": "live_inventory", "message_id": assistant_message.get("id", "")},
+    )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -445,6 +991,14 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     user_id = str(getattr(request.state, "user_id", "ayex"))
     request_id = str(getattr(request.state, "request_id", ""))
     ai_source = "model_direct"
+    message_understanding = classify_message_v0(text)
+    understanding_metrics = _message_understanding_metrics(message_understanding)
+    answer_specificity_policy = build_answer_specificity_policy(message_understanding)
+    answer_specificity_metrics = {"answer_specificity": "project_v0"} if answer_specificity_policy else {}
+    memory_candidate_batch, memory_candidate_metrics = _extract_memory_candidate_preview(text)
+    memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
+    cockpit_status_query = _is_cockpit_status_query(text)
+    project_work_turn = message_understanding.mode == "project_work"
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
 
     guard = services.cost_guard.check_and_track(text)
@@ -452,21 +1006,43 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         return ChatResponse(
             reply=guard.reason,
             session_id=payload.session_id or "",
-            metrics={"source": "guard", "ok": False, "usage": guard.usage or {}},
+            metrics={
+                "source": "guard",
+                "ok": False,
+                "usage": guard.usage or {},
+                **memory_candidate_metrics,
+                **memory_review_enqueue_metrics,
+                **understanding_metrics,
+            },
         )
+
+    if not cockpit_status_query:
+        memory_review_enqueue_metrics = _build_memory_review_enqueue_metrics(memory_candidate_batch, services.settings)
 
     session = services.chat_store.ensure_session(payload.session_id, title_hint=text)
     services.chat_store.append_message(session.id, role="user", text=text, source="user")
-    if _is_live_data_query(text):
+    append_state_message(services, session_id=session.id, role="user", content=text, metadata={"source": "chat"})
+    if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
         return _build_live_data_response(services=services, session_id=session.id)
+    if cockpit_status_query:
+        return _build_cockpit_chat_response(
+            services=services,
+            session_id=session.id,
+            memory_candidate_metrics=memory_candidate_metrics,
+            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+            understanding_metrics=understanding_metrics,
+            answer_specificity_metrics=answer_specificity_metrics,
+        )
 
     dedup = None
-    if not _is_live_data_query(text):
+    if not (CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text)):
         dedup = services.chat_store.recent_assistant_for_duplicate(
             session.id,
             user_text=text,
             max_age_sec=services.settings.model_cache_ttl_sec,
         )
+    if not CHAT_EXTERNAL_INTEL_ENABLED and _is_stale_intel_duplicate(dedup):
+        dedup = None
     if dedup is not None:
         reply = str(dedup.get("text") or "").strip() or "Model yaniti alinamadi. Lutfen tekrar dene."
         prev_metrics = dedup.get("metrics") or {}
@@ -490,6 +1066,9 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
                 "cache_hit": True,
                 "event_count": int(prev_metrics.get("event_count", 0) or 0),
                 "message_id": assistant_message.get("id", ""),
+                **memory_candidate_metrics,
+                **memory_review_enqueue_metrics,
+                **understanding_metrics,
             },
         )
     history = services.chat_store.model_context(session.id, turns=services.settings.model_context_turns)
@@ -502,6 +1081,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         user_id=user_id,
         use_profile=True,
         max_intel_events=max(4, int(getattr(services.settings, "intel_prompt_max_events", 6) or 6)),
+        include_intel=CHAT_EXTERNAL_INTEL_ENABLED,
     )
     tool_evidence = collect_tool_evidence(
         services,
@@ -509,18 +1089,46 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         text=text,
     )
     latest_events = []
-    try:
-        latest_events = list(getattr(services.intel, "get_latest_events")(limit=8) or [])
-    except Exception:
-        latest_events = []
-    proactive_brief = build_proactive_briefing(services.intel, user_id=user_id, limit=6)
-    decision = build_market_decision(
-        text=text,
-        intel_context=query_ctx.intel_context,
-        latest_events=latest_events,
-        profile_data=query_ctx.profile_data,
-    ).as_dict()
-    event_count = int(query_ctx.intel_context.get("event_count") or len(query_ctx.intel_context.get("key_events") or []))
+    if CHAT_EXTERNAL_INTEL_ENABLED:
+        try:
+            latest_events = list(getattr(services.intel, "get_latest_events")(limit=8) or [])
+        except Exception:
+            latest_events = []
+    proactive_brief = build_proactive_briefing(services.intel, user_id=user_id, limit=6) if CHAT_EXTERNAL_INTEL_ENABLED else {}
+    if project_work_turn:
+        market_decision = {"active": False}
+    else:
+        market_decision = build_market_decision(
+            text=text,
+            intel_context=query_ctx.intel_context,
+            latest_events=latest_events,
+            profile_data=query_ctx.profile_data,
+        ).as_dict()
+    core_bundle = None
+    core_context_builder = getattr(services, "core_context", None)
+    if core_context_builder:
+        try:
+            core_bundle = core_context_builder.build(query=text, session_id=session.id)
+        except Exception:
+            core_bundle = None
+    decision_engine = getattr(services, "decision_engine", None)
+    decision = market_decision
+    if decision_engine and core_bundle is not None and not project_work_turn:
+        try:
+            decision = decision_engine.build(
+                text=text,
+                response_mode=query_ctx.response_mode,
+                core_context=core_bundle,
+                market_decision=market_decision,
+                intent_category=query_ctx.intent_category,
+            )
+        except Exception:
+            decision = market_decision
+    event_count = (
+        int(query_ctx.intel_context.get("event_count") or len(query_ctx.intel_context.get("key_events") or []))
+        if CHAT_EXTERNAL_INTEL_ENABLED
+        else 0
+    )
     if query_ctx.memory_hits > 0:
         logger.info("CHAT_MEMORY_USED hits=%s intent=%s", query_ctx.memory_hits, query_ctx.intent_category)
     if tool_evidence.has_data:
@@ -556,92 +1164,77 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     if tool_evidence.text:
         model_input = f"{model_input}\n\nCanli arac kaniti:\n{tool_evidence.text}"
 
+    raw_memory_context = query_ctx.merged_memory if project_work_turn else ("" if _should_suppress_memory(text) else query_ctx.merged_memory)
+    memory_relevance = build_memory_relevance(
+        MemoryRelevanceInput(
+            text=text,
+            message_mode=message_understanding.mode,
+            message_domain=message_understanding.domain,
+            message_intent=message_understanding.intent,
+            profile_context=query_ctx.profile_context,
+            core_project_context=core_bundle.prompt_text if core_bundle and getattr(core_bundle, "prompt_text", "") else "",
+            merged_memory=raw_memory_context,
+        )
+    )
+    memory_relevance_metrics = {
+        "memory_relevance_version": str(getattr(memory_relevance, "memory_relevance_version", "") or ""),
+        "selected_memory_count": int(getattr(memory_relevance, "selected_memory_count", 0) or 0),
+        "suppressed_memory_count": int(getattr(memory_relevance, "suppressed_memory_count", 0) or 0),
+        "suppressed_reasons": list(getattr(memory_relevance, "suppressed_reasons", ()) or ()),
+    }
     combined_profile_context = "\n\n".join(
         [
             part
             for part in (
                 f"Yanit politikasi:\n{query_ctx.response_policy}",
+                f"Cevap ozgullugu:\n{answer_specificity_policy}" if answer_specificity_policy else "",
                 f"Calisma modu: {query_ctx.response_mode}",
-                query_ctx.profile_context,
-                f"Proaktif brief:\n{proactive_brief.get('summary')}" if proactive_brief.get("summary") else "",
+                memory_relevance.profile_context,
+                f"Proaktif brief:\n{proactive_brief.get('summary')}"
+                if CHAT_EXTERNAL_INTEL_ENABLED and proactive_brief.get("summary")
+                else "",
                 f"Karar notu:\n{decision_block}" if decision.get("active") else "",
-                f"Sorguya ilgili intel:\n{query_ctx.intel_context_text}" if query_ctx.intel_context_text else "",
+                f"Sorguya ilgili intel:\n{query_ctx.intel_context_text}"
+                if CHAT_EXTERNAL_INTEL_ENABLED and query_ctx.intel_context_text
+                else "",
             )
             if str(part or "").strip()
         ]
     )
-    combined_memory_context = "" if _should_suppress_memory(text) else query_ctx.merged_memory
-    used_model_for_reply = str(payload.model or "").strip() or model_selection.model
-    # Power sorularda iki model birlikte calisir:
-    # Sonnet analiz cikarir, Power model son karari verir.
-    if model_selection.route == "power" and not str(payload.model or "").strip():
-        reasoning_model = str(getattr(services.settings, "ayex_reasoning_model", "") or "").strip()
-        if reasoning_model and reasoning_model != model_selection.model:
-            try:
-                pre_result = services.model.run_action(
-                    text=f"{text}\n\nGorev: Yatirim/strateji sorusu icin riskleri, alternatifleri ve varsayimlari kisa analiz et.",
-                    workspace=payload.workspace,
-                    model=reasoning_model,
-                    history=history,
-                    profile_context=combined_profile_context,
-                    memory_context=combined_memory_context,
-                    response_style="deep",
-                    route_name="chat_power_pre_reasoning",
-                )
-                pre_text = str(getattr(pre_result, "text", "") or "").strip()
-                if pre_text:
-                    model_input = f"{text}\n\nOn analiz notlari:\n{pre_text[:1800]}"
-                    logger.info(
-                        "CHAT_MODEL_COLLAB pre_model=%s pre_tokens=%s",
-                        reasoning_model,
-                        len(pre_text.split()),
-                    )
-            except Exception as exc:
-                logger.info("CHAT_MODEL_COLLAB_SKIP error=%s", exc)
-
+    context_engine_prompt, context_engine_metrics = _build_context_engine_context(text)
+    combined_memory_context = "\n\n".join(
+        [
+            part
+            for part in (
+                memory_relevance.memory_context,
+                f"Context Engine:\n{context_engine_prompt}" if context_engine_prompt else "",
+            )
+            if str(part or "").strip()
+        ]
+    )
     explicit_model = str(payload.model or "").strip()
-    fallback_chain = [explicit_model] if explicit_model else list(getattr(model_selection, "fallback_chain", ()) or (model_selection.model,))
-    max_attempts = 3
-    if not fallback_chain:
-        fallback_chain = [model_selection.model]
-    attempt_models = fallback_chain[:max_attempts]
-    try:
-        for idx, candidate_model in enumerate(attempt_models):
-            result = services.model.run_action(
-                model_input,
-                workspace=payload.workspace,
-                model=candidate_model,
-                history=history,
-                profile_context=combined_profile_context,
-                memory_context=combined_memory_context,
-                response_style=query_ctx.response_style,
-                route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
-            )
-            reply = str(getattr(result, "text", "") or "").strip()
-            used_model_for_reply = str(getattr(result, "used_model", "") or candidate_model)
-            if reply and len(reply) >= 10:
-                if idx > 0:
-                    logger.info(
-                        "CHAT_MODEL_FAILOVER_SUCCESS attempt=%d model=%s",
-                        idx + 1,
-                        used_model_for_reply,
-                    )
-                break
-            logger.warning(
-                "CHAT_MODEL_FAILOVER_NEXT attempt=%d model=%s ok=%s text_len=%d",
-                idx + 1,
-                candidate_model,
-                bool(getattr(result, "ok", False)),
-                len(reply),
-            )
-    except Exception as exc:
-        logger.error("CHAT_LLM_ERROR error=%s", str(exc))
-        reply = ""
+    execution = _run_chat_model_execution(
+        services=services,
+        text=text,
+        workspace=payload.workspace,
+        explicit_model=explicit_model,
+        history=history,
+        model_selection=model_selection,
+        model_input=model_input,
+        combined_profile_context=combined_profile_context,
+        combined_memory_context=combined_memory_context,
+        response_style=query_ctx.response_style,
+    )
+    result = execution.result
+    reply = execution.reply
+    model_input = execution.model_input
+    used_model_for_reply = execution.used_model_for_reply
 
     if not reply or len(reply) < 10:
         reply = "Bir sorun olustu, tekrar dene."
-    reply = enforce_decision_reply(decision=decision, reply=reply, strict=is_market_decision_query(text))
-    reply = _enforce_grounded_intel_reply(reply=reply, query_ctx=query_ctx, decision=decision)
+    reply = enforce_decision_reply(decision=decision, reply=reply, strict=False if project_work_turn else is_market_decision_query(text))
+    if CHAT_EXTERNAL_INTEL_ENABLED:
+        reply = _enforce_grounded_intel_reply(reply=reply, query_ctx=query_ctx, decision=decision)
 
     latency_ms = int(getattr(result, "latency_ms", 0) or 0)
     source = str(getattr(result, "source", "") or "openai_direct")
@@ -681,7 +1274,33 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             "source": source,
             "mode": response_style,
             "response_style": response_style,
+            **memory_relevance_metrics,
+            **context_engine_metrics,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **answer_specificity_metrics,
+            **understanding_metrics,
         },
+    )
+    append_state_message(
+        services,
+        session_id=session.id,
+        role="assistant",
+        content=reply,
+        response_mode=query_ctx.response_mode,
+        metadata={
+            "source": source,
+            "message_id": assistant_message.get("id", ""),
+            "intent": query_ctx.intent_category,
+        },
+    )
+    record_state_decision(
+        services,
+        session_id=session.id,
+        session_title=getattr(session, "title", "Oturum"),
+        message_id=str(assistant_message.get("id", "") or ""),
+        decision=decision,
+        source="chat",
     )
 
     try:
@@ -740,5 +1359,11 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             "decision": decision,
             "proactive_brief": proactive_brief,
             "explainability": explainability,
+            **memory_relevance_metrics,
+            **context_engine_metrics,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **answer_specificity_metrics,
+            **understanding_metrics,
         },
     )

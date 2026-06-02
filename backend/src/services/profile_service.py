@@ -8,40 +8,51 @@ from backend.src.config.env import BackendSettings
 
 
 class ProfileService:
-    def __init__(self, settings: BackendSettings):
+    DEFAULT_PROFILE = {
+        "name": "Ahmet",
+        "assistant_name": "AYEX",
+        "communication_tone": "net, profesyonel, dogal",
+        "response_style": "kisa ve etkili",
+        "feedback_style": "net",
+        "risk_mode": "balanced",
+        "time_horizon": "medium",
+        "preferences": [],
+        "focus_projects": [],
+        "preferred_categories": [],
+    }
+
+    def __init__(self, settings: BackendSettings, state_store: Any | None = None):
         self.profile_path = Path(settings.profile_path)
+        self.state_store = state_store
         self.profile_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.profile_path.exists():
-            self.profile_path.write_text(
-                json.dumps(
-                    {
-                        "name": "Ahmet",
-                        "assistant_name": "AYEX",
-                        "communication_tone": "net, profesyonel, dogal",
-                        "response_style": "kisa ve etkili",
-                        "preferences": [],
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            self.profile_path.write_text(json.dumps(self.DEFAULT_PROFILE, indent=2), encoding="utf-8")
+
+        if self.state_store is not None:
+            seeded = self._load_json_profile()
+            self.state_store.seed_profile(seeded)
+
+    def _load_json_profile(self) -> Dict[str, Any]:
+        try:
+            payload = json.loads(self.profile_path.read_text(encoding="utf-8"))
+            return {**self.DEFAULT_PROFILE, **dict(payload or {})}
+        except (json.JSONDecodeError, OSError):
+            return dict(self.DEFAULT_PROFILE)
 
     def load(self) -> Dict[str, Any]:
-        try:
-            return json.loads(self.profile_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            return {
-                "name": "Ahmet",
-                "assistant_name": "AYEX",
-                "communication_tone": "net, profesyonel, dogal",
-                "response_style": "kisa ve etkili",
-                "preferences": [],
-            }
+        if self.state_store is not None:
+            current = dict(self.state_store.load_profile_state() or {})
+            if current:
+                return {**self.DEFAULT_PROFILE, **current}
+        return self._load_json_profile()
 
     def update(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         profile = self.load()
         profile.update(updates)
-        self.profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+        if self.state_store is not None:
+            profile = self.state_store.update_profile_state(profile)
+        else:
+            self.profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
         return profile
 
     def prompt_context(self) -> str:

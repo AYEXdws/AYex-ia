@@ -71,4 +71,13 @@ def decision_feedback(
         }
     }
     updated = services.chat_store.update_message_metrics(session_id, message_id, patch)
+    if updated:
+        try:
+            services.state.update_decision_feedback(
+                message_id=message_id,
+                outcome_status=outcome,
+                note=str(payload.note or "").strip(),
+            )
+        except Exception:
+            pass
     return {"status": "ok", "updated": bool(updated), "message_id": message_id, "outcome_status": outcome}

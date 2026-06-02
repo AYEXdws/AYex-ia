@@ -14,7 +14,7 @@ def main() -> None:
 
     host = os.environ.get("AYEX_HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", os.environ.get("AYEX_PORT", "8000")))
-    uvicorn.run("ayex_api.server:app", host=host, port=port, reload=False)
+    uvicorn.run("backend.src.index:app", host=host, port=port, reload=False)
 
 
 if __name__ == "__main__":
