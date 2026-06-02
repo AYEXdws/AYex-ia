@@ -18,6 +18,7 @@ export default function StatusPanel({
   profile,
   selfOverview,
   personalDomains,
+  voiceStatus,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -184,6 +185,10 @@ export default function StatusPanel({
           items={Object.entries(selfOverview?.model_roles || {}).map(([key, value]) => `${key}: ${value}`)}
         />
         <PersonalDomainsPanel personalDomains={personalDomains} />
+      </Panel>
+
+      <Panel title="VOICE / PHYSICAL">
+        <VoiceStatusPanel voiceStatus={voiceStatus} />
       </Panel>
 
       <Panel title="SON KARARLAR">
@@ -701,6 +706,32 @@ function PersonalDomainsPanel({ personalDomains }) {
           <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{domain.next_step || 'Siradaki adim yok.'}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function VoiceStatusPanel({ voiceStatus }) {
+  if (!voiceStatus) {
+    return <EmptyCard text="Voice/physical status henuz yuklenmedi." />;
+  }
+  return (
+    <div className="space-y-3">
+      <MetricGrid
+        items={[
+          ['Physical', voiceStatus.physical_axis_status || 'unknown'],
+          ['Voice backend', voiceStatus.voice_backend_status || 'unknown'],
+          ['ESP32 files', voiceStatus.esp32_files_count ?? 0],
+          ['Read-only', voiceStatus.read_only ? 'true' : 'false'],
+        ]}
+      />
+      <DecisionCard
+        label="Recommended next step"
+        summary={voiceStatus.recommended_next_step || 'Voice sonraki adimi henuz yok.'}
+        reasons={[
+          ...(voiceStatus.available_surfaces || []).map((item) => `Var: ${item}`),
+          ...(voiceStatus.missing_pieces || []).slice(0, 2).map((item) => `Eksik: ${item}`),
+        ]}
+      />
     </div>
   );
 }

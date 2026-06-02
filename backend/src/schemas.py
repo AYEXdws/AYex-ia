@@ -234,6 +234,17 @@ class PersonalDomainsResponse(BaseModel):
     domains: list[PersonalDomainCardResponse] = Field(default_factory=list)
 
 
+class VoiceStatusResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    physical_axis_status: str = "unknown"
+    voice_backend_status: str = "unknown"
+    esp32_files_count: int = 0
+    available_surfaces: list[str] = Field(default_factory=list)
+    missing_pieces: list[str] = Field(default_factory=list)
+    recommended_next_step: str = ""
+
+
 class OperatorStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

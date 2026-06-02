@@ -23,6 +23,7 @@ export default function SystemPage() {
   const [profile, setProfile] = useState(null);
   const [selfOverview, setSelfOverview] = useState(null);
   const [personalDomains, setPersonalDomains] = useState(null);
+  const [voiceStatus, setVoiceStatus] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -67,6 +68,7 @@ export default function SystemPage() {
     setProfile(null);
     setSelfOverview(null);
     setPersonalDomains(null);
+    setVoiceStatus(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -106,6 +108,7 @@ export default function SystemPage() {
         profileData,
         selfData,
         domainData,
+        voiceData,
         grantData,
         intelData,
         operatorData,
@@ -120,6 +123,7 @@ export default function SystemPage() {
         fetchAuthed('/profile'),
         fetchAuthed('/self/overview'),
         fetchAuthed('/self/domains').catch(() => null),
+        fetchAuthed('/voice/status').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -137,6 +141,7 @@ export default function SystemPage() {
       setProfile(profileData?.profile || null);
       setSelfOverview(selfData || null);
       setPersonalDomains(domainData || null);
+      setVoiceStatus(voiceData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -334,6 +339,7 @@ export default function SystemPage() {
                 profile={profile}
                 selfOverview={selfOverview}
                 personalDomains={personalDomains}
+                voiceStatus={voiceStatus}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}
