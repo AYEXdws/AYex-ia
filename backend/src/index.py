@@ -18,6 +18,7 @@ from backend.src.routes.insights import router as insights_router
 from backend.src.routes.intel import router as intel_router
 from backend.src.routes.memory_review import router as memory_review_router
 from backend.src.routes.operator import router as operator_router
+from backend.src.routes.operator_today import router as operator_today_router
 from backend.src.routes.projects_cockpit import router as projects_cockpit_router
 from backend.src.routes.projects import router as projects_router
 from backend.src.routes.profile import router as profile_router
@@ -57,6 +58,7 @@ app.include_router(insights_router)
 app.include_router(intel_router)
 app.include_router(memory_review_router)
 app.include_router(operator_router)
+app.include_router(operator_today_router)
 app.include_router(projects_cockpit_router)
 app.include_router(projects_router)
 app.include_router(profile_router)

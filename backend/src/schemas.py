@@ -247,6 +247,17 @@ class OperatorStatusResponse(BaseModel):
     runtime: Dict[str, Any] = Field(default_factory=dict)
 
 
+class OperatorTodayResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    date_label: str = ""
+    title: str = ""
+    summary: str = ""
+    focus_items: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    recommended_sequence: list[str] = Field(default_factory=list)
+
+
 class MemoryReviewItemResponse(BaseModel):
     id: str
     status: str = "unknown"

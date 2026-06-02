@@ -27,6 +27,7 @@ export default function SystemPage() {
   const [actionReview, setActionReview] = useState(null);
   const [projectCockpit, setProjectCockpit] = useState(null);
   const [insightOverview, setInsightOverview] = useState(null);
+  const [operatorToday, setOperatorToday] = useState(null);
   const [intelBrief, setIntelBrief] = useState(null);
   const [insight, setInsight] = useState(null);
   const [selectedSessionId, setSelectedSessionId] = useState('');
@@ -69,6 +70,7 @@ export default function SystemPage() {
     setActionReview(null);
     setProjectCockpit(null);
     setInsightOverview(null);
+    setOperatorToday(null);
     setIntelBrief(null);
     setInsight(null);
     setSelectedSessionId('');
@@ -107,7 +109,8 @@ export default function SystemPage() {
         memoryReviewData,
         actionReviewData,
         projectCockpitData,
-        insightOverviewData
+        insightOverviewData,
+        operatorTodayData
       ] = await Promise.all([
         fetchAuthed('/sessions?limit=24'),
         fetchAuthed('/projects?limit=16'),
@@ -120,6 +123,7 @@ export default function SystemPage() {
         fetchAuthed('/actions/review').catch(() => null),
         fetchAuthed('/projects/cockpit').catch(() => null),
         fetchAuthed('/insights/overview').catch(() => null),
+        fetchAuthed('/operator/today').catch(() => null),
       ]);
 
       const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
@@ -133,6 +137,7 @@ export default function SystemPage() {
       setActionReview(actionReviewData || null);
       setProjectCockpit(projectCockpitData || null);
       setInsightOverview(insightOverviewData || null);
+      setOperatorToday(operatorTodayData || null);
       setGrants(Array.isArray(grantData?.grants) ? grantData.grants : []);
       setIntelBrief(intelData || null);
       setSelectedSessionId((current) => {
@@ -328,6 +333,7 @@ export default function SystemPage() {
                 actionReview={actionReview}
                 projectCockpit={projectCockpit}
                 insightOverview={insightOverview}
+                operatorToday={operatorToday}
                 projects={projects}
                 grants={grants}
                 selectedProjectId={selectedProjectId}

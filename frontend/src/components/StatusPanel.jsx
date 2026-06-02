@@ -22,6 +22,7 @@ export default function StatusPanel({
   actionReview,
   projectCockpit,
   insightOverview,
+  operatorToday,
   projects,
   grants,
   selectedProjectId,
@@ -86,6 +87,7 @@ export default function StatusPanel({
 
       <Panel title="AYEX INSIGHT">
         <EndpointState loaded={Boolean(insightOverview)} ok={overview.ok} readOnly={overview.read_only} />
+        <TodayLoopPanel operatorToday={operatorToday} />
         <InsightOverviewPanel insightOverview={overview} />
       </Panel>
 
@@ -345,6 +347,20 @@ function InsightOverviewPanel({ insightOverview }) {
       ) : (
         <EmptyCard text="Insight card henuz yok." />
       )}
+    </div>
+  );
+}
+
+function TodayLoopPanel({ operatorToday }) {
+  if (!operatorToday) {
+    return <EmptyCard text="Daily operator loop henuz yuklenmedi." />;
+  }
+  return (
+    <div className="mb-3 space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <MeaningRow label={operatorToday.title || 'Daily operator loop'} value={operatorToday.summary || 'Bugunku operator ozeti yok.'} />
+      <ReasonList title="Bugunku odak" items={operatorToday.focus_items || []} />
+      <ReasonList title="Engeller" items={operatorToday.blockers || ['Gorunur engel yok.']} />
+      <ReasonList title="Onerilen sira" items={operatorToday.recommended_sequence || []} />
     </div>
   );
 }
