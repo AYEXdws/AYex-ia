@@ -28,6 +28,7 @@ export default function StatusPanel({
   selfEditProposals,
   selfVerifiedApplyLoop,
   selfLearningCandidates,
+  selfNextFivePhases,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -206,6 +207,7 @@ export default function StatusPanel({
           selfEditProposals={selfEditProposals}
           selfVerifiedApplyLoop={selfVerifiedApplyLoop}
           selfLearningCandidates={selfLearningCandidates}
+          selfNextFivePhases={selfNextFivePhases}
         />
       </Panel>
 
@@ -744,7 +746,8 @@ function SelfObservationPanel({
   selfArchitectReview,
   selfEditProposals,
   selfVerifiedApplyLoop,
-  selfLearningCandidates
+  selfLearningCandidates,
+  selfNextFivePhases
 }) {
   const priorities = Array.isArray(selfImprovementPlan?.priorities) ? selfImprovementPlan.priorities.slice(0, 5) : [];
   const centralFiles = Array.isArray(selfRepoMap?.central_files) ? selfRepoMap.central_files.slice(0, 4) : [];
@@ -806,6 +809,7 @@ function SelfObservationPanel({
           ...(Array.isArray(selfVerifiedApplyLoop?.blocked_until) ? selfVerifiedApplyLoop.blocked_until.slice(0, 2) : []),
         ].filter(Boolean)}
       />
+      <NextFivePhasesPanel nextFivePhases={selfNextFivePhases} />
       <ReasonList
         title="Central files"
         items={centralFiles.map((item) => `${item.path} · ${item.reason || item.importance}`)}
@@ -830,6 +834,42 @@ function SelfObservationPanel({
         title="Improvement plan"
         items={priorities.map((item) => `${item.priority}. ${item.title}`)}
       />
+    </div>
+  );
+}
+
+function NextFivePhasesPanel({ nextFivePhases }) {
+  const phases = Array.isArray(nextFivePhases?.phases) ? nextFivePhases.phases.slice(0, 5) : [];
+  if (!nextFivePhases) {
+    return <EmptyCard text="Next five phases henuz yuklenmedi." />;
+  }
+  return (
+    <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <MeaningRow label={nextFivePhases.title || 'Next five phases'} value={nextFivePhases.summary || 'Faz ozeti yok.'} />
+      <div className="space-y-2">
+        {phases.map((phase, index) => (
+          <PhaseRow key={phase.phase || index} phase={phase} index={index} />
+        ))}
+      </div>
+      <div className="text-sm leading-6 text-[var(--muted)]">
+        {nextFivePhases.final_guardrail || 'Guardrail bilgisi yok.'}
+      </div>
+    </div>
+  );
+}
+
+function PhaseRow({ phase, index }) {
+  const status = phase.verdict || phase.status || phase.risk_level || 'planned';
+  const summary = phase.summary || phase.recommended_next_step || 'Ozet yok.';
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-black/10 px-3 py-3">
+      <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">
+        Phase {index + 1} · {phase.phase || 'unnamed'} · {status}
+      </div>
+      <div className="mt-2 text-sm leading-6 text-[var(--text)]">{summary}</div>
+      {phase.recommended_next_step ? (
+        <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{phase.recommended_next_step}</div>
+      ) : null}
     </div>
   );
 }

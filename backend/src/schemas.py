@@ -382,6 +382,90 @@ class LearningCandidateListResponse(BaseModel):
     safety_note: str = ""
 
 
+class SelfStabilizationCheckResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    verdict: str = ""
+    summary: str = ""
+    checks: list[Dict[str, Any]] = Field(default_factory=list)
+    recommended_next_step: str = ""
+    manual_chat_checks: list[str] = Field(default_factory=list)
+
+
+class BranchPublicationPlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    branch: str = ""
+    upstream: str = ""
+    ahead: int = 0
+    behind: int = 0
+    changed_entries: int = 0
+    untracked_entries: int = 0
+    push_ready: bool = False
+    risk_level: str = "unknown"
+    summary: str = ""
+    recommended_next_step: str = ""
+    manual_commands: list[str] = Field(default_factory=list)
+    safety_rules: list[str] = Field(default_factory=list)
+
+
+class ReaderAgentV1PlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    model_calls_enabled: bool = False
+    status: str = ""
+    summary: str = ""
+    allowed_inputs: list[str] = Field(default_factory=list)
+    forbidden_inputs: list[str] = Field(default_factory=list)
+    current_summary_count: int = 0
+    handoff_fields: list[str] = Field(default_factory=list)
+    orchestration_steps: list[str] = Field(default_factory=list)
+    recommended_next_step: str = ""
+
+
+class ArchitectAgentV1PlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    model_calls_enabled: bool = False
+    status: str = ""
+    summary: str = ""
+    input_sources: list[str] = Field(default_factory=list)
+    output_contract: list[str] = Field(default_factory=list)
+    decision_rules: list[str] = Field(default_factory=list)
+    current_architecture_label: str = ""
+    available_proposal_count: int = 0
+    recommended_next_step: str = ""
+
+
+class ProposalOnlyPatchSystemPlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    phase: str = ""
+    write_enabled: bool = False
+    apply_enabled: bool = False
+    status: str = ""
+    summary: str = ""
+    existing_surfaces: list[str] = Field(default_factory=list)
+    missing_surfaces: list[str] = Field(default_factory=list)
+    proposed_user_flow: list[str] = Field(default_factory=list)
+    hard_blocks: list[str] = Field(default_factory=list)
+    repo_state: Dict[str, Any] = Field(default_factory=dict)
+    recommended_next_step: str = ""
+
+
+class NextFivePhasePlanResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    title: str = ""
+    summary: str = ""
+    phases: list[Dict[str, Any]] = Field(default_factory=list)
+    final_guardrail: str = ""
+
+
 class VoiceStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

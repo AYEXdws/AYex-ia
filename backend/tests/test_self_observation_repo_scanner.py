@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from backend.src.self_observation.repo_scanner import (
     build_architect_review,
+    build_architect_agent_v1_plan,
+    build_branch_publication_plan,
     build_improvement_plan,
     build_learning_candidates,
+    build_next_five_phase_plan,
+    build_proposal_only_patch_system_plan,
     build_reader_contract,
+    build_reader_agent_v1_plan,
     build_reader_summaries,
     build_repo_map,
     build_self_edit_proposals,
+    build_stabilization_check,
     build_system_understanding,
     build_verified_apply_loop,
 )
@@ -101,3 +107,35 @@ def test_architect_review_and_agentic_surfaces_are_gated(tmp_path):
     assert learning["read_only"] is True
     assert learning["auto_persist_enabled"] is False
     assert learning["review_queue_write_enabled"] is False
+
+
+def test_next_five_phase_plan_keeps_agentic_work_gated(tmp_path):
+    (tmp_path / "backend" / "src" / "routes").mkdir(parents=True)
+    (tmp_path / "frontend" / "src" / "components").mkdir(parents=True)
+    (tmp_path / "backend" / "src" / "index.py").write_text("from fastapi import FastAPI\n", encoding="utf-8")
+    (tmp_path / "backend" / "src" / "routes" / "chat.py").write_text("def chat():\n    return {}\n", encoding="utf-8")
+    (tmp_path / "frontend" / "src" / "components" / "StatusPanel.jsx").write_text(
+        "export default function StatusPanel(){ return null }\n",
+        encoding="utf-8",
+    )
+
+    stabilization = build_stabilization_check(tmp_path)
+    publication = build_branch_publication_plan(tmp_path)
+    reader_v1 = build_reader_agent_v1_plan(tmp_path)
+    architect_v1 = build_architect_agent_v1_plan(tmp_path)
+    patch_plan = build_proposal_only_patch_system_plan(tmp_path)
+    next_five = build_next_five_phase_plan(tmp_path)
+
+    assert stabilization["read_only"] is True
+    assert stabilization["manual_chat_checks"]
+    assert publication["read_only"] is True
+    assert "git push" in publication["manual_commands"]
+    assert reader_v1["model_calls_enabled"] is False
+    assert reader_v1["handoff_fields"]
+    assert architect_v1["model_calls_enabled"] is False
+    assert "recommended_change" in architect_v1["output_contract"]
+    assert patch_plan["write_enabled"] is False
+    assert patch_plan["apply_enabled"] is False
+    assert next_five["read_only"] is True
+    assert len(next_five["phases"]) == 5
+    assert "may not apply" in next_five["final_guardrail"]

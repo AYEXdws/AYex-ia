@@ -427,6 +427,212 @@ def build_learning_candidates(project_root: str | Path) -> dict[str, Any]:
     }
 
 
+def build_stabilization_check(project_root: str | Path) -> dict[str, Any]:
+    repo = build_repo_map(project_root)
+    code = build_code_map(project_root)
+    readers = build_reader_summaries(project_root)
+    architect = build_architect_review(project_root)
+    changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
+    route_count = len(list(code.get("routes") or []))
+    reader_count = _safe_number(readers.get("summary_count"))
+    checks = [
+        _phase_check("self_observation_routes", route_count > 0, f"{route_count} backend route binding indexed."),
+        _phase_check("reader_summaries", reader_count > 0, f"{reader_count} deterministic reader summaries available."),
+        _phase_check("architect_review", bool(architect.get("architecture_label")), architect.get("architecture_label", "")),
+        _phase_check("apply_gate_closed", True, "Verified apply loop remains disabled by design."),
+        _phase_check("worktree_hygiene", changed_count == 0, f"{changed_count} changed entries visible."),
+    ]
+    failing = [item for item in checks if not item["passed"]]
+    verdict = "stable_enough_for_reader_v1_design" if len(failing) <= 1 else "needs_stabilization"
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_1_stabilize",
+        "verdict": verdict,
+        "summary": "Self-observation is available and safe enough to guide the next agentic design layer.",
+        "checks": checks,
+        "recommended_next_step": (
+            "Review chat answers and cockpit panel readability, then move to Reader Agent v1 contract."
+            if verdict == "stable_enough_for_reader_v1_design"
+            else "Fix failing self-observation checks before adding new agent layers."
+        ),
+        "manual_chat_checks": [
+            "AYEX-IA kendi dosyalarını oku",
+            "Repo durumun ne?",
+            "Kendini geliştirmek için sıradaki adım ne?",
+        ],
+    }
+
+
+def build_branch_publication_plan(project_root: str | Path) -> dict[str, Any]:
+    root = Path(project_root).resolve()
+    repo = build_repo_map(root)
+    upstream = _git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).strip()
+    ahead = 0
+    behind = 0
+    if upstream:
+        counts = _git(root, ["rev-list", "--left-right", "--count", f"{upstream}...HEAD"]).split()
+        if len(counts) == 2:
+            behind = _safe_number(counts[0])
+            ahead = _safe_number(counts[1])
+    changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
+    untracked = _safe_number(((repo.get("git") or {}).get("status_counts") or {}).get("untracked"))
+    risk_level = "warning" if changed_count or untracked else "medium" if ahead else "low"
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_2_commit_push_decision",
+        "branch": (repo.get("git") or {}).get("branch", ""),
+        "upstream": upstream,
+        "ahead": ahead,
+        "behind": behind,
+        "changed_entries": changed_count,
+        "untracked_entries": untracked,
+        "push_ready": bool(upstream and ahead > 0 and changed_count == untracked),
+        "risk_level": risk_level,
+        "summary": "Publication remains a human decision; AYEX-IA only reports branch readiness and risks.",
+        "recommended_next_step": (
+            "Decide whether tmp/local artifacts should stay untracked, then push only after secret-history policy is accepted."
+            if ahead
+            else "No ahead commits detected; continue local stabilization."
+        ),
+        "manual_commands": [
+            "git status --short --branch",
+            "git log --oneline --decorate --max-count=12",
+            "git push",
+        ],
+        "safety_rules": [
+            "Do not push until secret-history risk is accepted or cleaned.",
+            "Do not include local artifacts such as tmp_patch_test unless intentionally needed.",
+            "Do not print credential values while reviewing publication readiness.",
+        ],
+    }
+
+
+def build_reader_agent_v1_plan(project_root: str | Path) -> dict[str, Any]:
+    contract = build_reader_contract(project_root)
+    summaries = build_reader_summaries(project_root)
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_3_reader_agent_v1",
+        "model_calls_enabled": False,
+        "status": "contract_ready_model_not_connected",
+        "summary": "Reader Agent v1 should turn safe selected files into compact summaries for Architect Agent without exposing raw private content.",
+        "allowed_inputs": list(contract.get("allowed_inputs") or [])[:20],
+        "forbidden_inputs": list(contract.get("forbidden_inputs") or []),
+        "current_summary_count": _safe_number(summaries.get("summary_count")),
+        "handoff_fields": list(contract.get("required_output_fields") or []),
+        "orchestration_steps": [
+            "Select safe files from reader contract.",
+            "Send bounded content only after sensitive-looking scan passes.",
+            "Require structured reader output with purpose, interfaces, dependencies, risks, and confidence.",
+            "Drop or redact any file that triggers secret/private-content rules.",
+            "Pass summaries to Architect Agent; never pass raw runtime payloads.",
+        ],
+        "recommended_next_step": "Add a model-backed reader executor behind this contract only after current deterministic summaries are trusted.",
+    }
+
+
+def build_architect_agent_v1_plan(project_root: str | Path) -> dict[str, Any]:
+    architect = build_architect_review(project_root)
+    proposals = build_self_edit_proposals(project_root)
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_4_architect_agent_v1",
+        "model_calls_enabled": False,
+        "status": "decision_contract_ready_model_not_connected",
+        "summary": "Architect Agent v1 should decide what to build next from reader summaries, cockpit state, and safety gates.",
+        "input_sources": [
+            "/self/reader-summaries",
+            "/self/architect-review",
+            "/self/self-edit-proposals",
+            "/operator/status",
+            "/insights/overview",
+        ],
+        "output_contract": [
+            "current_state_judgment",
+            "primary_gap",
+            "recommended_change",
+            "affected_files",
+            "risk_level",
+            "verification_plan",
+            "approval_required",
+        ],
+        "decision_rules": [
+            "Prefer small scoped changes over broad refactors.",
+            "Never recommend direct apply when worktree or secret state is unclear.",
+            "Convert architecture decisions into proposal-only change plans.",
+            "Keep user clarity above implementation novelty.",
+        ],
+        "current_architecture_label": architect.get("architecture_label", ""),
+        "available_proposal_count": len(list(proposals.get("proposals") or [])),
+        "recommended_next_step": "Use Architect Agent v1 to rank one next proposal, not to write code directly.",
+    }
+
+
+def build_proposal_only_patch_system_plan(project_root: str | Path) -> dict[str, Any]:
+    repo = build_repo_map(project_root)
+    existing_surfaces = [
+        "backend/src/actions/patch_proposal.py",
+        "backend/src/actions/patch_apply.py",
+        "backend/src/actions/approval_store.py",
+        "scripts/create_patch_proposal.py",
+        "scripts/view_patch_proposals.py",
+        "backend/src/routes/actions_review.py",
+    ]
+    present = [path for path in existing_surfaces if (Path(project_root) / path).exists()]
+    return {
+        "ok": True,
+        "read_only": True,
+        "phase": "phase_5_proposal_only_patch_system",
+        "write_enabled": False,
+        "apply_enabled": False,
+        "status": "proposal_flow_designed_existing_patch_core_present",
+        "summary": "The next safe self-improvement step is a proposal-only bridge from Architect decisions to existing patch proposal tooling.",
+        "existing_surfaces": present,
+        "missing_surfaces": [path for path in existing_surfaces if path not in present],
+        "proposed_user_flow": [
+            "AYEX-IA recommends one scoped change.",
+            "User asks to create a patch proposal.",
+            "System creates a reviewable proposal only after explicit approval.",
+            "User reviews redacted summary, affected files, risk, and verification plan.",
+            "Apply remains separate and approval-gated.",
+        ],
+        "hard_blocks": [
+            "No automatic patch writes from chat.",
+            "No apply/restore/delete without explicit user approval.",
+            "No .env, .ayex raw payload, private payload, or diff exposure in chat.",
+            "No push/commit automation unless user explicitly asks for that phase.",
+        ],
+        "repo_state": {
+            "branch": (repo.get("git") or {}).get("branch", ""),
+            "changed_entries": (repo.get("git") or {}).get("changed_count", 0),
+            "working_tree_state": (repo.get("git") or {}).get("working_tree_state", "unknown"),
+        },
+        "recommended_next_step": "Build a proposal preview endpoint before enabling any proposal write command from the UI.",
+    }
+
+
+def build_next_five_phase_plan(project_root: str | Path) -> dict[str, Any]:
+    phases = [
+        build_stabilization_check(project_root),
+        build_branch_publication_plan(project_root),
+        build_reader_agent_v1_plan(project_root),
+        build_architect_agent_v1_plan(project_root),
+        build_proposal_only_patch_system_plan(project_root),
+    ]
+    return {
+        "ok": True,
+        "read_only": True,
+        "title": "AYEX-IA next five phases",
+        "summary": "The path is stabilize, decide publication, design reader, design architect, then bridge to proposal-only patching.",
+        "phases": phases,
+        "final_guardrail": "AYEX-IA may observe, summarize, rank, and propose; it may not apply, push, persist memory, or expose private content without explicit approval.",
+    }
+
+
 def scan_files(project_root: str | Path) -> list[ObservedFile]:
     root = Path(project_root).resolve()
     out: list[ObservedFile] = []
@@ -729,6 +935,14 @@ def _path_inside_root(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _phase_check(check_id: str, passed: bool, detail: Any) -> dict[str, Any]:
+    return {
+        "id": check_id,
+        "passed": bool(passed),
+        "detail": str(detail or ""),
+    }
 
 
 def _parse_python(path: Path) -> ast.AST | None:

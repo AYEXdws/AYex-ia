@@ -33,6 +33,7 @@ export default function SystemPage() {
   const [selfEditProposals, setSelfEditProposals] = useState(null);
   const [selfVerifiedApplyLoop, setSelfVerifiedApplyLoop] = useState(null);
   const [selfLearningCandidates, setSelfLearningCandidates] = useState(null);
+  const [selfNextFivePhases, setSelfNextFivePhases] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -87,6 +88,7 @@ export default function SystemPage() {
     setSelfEditProposals(null);
     setSelfVerifiedApplyLoop(null);
     setSelfLearningCandidates(null);
+    setSelfNextFivePhases(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -136,6 +138,7 @@ export default function SystemPage() {
         selfEditProposalsData,
         verifiedApplyLoopData,
         learningCandidatesData,
+        nextFivePhasesData,
         grantData,
         intelData,
         operatorData,
@@ -160,6 +163,7 @@ export default function SystemPage() {
         fetchAuthed('/self/self-edit-proposals').catch(() => null),
         fetchAuthed('/self/verified-apply-loop').catch(() => null),
         fetchAuthed('/self/learning-candidates').catch(() => null),
+        fetchAuthed('/self/next-five-phases').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -187,6 +191,7 @@ export default function SystemPage() {
       setSelfEditProposals(selfEditProposalsData || null);
       setSelfVerifiedApplyLoop(verifiedApplyLoopData || null);
       setSelfLearningCandidates(learningCandidatesData || null);
+      setSelfNextFivePhases(nextFivePhasesData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -394,6 +399,7 @@ export default function SystemPage() {
                 selfEditProposals={selfEditProposals}
                 selfVerifiedApplyLoop={selfVerifiedApplyLoop}
                 selfLearningCandidates={selfLearningCandidates}
+                selfNextFivePhases={selfNextFivePhases}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}

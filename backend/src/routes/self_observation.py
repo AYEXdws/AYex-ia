@@ -6,27 +6,39 @@ from fastapi import APIRouter
 
 from backend.src.schemas import (
     ArchitectReviewResponse,
+    ArchitectAgentV1PlanResponse,
+    BranchPublicationPlanResponse,
     LearningCandidateListResponse,
+    NextFivePhasePlanResponse,
+    ProposalOnlyPatchSystemPlanResponse,
     ReaderAgentContractResponse,
+    ReaderAgentV1PlanResponse,
     ReaderAgentSummaryResponse,
     SelfCodeMapResponse,
     SelfEditProposalListResponse,
     SelfFileCatalogResponse,
     SelfImprovementPlanResponse,
     SelfRepoMapResponse,
+    SelfStabilizationCheckResponse,
     SelfSystemUnderstandingResponse,
     VerifiedApplyLoopResponse,
 )
 from backend.src.self_observation.repo_scanner import (
+    build_architect_agent_v1_plan,
     build_architect_review,
+    build_branch_publication_plan,
     build_code_map,
     build_file_catalog,
     build_improvement_plan,
     build_learning_candidates,
+    build_next_five_phase_plan,
+    build_proposal_only_patch_system_plan,
+    build_reader_agent_v1_plan,
     build_reader_contract,
     build_reader_summaries,
     build_repo_map,
     build_self_edit_proposals,
+    build_stabilization_check,
     build_system_understanding,
     build_verified_apply_loop,
 )
@@ -88,3 +100,33 @@ def self_verified_apply_loop() -> VerifiedApplyLoopResponse:
 @router.get("/self/learning-candidates", response_model=LearningCandidateListResponse)
 def self_learning_candidates() -> LearningCandidateListResponse:
     return LearningCandidateListResponse(**build_learning_candidates(PROJECT_ROOT))
+
+
+@router.get("/self/stabilization-check", response_model=SelfStabilizationCheckResponse)
+def self_stabilization_check() -> SelfStabilizationCheckResponse:
+    return SelfStabilizationCheckResponse(**build_stabilization_check(PROJECT_ROOT))
+
+
+@router.get("/self/branch-publication-plan", response_model=BranchPublicationPlanResponse)
+def self_branch_publication_plan() -> BranchPublicationPlanResponse:
+    return BranchPublicationPlanResponse(**build_branch_publication_plan(PROJECT_ROOT))
+
+
+@router.get("/self/reader-agent-v1-plan", response_model=ReaderAgentV1PlanResponse)
+def self_reader_agent_v1_plan() -> ReaderAgentV1PlanResponse:
+    return ReaderAgentV1PlanResponse(**build_reader_agent_v1_plan(PROJECT_ROOT))
+
+
+@router.get("/self/architect-agent-v1-plan", response_model=ArchitectAgentV1PlanResponse)
+def self_architect_agent_v1_plan() -> ArchitectAgentV1PlanResponse:
+    return ArchitectAgentV1PlanResponse(**build_architect_agent_v1_plan(PROJECT_ROOT))
+
+
+@router.get("/self/proposal-only-patch-plan", response_model=ProposalOnlyPatchSystemPlanResponse)
+def self_proposal_only_patch_plan() -> ProposalOnlyPatchSystemPlanResponse:
+    return ProposalOnlyPatchSystemPlanResponse(**build_proposal_only_patch_system_plan(PROJECT_ROOT))
+
+
+@router.get("/self/next-five-phases", response_model=NextFivePhasePlanResponse)
+def self_next_five_phases() -> NextFivePhasePlanResponse:
+    return NextFivePhasePlanResponse(**build_next_five_phase_plan(PROJECT_ROOT))

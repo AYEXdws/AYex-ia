@@ -455,6 +455,10 @@ def _is_self_observation_query(text: str) -> bool:
         "proje dosyalarini okuyabilsin",
         "tam olcekli gorebilsin",
         "agentic olarak kendisini",
+        "5 faz",
+        "bes faz",
+        "bes asama",
+        "next five phases",
     )
     if any(marker in normalized for marker in markers):
         return True
