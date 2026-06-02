@@ -24,6 +24,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             "/event",
             "/sessions",
             "/profile",
+            "/public",
             "/projects",
             "/self",
             "/operator",

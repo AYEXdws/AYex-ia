@@ -245,6 +245,26 @@ class VoiceStatusResponse(BaseModel):
     recommended_next_step: str = ""
 
 
+class PublicInsightPreviewCardResponse(BaseModel):
+    id: str
+    title: str = ""
+    status: str = "draft"
+    summary: str = ""
+    source_type: str = "internal"
+    publish_ready: bool = False
+    blocker: str = ""
+
+
+class PublicInsightPreviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    publish_enabled: bool = False
+    public_axis_status: str = "not_ready"
+    summary: str = ""
+    cards: list[PublicInsightPreviewCardResponse] = Field(default_factory=list)
+    recommended_next_step: str = ""
+
+
 class OperatorStatusResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

@@ -24,6 +24,7 @@ export default function SystemPage() {
   const [selfOverview, setSelfOverview] = useState(null);
   const [personalDomains, setPersonalDomains] = useState(null);
   const [voiceStatus, setVoiceStatus] = useState(null);
+  const [publicInsightPreview, setPublicInsightPreview] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [actionReview, setActionReview] = useState(null);
@@ -69,6 +70,7 @@ export default function SystemPage() {
     setSelfOverview(null);
     setPersonalDomains(null);
     setVoiceStatus(null);
+    setPublicInsightPreview(null);
     setOperatorStatus(null);
     setMemoryReview(null);
     setActionReview(null);
@@ -109,6 +111,7 @@ export default function SystemPage() {
         selfData,
         domainData,
         voiceData,
+        publicPreviewData,
         grantData,
         intelData,
         operatorData,
@@ -124,6 +127,7 @@ export default function SystemPage() {
         fetchAuthed('/self/overview'),
         fetchAuthed('/self/domains').catch(() => null),
         fetchAuthed('/voice/status').catch(() => null),
+        fetchAuthed('/public/insights/preview').catch(() => null),
         fetchAuthed('/actions/grants'),
         fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
@@ -142,6 +146,7 @@ export default function SystemPage() {
       setSelfOverview(selfData || null);
       setPersonalDomains(domainData || null);
       setVoiceStatus(voiceData || null);
+      setPublicInsightPreview(publicPreviewData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
@@ -340,6 +345,7 @@ export default function SystemPage() {
                 selfOverview={selfOverview}
                 personalDomains={personalDomains}
                 voiceStatus={voiceStatus}
+                publicInsightPreview={publicInsightPreview}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
                 actionReview={actionReview}

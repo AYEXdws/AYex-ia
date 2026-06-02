@@ -19,6 +19,7 @@ export default function StatusPanel({
   selfOverview,
   personalDomains,
   voiceStatus,
+  publicInsightPreview,
   operatorStatus,
   memoryReview,
   actionReview,
@@ -189,6 +190,10 @@ export default function StatusPanel({
 
       <Panel title="VOICE / PHYSICAL">
         <VoiceStatusPanel voiceStatus={voiceStatus} />
+      </Panel>
+
+      <Panel title="PUBLIC INSIGHT">
+        <PublicInsightPreviewPanel publicInsightPreview={publicInsightPreview} />
       </Panel>
 
       <Panel title="SON KARARLAR">
@@ -732,6 +737,35 @@ function VoiceStatusPanel({ voiceStatus }) {
           ...(voiceStatus.missing_pieces || []).slice(0, 2).map((item) => `Eksik: ${item}`),
         ]}
       />
+    </div>
+  );
+}
+
+function PublicInsightPreviewPanel({ publicInsightPreview }) {
+  const cards = Array.isArray(publicInsightPreview?.cards) ? publicInsightPreview.cards.slice(0, 4) : [];
+  if (!publicInsightPreview) {
+    return <EmptyCard text="Public insight preview henuz yuklenmedi." />;
+  }
+  return (
+    <div className="space-y-3">
+      <DecisionCard
+        label={publicInsightPreview.public_axis_status || 'public_axis'}
+        summary={publicInsightPreview.summary || 'Public insight preview yok.'}
+        reasons={[
+          `Publish enabled: ${publicInsightPreview.publish_enabled ? 'true' : 'false'}`,
+          publicInsightPreview.recommended_next_step || '',
+        ].filter(Boolean)}
+      />
+      {cards.map((card) => (
+        <div key={card.id || card.title} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+          <div className="text-sm font-medium text-[var(--text)]">{card.title || 'Insight'}</div>
+          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+            {card.status || 'draft'} · publish {card.publish_ready ? 'ready' : 'blocked'}
+          </div>
+          <div className="mt-2 text-sm leading-6 text-[var(--text)]">{card.summary || 'Ozet yok.'}</div>
+          <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{card.blocker || 'Publish gate bekliyor.'}</div>
+        </div>
+      ))}
     </div>
   );
 }
