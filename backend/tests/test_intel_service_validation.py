@@ -20,7 +20,7 @@ def test_validate_event_payload_normalizes_alias_category_and_timestamp():
         "summary": "Piyasada hacim artisi goruldu ve volatilite yukselisi kaydedildi.",
         "category": "crypto",
         "importance": 8,
-        "source": "n8n-feed",
+        "source": "external-ingest",
         "timestamp": ts,
         "tags": ["btc", "etf"],
     }
@@ -29,7 +29,7 @@ def test_validate_event_payload_normalizes_alias_category_and_timestamp():
 
     assert cleaned["category"] == "economy"
     assert isinstance(cleaned["timestamp"], datetime)
-    assert cleaned["source"] == "n8n-feed"
+    assert cleaned["source"] == "external-ingest"
 
 
 def test_validate_event_payload_rejects_invalid_category():
@@ -39,7 +39,7 @@ def test_validate_event_payload_rejects_invalid_category():
         "summary": "Uzun ve gecerli bir aciklama metni burada yer aliyor.",
         "category": "sports",
         "importance": 5,
-        "source": "n8n",
+        "source": "external_ingest",
     }
 
     with pytest.raises(ValueError, match="category_invalid"):
@@ -54,7 +54,7 @@ def test_validate_event_payload_rejects_future_timestamp():
         "summary": "Gecerli uzunlukta bir ozet metni ile test verisi uretilmistir.",
         "category": "economy",
         "importance": 7,
-        "source": "n8n",
+        "source": "external_ingest",
         "timestamp": future_ts,
     }
 

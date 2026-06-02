@@ -49,4 +49,6 @@ def make_settings(tmp_path: Path) -> BackendSettings:
         intel_ingest_rate_per_minute=120,
         intel_prompt_max_events=20,
         intel_prompt_max_chars=4200,
+        memory_review_auto_enqueue_enabled=False,
+        memory_review_queue_path=str(data_dir / "memory_review_queue.jsonl"),
     )

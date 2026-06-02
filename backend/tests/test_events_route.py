@@ -33,7 +33,7 @@ class _FakeIntel:
             "summary": str(merged.get("summary") or "s"),
             "category": str(merged.get("category") or "economy"),
             "importance": int(merged.get("importance") or 5),
-            "source": str(merged.get("source") or "n8n"),
+            "source": str(merged.get("source") or "external_ingest"),
             "tags": list(merged.get("tags") or []),
             "timestamp": merged.get("timestamp") or datetime.utcnow(),
             "type": str(merged.get("type") or "intel"),
@@ -66,7 +66,7 @@ class _FakeServices:
 def test_events_ingest_accepts_payload_wrapper():
     payload = {
         "type": "intel",
-        "source": "n8n",
+        "source": "external_ingest",
         "payload": {
             "title": "BTC 70k",
             "summary": "fiyat yukselisi",
@@ -88,7 +88,7 @@ def test_events_ingest_accepts_payload_wrapper():
 def test_events_ingest_rejects_without_required_ingest_token():
     payload = {
         "type": "intel",
-        "source": "n8n",
+        "source": "external_ingest",
         "payload": {"title": "BTC 70k", "summary": "fiyat yukselisi", "category": "economy", "importance": 8},
     }
     req = _FakeRequest(payload)
@@ -103,7 +103,7 @@ def test_events_ingest_rejects_without_required_ingest_token():
 def test_events_ingest_rate_limited_after_threshold():
     payload = {
         "type": "intel",
-        "source": "n8n",
+        "source": "external_ingest",
         "payload": {"title": "BTC 70k", "summary": "fiyat yukselisi", "category": "economy", "importance": 8},
     }
     services = _FakeServices(ingest_rpm=1)

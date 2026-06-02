@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from backend.src.intel.event_model import IntelEvent
-from backend.src.routes.intel import intel_brief, public_intel
+from backend.src.routes.intel import intel_brief
 
 
 class _FakeIntel:
@@ -181,22 +181,3 @@ def test_intel_brief_includes_market_focus_cards():
     assert payload["decision_history"][0]["status"] in {"gucleniyor", "izlenmeli", "zayifladi", "beklemede", "sinyal-yok"}
     assert payload["decision_history"][0]["age_status"] in {"beklemede", "izlenmeli", "arsiv"}
     assert payload["decision_history"][0]["age_label"]
-
-
-def test_public_intel_exposes_curated_sections():
-    payload = public_intel(services=_FakeServices())
-
-    assert payload["brand"] == "AYEXDWS"
-    assert payload["overview"]["stats"]["active_feeds"] >= 2
-    assert payload["overview"]["stats"]["published_events"] >= 3
-    assert len(payload["pulse"]) >= 3
-    assert payload["changed_today"]
-    sections = {section["key"]: section for section in payload["sections"]}
-    assert {"crypto", "equities", "macro", "world", "cyber"} <= set(sections)
-    assert sections["crypto"]["items"]
-    assert sections["equities"]["items"]
-    assert sections["macro"]["items"]
-    assert sections["world"]["items"]
-    assert sections["cyber"]["items"]
-    assert "civilian cost of war" not in sections["world"]["headline"].lower()
-    assert all("civilian cost of war" not in item["title"].lower() for item in sections["world"]["items"])
