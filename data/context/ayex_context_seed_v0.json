@@ -1,0 +1,333 @@
+{
+  "identity_items": [
+    {
+      "context_id": "identity-ayex-naming-v0",
+      "statement": "Ahmet prefers being addressed as Ayex, and also likes Ahmetim in warmer contexts.",
+      "confidence": 0.9,
+      "sensitivity": "low",
+      "evidence_refs": [
+        {
+          "source_kind": "user_explicit",
+          "source_id": "context-engine-v0-design-request",
+          "excerpt_ref": "preferred names: Ayex, Ahmetim",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "last_confirmed_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "slow",
+        "half_life_days": 365,
+        "revalidation_required": false
+      },
+      "category": "naming"
+    },
+    {
+      "context_id": "identity-direct-deep-style-v0",
+      "statement": "Ahmet prefers direct, honest, and deeply reasoned responses; he sometimes explicitly asks for harsh critique.",
+      "confidence": 0.85,
+      "sensitivity": "medium",
+      "evidence_refs": [
+        {
+          "source_kind": "user_explicit",
+          "source_id": "context-engine-v0-design-request",
+          "excerpt_ref": "tone preference: direct, deep, sometimes harsh and honest",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "last_confirmed_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "slow",
+        "half_life_days": 365,
+        "revalidation_required": false
+      },
+      "category": "communication_style"
+    },
+    {
+      "context_id": "identity-ayex-ia-flagship-v0",
+      "statement": "Ahmet's flagship personal project is AYEX-IA, a personal cognitive and analysis assistant.",
+      "confidence": 0.9,
+      "sensitivity": "low",
+      "evidence_refs": [
+        {
+          "source_kind": "project_doc",
+          "source_id": "docs/ayex-context-engine-v0-design.md",
+          "excerpt_ref": "AYEX-IA must become a persistent, Ayex-specific personal cognitive system.",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "last_confirmed_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "slow",
+        "half_life_days": 365,
+        "revalidation_required": false
+      },
+      "category": "durable_interest"
+    },
+    {
+      "context_id": "identity-context-engine-formula-v0",
+      "statement": "AYEX-IA's core product formula is Data -> Meaning -> Insight -> User.",
+      "confidence": 0.9,
+      "sensitivity": "low",
+      "evidence_refs": [
+        {
+          "source_kind": "project_doc",
+          "source_id": "docs/ayex-context-engine-v0-design.md",
+          "excerpt_ref": "Data -> Meaning -> Insight -> User",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "last_confirmed_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "slow",
+        "half_life_days": 365,
+        "revalidation_required": false
+      },
+      "category": "product_principle"
+    }
+  ],
+  "preference_items": [
+    {
+      "context_id": "preference-visible-outcomes-v0",
+      "statement": "Ahmet currently prefers concrete progress and visible outcomes after prolonged infrastructure-heavy work.",
+      "confidence": 0.65,
+      "sensitivity": "medium",
+      "evidence_refs": [
+        {
+          "source_kind": "conversation",
+          "source_id": "repo-hygiene-and-context-engine-session",
+          "excerpt_ref": "current phase shifted from infrastructure to Context Engine product value",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "moderate",
+        "half_life_days": 30,
+        "revalidation_required": true
+      },
+      "category": "working_preference"
+    },
+    {
+      "context_id": "preference-technical-execution-shape-v0",
+      "statement": "In technical work, Ahmet benefits from step-by-step execution plans, explicit verification commands, and exact handoff prompts.",
+      "confidence": 0.7,
+      "sensitivity": "low",
+      "evidence_refs": [
+        {
+          "source_kind": "conversation",
+          "source_id": "repo-hygiene-supervised-commit-session",
+          "excerpt_ref": "supervised commits used explicit staged-file and verification rules",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "moderate",
+        "half_life_days": 45,
+        "revalidation_required": true
+      },
+      "category": "working_preference"
+    }
+  ],
+  "behavioral_patterns": [
+    {
+      "context_id": "pattern-infrastructure-visible-payoff-v0",
+      "statement": "Long infrastructure phases without visible product payoff may reduce Ahmet's motivation and increase his desire for a concrete result.",
+      "confidence": 0.55,
+      "sensitivity": "high",
+      "evidence_refs": [
+        {
+          "source_kind": "conversation",
+          "source_id": "context-engine-v0-design-request",
+          "excerpt_ref": "long infrastructure phases without visible outcome reduce motivation",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "unknown",
+      "decay_policy": {
+        "mode": "moderate",
+        "half_life_days": 45,
+        "revalidation_required": true
+      },
+      "category": "motivation_pattern",
+      "requires_review": true
+    }
+  ],
+  "temporal_context": [
+    {
+      "context_id": "temporal-ayex-context-engine-season-v0",
+      "statement": "AYEX-IA has recently completed a major safety/operator/repo-hygiene foundation phase and is entering the Context Engine and personal intelligence phase.",
+      "confidence": 0.85,
+      "sensitivity": "low",
+      "evidence_refs": [
+        {
+          "source_kind": "operator_state",
+          "source_id": "operator_status_2026-05-20",
+          "excerpt_ref": "write core closed; latest checkpoint is Context Engine design",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "created_at": "2026-05-20T00:00:00Z",
+      "approval_status": "candidate",
+      "freshness_state": "fresh",
+      "decay_policy": {
+        "mode": "fast",
+        "half_life_days": 14,
+        "revalidation_required": true
+      },
+      "temporal_kind": "project_season",
+      "valid_from": "2026-05-20T00:00:00Z",
+      "valid_until": "2026-06-20T00:00:00Z"
+    }
+  ],
+  "session_context": null,
+  "projects": [
+    {
+      "project_id": "ayex-ia",
+      "display_name": "AYEX-IA",
+      "purpose": "Private personal cognitive and analysis system for Ahmet.",
+      "product_thesis": "A persistent, Ayex-specific context and insight system beyond generic chat.",
+      "current_phase": "context_engine_v0",
+      "next_focus": "seed context -> retrieval -> /chat integration",
+      "milestones": [
+        {
+          "milestone_id": "ayex-ms-patch-core-complete-v0",
+          "title": "Controlled patch apply, restore, and integrity core completed",
+          "status": "completed",
+          "completed_at": "2026-05-03T00:00:00Z"
+        },
+        {
+          "milestone_id": "ayex-ms-operator-status-v0",
+          "title": "Operator status CLI completed",
+          "status": "completed",
+          "completed_at": "2026-05-10T00:00:00Z"
+        },
+        {
+          "milestone_id": "ayex-ms-repo-hygiene-v0",
+          "title": "Repo hygiene tooling completed",
+          "status": "completed",
+          "completed_at": "2026-05-14T00:00:00Z"
+        },
+        {
+          "milestone_id": "ayex-ms-context-engine-design-v0",
+          "title": "Context Engine architecture completed",
+          "status": "completed",
+          "completed_at": "2026-05-20T00:00:00Z"
+        },
+        {
+          "milestone_id": "ayex-ms-context-schemas-v0",
+          "title": "Context schemas and read-only stores completed",
+          "status": "completed",
+          "completed_at": "2026-05-20T00:00:00Z"
+        }
+      ],
+      "open_loops": [
+        {
+          "loop_id": "ayex-loop-context-seed-bootstrap-v0",
+          "title": "Context seed and bootstrap loaders",
+          "description": "Create initial seed context bundle and safe read-only bootstrap helpers.",
+          "priority": "high"
+        },
+        {
+          "loop_id": "ayex-loop-context-retrieval-v0",
+          "title": "Context retrieval engine",
+          "description": "Select relevant context slices without dumping all memory into prompts.",
+          "priority": "high"
+        },
+        {
+          "loop_id": "ayex-loop-chat-context-packet-v0",
+          "title": "/chat context packet integration",
+          "description": "Integrate read-only Context Engine retrieval into chat after bootstrap is stable.",
+          "priority": "high"
+        },
+        {
+          "loop_id": "ayex-loop-memory-candidates-v0",
+          "title": "Memory candidate review pipeline",
+          "description": "Propose memory updates without silent durable mutation.",
+          "priority": "medium"
+        },
+        {
+          "loop_id": "ayex-loop-workspace-registry-expansion-v0",
+          "title": "Multi-project workspace registry expansion",
+          "description": "Represent VadeTakip, Toolyflow, and retained projects when sources are clear.",
+          "priority": "medium"
+        }
+      ],
+      "risks": [
+        {
+          "risk_id": "ayex-risk-memory-pollution-v0",
+          "title": "Memory pollution if write policy is too loose",
+          "severity": "high",
+          "status": "open"
+        },
+        {
+          "risk_id": "ayex-risk-generic-chatbot-drift-v0",
+          "title": "Product drift if AYEX-IA becomes a generic chatbot clone",
+          "severity": "high",
+          "status": "open"
+        }
+      ],
+      "decisions": [
+        {
+          "decision_id": "ayex-decision-context-differentiator-v0",
+          "title": "Context Engine is the main product differentiator from ChatGPT",
+          "rationale": "AYEX-IA becomes valuable when it maintains selective, evidence-aware understanding of Ahmet, projects, and time.",
+          "decided_at": "2026-05-20T00:00:00Z",
+          "status": "active"
+        },
+        {
+          "decision_id": "ayex-decision-no-silent-identity-write-v0",
+          "title": "Persistent identity and pattern updates should not silently auto-write",
+          "rationale": "Durable self-model changes require candidate/review semantics to avoid memory pollution.",
+          "decided_at": "2026-05-20T00:00:00Z",
+          "status": "active"
+        },
+        {
+          "decision_id": "ayex-decision-preserve-decision-rationale-v0",
+          "title": "Project knowledge must preserve why decisions were made",
+          "rationale": "Future work needs decision rationale to avoid reopening settled tradeoffs or violating product intent.",
+          "decided_at": "2026-05-20T00:00:00Z",
+          "status": "active"
+        }
+      ],
+      "evidence_refs": [
+        {
+          "source_kind": "project_doc",
+          "source_id": "docs/ayex-context-engine-v0-design.md",
+          "excerpt_ref": "The Context Engine is the primary reason AYEX-IA can become more valuable to Ahmet than using ChatGPT alone.",
+          "captured_at": "2026-05-20T00:00:00Z"
+        }
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "workspace_id": "workspace-ayex-ia",
+      "project_id": "ayex-ia",
+      "display_name": "AYEX-IA Repository",
+      "source_type": "local_repo",
+      "reference": "ayex-ia",
+      "access_mode": "approval_bound_write",
+      "health": "unknown",
+      "last_seen_at": "2026-05-20T00:00:00Z"
+    }
+  ]
+}
