@@ -83,10 +83,12 @@ export default function StatusPanel({
       </section>
 
       <Panel title="AYEX INSIGHT">
+        <EndpointState loaded={Boolean(insightOverview)} ok={overview.ok} readOnly={overview.read_only} />
         <InsightOverviewPanel insightOverview={overview} />
       </Panel>
 
       <Panel title="OPERATOR COCKPIT">
+        <EndpointState loaded={Boolean(operatorStatus)} ok={operator.ok} readOnly={operator.read_only} />
         <OperatorMeaningCard operator={operator} />
         <MetricGrid
           items={[
@@ -123,15 +125,15 @@ export default function StatusPanel({
       </Panel>
 
       <Panel title="PROJECT COCKPIT">
-        <ProjectCockpitPanel projectCockpit={cockpitProjects} fallbackProjects={projects} />
+        <ProjectCockpitPanel projectCockpit={projectCockpit} fallbackProjects={projects} />
       </Panel>
 
       <Panel title="MEMORY REVIEW">
-        <MemoryReviewPanel memoryReview={review} operatorPending={operator.memory_review_pending_count} />
+        <MemoryReviewPanel memoryReview={memoryReview} operatorPending={operator.memory_review_pending_count} />
       </Panel>
 
       <Panel title="ACTION REVIEW">
-        <ActionReviewPanel actionReview={actionsReview} operator={operator} />
+        <ActionReviewPanel actionReview={actionReview} operator={operator} />
       </Panel>
 
       <Panel title="PROFIL">
@@ -287,6 +289,20 @@ function OperatorMeaningCard({ operator }) {
   );
 }
 
+function EndpointState({ loaded, ok, readOnly }) {
+  const label = !loaded
+    ? 'Endpoint bekleniyor'
+    : ok === false
+      ? 'Endpoint fail-soft'
+      : 'Endpoint ok';
+  const boundary = readOnly ? 'read-only' : loaded ? 'read-only bilgisi yok' : 'read-only dogrulamasi bekleniyor';
+  return (
+    <div className="mb-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-xs leading-5 text-[var(--muted)]">
+      {label} · {boundary}
+    </div>
+  );
+}
+
 function InsightOverviewPanel({ insightOverview }) {
   const cards = Array.isArray(insightOverview?.insight_cards) ? insightOverview.insight_cards.slice(0, 5) : [];
   return (
@@ -344,13 +360,20 @@ function InsightCard({ card }) {
 function MemoryReviewPanel({ memoryReview, operatorPending }) {
   const items = Array.isArray(memoryReview?.items) ? memoryReview.items.slice(0, 5) : [];
   const pending = memoryReview?.total_pending ?? operatorPending ?? 0;
+  const loaded = Boolean(memoryReview);
+  const emptyText = !loaded
+    ? 'Memory Review endpoint henuz yuklenmedi; cockpit sayisi varsa sadece operator ozeti kullaniliyor.'
+    : pending > 0
+      ? 'Pending count var ama guvenli item preview su an donmedi.'
+      : 'Bekleyen memory adayi yok.';
   return (
     <div className="space-y-3">
+      <EndpointState loaded={loaded} ok={memoryReview?.ok} readOnly={memoryReview?.read_only} />
       <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
         <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Pending count</div>
         <div className="mt-2 text-2xl font-semibold text-[var(--text)]">{pending}</div>
         <div className="mt-1 text-sm leading-6 text-[var(--muted)]">
-          Adaylar sadece okunur; evidence ve ham mesaj metni gosterilmez.
+          Adaylar sadece okunur; evidence, ham mesaj metni ve apply/approve/reject aksiyonlari gosterilmez.
         </div>
       </div>
       {items.length ? (
@@ -360,7 +383,7 @@ function MemoryReviewPanel({ memoryReview, operatorPending }) {
           ))}
         </div>
       ) : (
-        <EmptyCard text="Bekleyen memory adayi yok veya endpoint henuz yuklenmedi." />
+        <EmptyCard text={emptyText} />
       )}
     </div>
   );
@@ -398,6 +421,7 @@ function ActionReviewPanel({ actionReview, operator }) {
   const audits = Array.isArray(actionReview?.recent_audit_events) ? actionReview.recent_audit_events.slice(0, 5) : [];
   return (
     <div className="space-y-3">
+      <EndpointState loaded={Boolean(actionReview)} ok={actionReview?.ok} readOnly={actionReview?.read_only} />
       <MetricGrid
         items={[
           ['Approval count', actionReview?.approvals_count ?? operator?.action_approval_count ?? 0],
@@ -466,9 +490,11 @@ function ProjectCockpitPanel({ projectCockpit, fallbackProjects }) {
         next_actions_count: Array.isArray(item.next_actions) ? item.next_actions.length : 0,
         redacted_note: 'Ham proje notu gosterilmiyor.',
       })) : []);
-  const active = projectCockpit?.active_project;
+  const active = projectCockpit?.active_project || projects[0];
+  const signal = buildProjectSignal(active, projectCockpit);
   return (
     <div className="space-y-3">
+      <EndpointState loaded={Boolean(projectCockpit)} ok={projectCockpit?.ok} readOnly={projectCockpit?.read_only} />
       <MetricGrid
         items={[
           ['Total projects', projectCockpit?.total_projects ?? projects.length],
@@ -484,6 +510,11 @@ function ProjectCockpitPanel({ projectCockpit, fallbackProjects }) {
           active?.status ? `Aktif durum: ${active.status}` : '',
         ].filter(Boolean)}
       />
+      <DecisionCard
+        label="Operational signal"
+        summary={signal.summary}
+        reasons={signal.reasons}
+      />
       {projects.length ? (
         <div className="space-y-2">
           {projects.map((project) => (
@@ -497,7 +528,47 @@ function ProjectCockpitPanel({ projectCockpit, fallbackProjects }) {
   );
 }
 
+function buildProjectSignal(active, projectCockpit) {
+  if (!active) {
+    return {
+      summary: 'Aktif proje gorunmuyor; next action, open loop ve risk sinyali hesaplanamadi.',
+      reasons: ['Once project cockpit kaynagini ve aktif proje secimini dogrula.'],
+    };
+  }
+  const openLoops = Number(active.open_loops_count || 0);
+  const decisions = Number(active.decisions_count || 0);
+  const risks = Number(active.risks_count || 0);
+  const nextActions = Number(active.next_actions_count || 0);
+  const summary = openLoops > 0
+    ? `${active.name || 'Aktif proje'} icin ${openLoops} open loop gorunuyor; karar/sonraki adim netligi gerekiyor.`
+    : nextActions === 0
+      ? `${active.name || 'Aktif proje'} icin gorunur next action zayif.`
+      : risks > 0
+        ? `${active.name || 'Aktif proje'} icin risk sinyali var; next action korunmali.`
+        : `${active.name || 'Aktif proje'} icin cockpit basinci dusuk; stabilize edip ilerlenebilir.`;
+  return {
+    summary,
+    reasons: [
+      `Open loops: ${openLoops}`,
+      `Next actions: ${nextActions}`,
+      `Risks: ${risks}`,
+      `Decisions: ${decisions}`,
+      projectCockpit?.recommended_next_step ? `Oneri: ${projectCockpit.recommended_next_step}` : '',
+    ].filter(Boolean),
+  };
+}
+
 function ProjectCockpitItem({ project }) {
+  const openLoops = Number(project.open_loops_count || 0);
+  const risks = Number(project.risks_count || 0);
+  const nextActions = Number(project.next_actions_count || 0);
+  const pressure = openLoops > 0
+    ? `${openLoops} open loop netlestirme bekliyor.`
+    : nextActions === 0
+      ? 'Next action gorunmuyor.'
+      : risks > 0
+        ? `${risks} risk izlenmeli.`
+        : 'Gorunur proje baskisi dusuk.';
   return (
     <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
@@ -519,6 +590,9 @@ function ProjectCockpitItem({ project }) {
       </div>
       <div className="mt-3 text-sm leading-6 text-[var(--muted)]">
         {project.redacted_note || 'Ham proje notu gosterilmiyor.'}
+      </div>
+      <div className="mt-2 text-sm leading-6 text-[var(--accent-strong)]">
+        {pressure}
       </div>
     </div>
   );

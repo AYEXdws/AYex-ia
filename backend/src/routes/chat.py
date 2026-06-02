@@ -507,16 +507,26 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
 
 def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
     prefix = "" if summary.ok else "Operator verisi şu an okunamadı, ama mevcut bağlama göre: "
-    pending = (
-        f"{summary.pending_attention} "
-        f"Sayılar: {summary.memory_pending} memory, {summary.approvals} approval, {summary.patch_proposals} patch proposal."
-    ).strip()
+    source_total = len(summary.source_status)
+    source_ok = sum(1 for value in summary.source_status.values() if value)
+    source_note = (
+        f"{source_ok}/{source_total} read-only kaynak okundu."
+        if source_ok == source_total
+        else f"{source_ok}/{source_total} read-only kaynak okundu; eksik kaynaklar fail-soft geçildi."
+    )
+    pending_attention = summary.pending_attention.strip()
+    if pending_attention.lower().startswith("bekleyenler:"):
+        pending_attention = pending_attention.split(":", 1)[1].strip()
+    pending_counts = f"{summary.memory_pending} memory, {summary.approvals} approval, {summary.patch_proposals} patch proposal"
+    pending = f"{pending_attention or 'Bekleyen operator kaydı görünmüyor.'} ({pending_counts})"
     lines = [
         f"{prefix}Şu anki durum: {summary.system_state}",
         f"Ana odak: {summary.primary_focus}",
         f"En büyük risk: {summary.top_risk}",
         f"Bekleyenler: {pending}",
         f"Sıradaki mantıklı adım: {summary.next_best_step}",
+        f"Kaynak durumu: {source_note}",
+        "Not: Bu cevap sadece read-only cockpit metadata'sından üretildi; approve/apply/restore yapılmadı.",
     ]
     if summary.project_summary:
         lines.insert(2, f"Proje özeti: {summary.project_summary}")
