@@ -537,6 +537,7 @@ def _build_cockpit_chat_response(
     *,
     services: BackendServices,
     session_id: str,
+    project_metrics: dict[str, Any],
     memory_candidate_metrics: dict[str, Any],
     memory_review_enqueue_metrics: dict[str, Any],
     understanding_metrics: dict[str, Any],
@@ -556,6 +557,7 @@ def _build_cockpit_chat_response(
             "intent": "cockpit_status",
             "response_mode": "cockpit_status",
             "read_only": True,
+            **project_metrics,
         },
     )
     append_state_message(
@@ -564,7 +566,7 @@ def _build_cockpit_chat_response(
         role="assistant",
         content=reply,
         response_mode="cockpit_status",
-        metadata={"source": "cockpit_status", "message_id": assistant_message.get("id", "")},
+        metadata={"source": "cockpit_status", "message_id": assistant_message.get("id", ""), **project_metrics},
     )
     return ChatResponse(
         reply=reply,
@@ -583,6 +585,7 @@ def _build_cockpit_chat_response(
             "memory_pending": summary.memory_pending,
             "approvals": summary.approvals,
             "patch_proposals": summary.patch_proposals,
+            **project_metrics,
             **memory_candidate_metrics,
             **memory_review_enqueue_metrics,
             **answer_specificity_metrics,
@@ -1000,6 +1003,8 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
 
     user_id = str(getattr(request.state, "user_id", "ayex"))
     request_id = str(getattr(request.state, "request_id", ""))
+    project_id = str(payload.project_id or "").strip()
+    project_metrics = {"project_id": project_id, "project_context_attached": bool(project_id)}
     ai_source = "model_direct"
     message_understanding = classify_message_v0(text)
     understanding_metrics = _message_understanding_metrics(message_understanding)
@@ -1020,6 +1025,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
                 "source": "guard",
                 "ok": False,
                 "usage": guard.usage or {},
+                **project_metrics,
                 **memory_candidate_metrics,
                 **memory_review_enqueue_metrics,
                 **understanding_metrics,
@@ -1031,13 +1037,20 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
 
     session = services.chat_store.ensure_session(payload.session_id, title_hint=text)
     services.chat_store.append_message(session.id, role="user", text=text, source="user")
-    append_state_message(services, session_id=session.id, role="user", content=text, metadata={"source": "chat"})
+    append_state_message(
+        services,
+        session_id=session.id,
+        role="user",
+        content=text,
+        metadata={"source": "chat", **project_metrics},
+    )
     if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
         return _build_live_data_response(services=services, session_id=session.id)
     if cockpit_status_query:
         return _build_cockpit_chat_response(
             services=services,
             session_id=session.id,
+            project_metrics=project_metrics,
             memory_candidate_metrics=memory_candidate_metrics,
             memory_review_enqueue_metrics=memory_review_enqueue_metrics,
             understanding_metrics=understanding_metrics,
@@ -1076,6 +1089,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
                 "cache_hit": True,
                 "event_count": int(prev_metrics.get("event_count", 0) or 0),
                 "message_id": assistant_message.get("id", ""),
+                **project_metrics,
                 **memory_candidate_metrics,
                 **memory_review_enqueue_metrics,
                 **understanding_metrics,
@@ -1284,6 +1298,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             "source": source,
             "mode": response_style,
             "response_style": response_style,
+            **project_metrics,
             **memory_relevance_metrics,
             **context_engine_metrics,
             **memory_candidate_metrics,
@@ -1302,6 +1317,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             "source": source,
             "message_id": assistant_message.get("id", ""),
             "intent": query_ctx.intent_category,
+            **project_metrics,
         },
     )
     record_state_decision(
@@ -1369,6 +1385,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             "decision": decision,
             "proactive_brief": proactive_brief,
             "explainability": explainability,
+            **project_metrics,
             **memory_relevance_metrics,
             **context_engine_metrics,
             **memory_candidate_metrics,

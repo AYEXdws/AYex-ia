@@ -14,7 +14,16 @@ const INITIAL_MESSAGE = {
   responseMode: ''
 };
 
-export default function ChatPanel({ token, selectedSessionId, onSessionChange, onStatus, onRefreshSurface, onInsight }) {
+export default function ChatPanel({
+  token,
+  selectedSessionId,
+  selectedProjectId,
+  selectedProjectName,
+  onSessionChange,
+  onStatus,
+  onRefreshSurface,
+  onInsight
+}) {
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
@@ -114,7 +123,8 @@ export default function ChatPanel({ token, selectedSessionId, onSessionChange, o
         },
         body: JSON.stringify({
           text: payloadText,
-          session_id: selectedSessionId || undefined
+          session_id: selectedSessionId || undefined,
+          project_id: selectedProjectId || undefined
         })
       });
 
@@ -211,6 +221,9 @@ export default function ChatPanel({ token, selectedSessionId, onSessionChange, o
           <h2 className="panel-title mt-2 text-2xl text-[var(--text)]">Konusma</h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
             Soruyu yaz. Sistem ilgili akisi, hafizayi ve son sinyali birlikte cekip tek cevapta toplasin.
+          </p>
+          <p className="mt-1 text-xs leading-5 text-[var(--accent-strong)]">
+            Aktif proje: {selectedProjectName || 'secilmedi'}
           </p>
         </div>
         <div className="rounded-full border border-[var(--line-strong)] bg-[var(--accent-soft)] px-3 py-1 text-[11px] tracking-[0.16em] text-[var(--accent-strong)]">

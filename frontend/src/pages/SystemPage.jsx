@@ -293,6 +293,8 @@ export default function SystemPage() {
               <ChatPanel
                 token={token}
                 selectedSessionId={selectedSessionId}
+                selectedProjectId={activeProject?.id || selectedProjectId}
+                selectedProjectName={activeProject?.name || ''}
                 onSessionChange={setSelectedSessionId}
                 onStatus={setStatus}
                 onRefreshSurface={loadSurface}

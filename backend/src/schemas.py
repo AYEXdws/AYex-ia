@@ -10,6 +10,7 @@ class ChatRequest(BaseModel):
     workspace: Optional[str] = None
     model: Optional[str] = None
     session_id: Optional[str] = None
+    project_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
