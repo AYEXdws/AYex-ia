@@ -11,15 +11,39 @@ function Dot({ active, color }) {
   );
 }
 
-export default function StatusPanel({ status, intelBrief, insight, onLogout }) {
+export default function StatusPanel({
+  status,
+  intelBrief,
+  insight,
+  profile,
+  selfOverview,
+  operatorStatus,
+  memoryReview,
+  actionReview,
+  projectCockpit,
+  insightOverview,
+  projects,
+  grants,
+  selectedProjectId,
+  onLogout
+}) {
   const { model = '-', latency = '-', mode = '-', source = '-', ready = false } = status;
-  const proactive = intelBrief?.proactive || null;
-  const marketFocus = intelBrief?.market_focus || null;
-  const domainFocus = intelBrief?.domain_focus || null;
-  const liveInventory = intelBrief?.live_inventory?.feeds || null;
-  const feedHealth = intelBrief?.feed_health || null;
-  const personaFocus = intelBrief?.persona_focus || null;
-  const decisionHistory = Array.isArray(intelBrief?.decision_history) ? intelBrief.decision_history : [];
+  const decisionHistory = Array.isArray(intelBrief?.decision_history)
+    ? intelBrief.decision_history
+    : Array.isArray(selfOverview?.recent_decisions)
+      ? selfOverview.recent_decisions
+      : [];
+  const selectedProject = Array.isArray(projects)
+    ? projects.find((item) => item.id === selectedProjectId) || projects[0]
+    : null;
+  const directGrants = Array.isArray(grants) ? grants.filter((row) => !row.requires_approval) : [];
+  const approvalGrants = Array.isArray(grants) ? grants.filter((row) => row.requires_approval) : [];
+  const operator = operatorStatus || {};
+  const review = memoryReview || {};
+  const actionsReview = actionReview || {};
+  const cockpitProjects = projectCockpit || {};
+  const overview = insightOverview || {};
+
   return (
     <motion.aside
       className="glass-card h-full w-full p-5 md:p-6"
@@ -29,8 +53,8 @@ export default function StatusPanel({ status, intelBrief, insight, onLogout }) {
     >
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <div className="section-kicker">Runtime</div>
-          <h3 className="panel-title mt-2 text-2xl text-[var(--text)]">Akis</h3>
+          <div className="section-kicker">Operator</div>
+          <h3 className="panel-title mt-2 text-2xl text-[var(--text)]">Durum</h3>
         </div>
         <button
           onClick={onLogout}
@@ -47,131 +71,169 @@ export default function StatusPanel({ status, intelBrief, insight, onLogout }) {
         <StatusItem label="Source" value={source} />
       </div>
 
-      <div className="mt-8 rounded-[24px] border border-[var(--line)] bg-black/15 p-4">
+      <section className="mt-8 rounded-[24px] border border-[var(--line)] bg-black/15 p-4">
         <div className="mb-2 text-[11px] tracking-[0.18em] text-[var(--muted)]">SERVIS</div>
         <div className="flex items-center gap-2 text-sm text-[var(--text)]">
           <Dot active={ready} color={ready ? '#b48a61' : '#6c736f'} />
           {ready ? 'Hazir' : 'Baslatiliyor'}
         </div>
         <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-          Feed, hafiza ve karar katmani burada ayni omurgada bulusur.
+          Bu panel artik feed urunu degil. Profil, proje, karar ve action omurgasinin durumunu tasir.
         </p>
-      </div>
+      </section>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">BUGUN</div>
-        <p className="text-sm leading-6 text-[var(--text)]">
-          {proactive?.summary || 'Guncel brief henuz yuklenmedi.'}
-        </p>
-        {proactive?.priorities?.length ? (
-          <div className="mt-3 space-y-2">
-            {proactive.priorities.slice(0, 3).map((item) => (
-              <div key={item} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm text-[var(--muted)]">
-                {item}
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <Panel title="AYEX INSIGHT">
+        <InsightOverviewPanel insightOverview={overview} />
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">KARAR PANOSU</div>
-        <div className="space-y-3">
-          <DecisionCard
-            label="Kripto"
-            summary={marketFocus?.crypto?.summary}
-            reasons={marketFocus?.crypto?.reasons}
-          />
-          <DecisionCard
-            label="Hisse"
-            summary={marketFocus?.equities?.summary}
-            reasons={marketFocus?.equities?.reasons}
-          />
-          <DecisionCard
-            label="Makro"
-            summary={marketFocus?.macro?.summary}
-            reasons={marketFocus?.macro?.reasons}
-          />
-          {marketFocus?.macro?.metrics ? <MacroMetricsCard metrics={marketFocus.macro.metrics} /> : null}
+      <Panel title="OPERATOR COCKPIT">
+        <OperatorMeaningCard operator={operator} />
+        <MetricGrid
+          items={[
+            ['Branch', operator.branch || '-'],
+            ['Changed entries', operator.changed_entries ?? '-'],
+            ['Backend files', operator.backend_files ?? '-'],
+            ['Frontend files', operator.frontend_files ?? '-'],
+            ['Docs count', operator.docs_count ?? '-'],
+            ['Test count', operator.test_count ?? '-'],
+            ['Memory pending', operator.memory_review_pending_count ?? '-'],
+            ['Approvals', operator.action_approval_count ?? '-'],
+            ['Patch proposals', operator.patch_proposal_count ?? '-'],
+            ['Health', operator.system_health_verdict || 'unknown'],
+          ]}
+        />
+        <div className="mt-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Memory Review: {review.total_pending ?? operator.memory_review_pending_count ?? 0} pending candidate read-only gorunumde.
         </div>
-      </div>
+        <div className="mt-2 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Action Review: {actionsReview.approvals_count ?? operator.action_approval_count ?? 0} approval, {actionsReview.patch_proposals_count ?? operator.patch_proposal_count ?? 0} patch proposal izleniyor.
+        </div>
+        <div className="mt-2 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Project Cockpit: {cockpitProjects.total_projects ?? projects?.length ?? 0} proje read-only gorunumde.
+        </div>
+        <ReasonList
+          title="Action state"
+          items={[
+            `Audit events: ${operator.action_audit_count ?? '-'}`,
+            `Patch apply events: ${operator.patch_apply_event_count ?? '-'}`,
+            `Patch recovery events: ${operator.patch_recovery_event_count ?? '-'}`,
+            `AYEX metadata files: ${operator.ayex_metadata_count ?? '-'}`,
+          ]}
+        />
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">PROFIL</div>
+      <Panel title="PROJECT COCKPIT">
+        <ProjectCockpitPanel projectCockpit={cockpitProjects} fallbackProjects={projects} />
+      </Panel>
+
+      <Panel title="MEMORY REVIEW">
+        <MemoryReviewPanel memoryReview={review} operatorPending={operator.memory_review_pending_count} />
+      </Panel>
+
+      <Panel title="ACTION REVIEW">
+        <ActionReviewPanel actionReview={actionsReview} operator={operator} />
+      </Panel>
+
+      <Panel title="PROFIL">
         <DecisionCard
-          label={personaFocus?.assistant_name || 'AYEX'}
-          summary={`Geri bildirim tonu: ${personaFocus?.feedback_style || 'net'}. Son cevap modu: ${insight?.response_mode || status?.mode || 'normal'}.`}
+          label={profile?.assistant_name || 'AYEX'}
+          summary={`${profile?.name || 'Ahmet'} icin calisan private operator.`}
           reasons={[
-            personaFocus?.focus_projects?.length ? `Odak projeler: ${personaFocus.focus_projects.join(', ')}` : '',
-            personaFocus?.preferred_categories?.length ? `Onceledigi alanlar: ${personaFocus.preferred_categories.join(', ')}` : '',
+            `Ton: ${profile?.communication_tone || 'net'}`,
+            `Risk modu: ${profile?.risk_mode || 'balanced'}`,
+            `Zaman ufku: ${profile?.time_horizon || 'medium'}`,
+          ]}
+        />
+      </Panel>
+
+      <Panel title="AKTIF PROJE">
+        <DecisionCard
+          label={selectedProject?.name || 'Proje yok'}
+          summary={selectedProject?.current_focus || selectedProject?.goal || 'Aktif proje odagi henuz tanimlanmadi.'}
+          reasons={[
+            selectedProject?.next_actions?.[0] ? `Sonraki adim: ${selectedProject.next_actions[0]}` : '',
+            selectedProject?.blocked_by?.[0] ? `Bloke: ${selectedProject.blocked_by[0]}` : '',
           ].filter(Boolean)}
         />
-      </div>
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">ASSET SINYALLERI</div>
-        <SignalGroup label="Kripto" rows={marketFocus?.crypto_signals} />
-        <SignalGroup label="Hisse" rows={marketFocus?.equities_signals} />
-      </div>
+      <Panel title="SELF MODEL">
+        <DecisionCard
+          label="Genel Durum"
+          summary={selfOverview?.summary || 'Self overview henuz yok.'}
+          reasons={[
+            `${selfOverview?.counts?.projects || 0} proje`,
+            `${selfOverview?.counts?.decision_history || 0} karar`,
+            `${selfOverview?.counts?.action_audit || 0} action kaydi`,
+            `${selfOverview?.stale_project_count || 0} stale proje`,
+          ]}
+        />
+        <ReasonList
+          title="Model rolleri"
+          items={Object.entries(selfOverview?.model_roles || {}).map(([key, value]) => `${key}: ${value}`)}
+        />
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">SON KARARLAR</div>
+      <Panel title="SON KARARLAR">
         {decisionHistory.length ? (
           <div className="space-y-3">
             {decisionHistory.slice(0, 4).map((row, index) => (
-              <DecisionHistoryRow key={`${row.session_id}-${row.timestamp}-${index}`} row={row} />
+              <DecisionHistoryRow key={`${row.message_id || row.session_id || 'row'}-${index}`} row={row} />
             ))}
           </div>
         ) : (
-          <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
-            Karar gecmisi henuz birikmedi.
-          </div>
+          <EmptyCard text="Karar gecmisi henuz birikmedi." />
         )}
-      </div>
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">ALAN ODAKLARI</div>
-        <div className="space-y-3">
-          <DecisionCard
-            label="World"
-            summary={domainFocus?.world?.summary}
-            reasons={domainFocus?.world?.reasons}
-          />
-          <DecisionCard
-            label="Cyber"
-            summary={domainFocus?.cyber?.summary}
-            reasons={domainFocus?.cyber?.reasons}
-          />
-        </div>
-      </div>
+      <Panel title="YETKILER">
+        <DecisionCard
+          label="Direct"
+          summary={`${directGrants.length} scope dogrudan kullanilabilir.`}
+          reasons={directGrants.map((row) => row.scope).slice(0, 4)}
+        />
+        <DecisionCard
+          label="Approval"
+          summary={`${approvalGrants.length} scope onay gerektiriyor.`}
+          reasons={approvalGrants.map((row) => row.scope).slice(0, 4)}
+        />
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">FEED FRESHNESS</div>
-        <div className="space-y-3">
-          <FeedRow label="Kripto" row={liveInventory?.crypto} />
-          <FeedRow label="Hisse" row={liveInventory?.equities} />
-          <FeedRow label="Makro" row={liveInventory?.macro} />
-          <FeedRow label="World" row={liveInventory?.world} />
-          <FeedRow label="Cyber" row={liveInventory?.cyber} />
-        </div>
-      </div>
+      <Panel title="YARDIMCI CONTEXT">
+        <DecisionCard
+          label="Makro"
+          summary={intelBrief?.market_focus?.macro?.summary || 'Makro context yok.'}
+          reasons={intelBrief?.market_focus?.macro?.reasons || []}
+        />
+        <DecisionCard
+          label="World / Cyber"
+          summary={intelBrief?.domain_focus?.world?.summary || intelBrief?.domain_focus?.cyber?.summary || 'Context yok.'}
+          reasons={[
+            intelBrief?.domain_focus?.world?.summary || '',
+            intelBrief?.domain_focus?.cyber?.summary || '',
+          ].filter(Boolean)}
+        />
+      </Panel>
 
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">OMURGA SAGLIGI</div>
-        <FeedHealthCard feedHealth={feedHealth} />
-      </div>
-
-      <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
-        <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">SON CEVAP IZLERI</div>
+      <Panel title="SON CEVAP IZLERI">
         <p className="text-sm leading-6 text-[var(--muted)]">
           {insight?.decision || insight?.briefing || 'Yeni bir cevap geldiginde neden bu yone gittigini burada goreceksin.'}
         </p>
-        {insight?.memory?.length ? <ReasonList title="Hafiza izleri" items={insight.memory} /> : null}
-        {insight?.intel?.length ? <ReasonList title="Intel izleri" items={insight.intel} /> : null}
-        {insight?.reasons?.length ? <ReasonList title="Karar gerekcesi" items={insight.reasons} /> : null}
-        {insight?.risks?.length ? <ReasonList title="Riskler" items={insight.risks} /> : null}
-      </div>
+        {insight?.memory?.length ? <ReasonList title="Hafiza" items={insight.memory} /> : null}
+        {insight?.intel?.length ? <ReasonList title="Context" items={insight.intel} /> : null}
+        {insight?.reasons?.length ? <ReasonList title="Gerekce" items={insight.reasons} /> : null}
+        {insight?.risks?.length ? <ReasonList title="Risk" items={insight.risks} /> : null}
+      </Panel>
     </motion.aside>
+  );
+}
+
+function Panel({ title, children }) {
+  return (
+    <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
+      <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">{title}</div>
+      {children}
+    </div>
   );
 }
 
@@ -185,11 +247,12 @@ function StatusItem({ label, value }) {
 }
 
 function ReasonList({ title, items }) {
+  if (!items?.length) return null;
   return (
     <div className="mt-4">
       <div className="mb-2 text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">{title}</div>
       <div className="space-y-2">
-        {items.slice(0, 3).map((item, index) => (
+        {items.slice(0, 4).map((item, index) => (
           <div key={`${title}-${index}`} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--text)]">
             {item}
           </div>
@@ -199,14 +262,292 @@ function ReasonList({ title, items }) {
   );
 }
 
+function MetricGrid({ items }) {
+  const rows = Array.isArray(items) ? items : [];
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {rows.map(([label, value]) => (
+        <div key={label} className="min-w-0 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2.5">
+          <div className="truncate text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">{label}</div>
+          <div className="mt-1 break-words text-sm font-semibold text-[var(--text)]">{String(value)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OperatorMeaningCard({ operator }) {
+  return (
+    <div className="mb-4 space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <MeaningRow label="Sistem Durumu" value={operator.health_label || 'Bilinmiyor'} />
+      <MeaningRow label="Neden Önemli?" value={operator.health_reason || 'Operator status henuz anlamlandirilamadi.'} />
+      <MeaningRow label="Sıradaki Mantıklı Adım" value={operator.recommended_next_step || 'Once read-only status kaynaklarini dogrula.'} />
+      <MeaningRow label="Bekleyenler" value={operator.pending_summary || 'Bekleyen operator kaydi bilinmiyor.'} />
+    </div>
+  );
+}
+
+function InsightOverviewPanel({ insightOverview }) {
+  const cards = Array.isArray(insightOverview?.insight_cards) ? insightOverview.insight_cards.slice(0, 5) : [];
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <MeaningRow label="System state" value={insightOverview?.system_state || 'Insight henuz yuklenmedi.'} />
+        <div className="mt-3">
+          <MeaningRow label="Primary focus" value={insightOverview?.primary_focus || 'Aktif odak bilinmiyor.'} />
+        </div>
+        <div className="mt-3">
+          <MeaningRow label="Top risk" value={insightOverview?.top_risk || 'Risk ozeti yok.'} />
+        </div>
+        <div className="mt-3">
+          <MeaningRow label="Next best step" value={insightOverview?.next_best_step || 'Siradaki adim henuz hesaplanmadi.'} />
+        </div>
+        <div className="mt-3">
+          <MeaningRow label="Pending attention" value={insightOverview?.pending_attention || 'Bekleyen dikkat kaydi yok.'} />
+        </div>
+      </div>
+      {cards.length ? (
+        <div className="space-y-2">
+          {cards.map((card) => (
+            <InsightCard key={card.id || card.title} card={card} />
+          ))}
+        </div>
+      ) : (
+        <EmptyCard text="Insight card henuz yok." />
+      )}
+    </div>
+  );
+}
+
+function InsightCard({ card }) {
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="break-words text-sm font-medium text-[var(--text)]">{card.title || 'Insight'}</div>
+          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+            {card.type || 'system'} · {card.severity || 'info'}
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 text-sm leading-6 text-[var(--text)]">{card.summary || 'Ozet yok.'}</div>
+      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
+        {card.why_it_matters || 'Neden onemli oldugu henuz belirtilmedi.'}
+      </div>
+      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
+        {card.suggested_direction || 'Yon onerisi yok.'}
+      </div>
+    </div>
+  );
+}
+
+function MemoryReviewPanel({ memoryReview, operatorPending }) {
+  const items = Array.isArray(memoryReview?.items) ? memoryReview.items.slice(0, 5) : [];
+  const pending = memoryReview?.total_pending ?? operatorPending ?? 0;
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Pending count</div>
+        <div className="mt-2 text-2xl font-semibold text-[var(--text)]">{pending}</div>
+        <div className="mt-1 text-sm leading-6 text-[var(--muted)]">
+          Adaylar sadece okunur; evidence ve ham mesaj metni gosterilmez.
+        </div>
+      </div>
+      {items.length ? (
+        <div className="space-y-2">
+          {items.map((item) => (
+            <MemoryReviewItem key={item.id} item={item} />
+          ))}
+        </div>
+      ) : (
+        <EmptyCard text="Bekleyen memory adayi yok veya endpoint henuz yuklenmedi." />
+      )}
+    </div>
+  );
+}
+
+function MemoryReviewItem({ item }) {
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="break-words text-sm font-medium text-[var(--text)]">
+            {item.suggested_memory_type || 'memory_candidate'}
+          </div>
+          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+            {item.status || 'pending_review'} · {item.source_type || 'unknown'}
+          </div>
+        </div>
+        <div className="shrink-0 rounded-full border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--accent-strong)]">
+          {item.confidence ?? '-'}
+        </div>
+      </div>
+      <div className="mt-3 text-sm leading-6 text-[var(--text)]">
+        {item.redacted_summary || 'Redacted summary yok.'}
+      </div>
+      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
+        {item.reason || 'review_required_candidate'}
+      </div>
+    </div>
+  );
+}
+
+function ActionReviewPanel({ actionReview, operator }) {
+  const approvals = Array.isArray(actionReview?.approvals) ? actionReview.approvals.slice(0, 5) : [];
+  const proposals = Array.isArray(actionReview?.patch_proposals) ? actionReview.patch_proposals.slice(0, 5) : [];
+  const audits = Array.isArray(actionReview?.recent_audit_events) ? actionReview.recent_audit_events.slice(0, 5) : [];
+  return (
+    <div className="space-y-3">
+      <MetricGrid
+        items={[
+          ['Approval count', actionReview?.approvals_count ?? operator?.action_approval_count ?? 0],
+          ['Patch proposals', actionReview?.patch_proposals_count ?? operator?.patch_proposal_count ?? 0],
+          ['Recent audit', actionReview?.audit_events_count ?? operator?.action_audit_count ?? 0],
+          ['Patch apply', actionReview?.patch_apply_events_count ?? operator?.patch_apply_event_count ?? 0],
+          ['Patch recovery', actionReview?.patch_recovery_events_count ?? operator?.patch_recovery_event_count ?? 0],
+        ]}
+      />
+      <ReviewGroup title="Approvals" items={approvals} emptyText="Bekleyen veya yakin tarihli approval gorunmuyor." />
+      <ReviewGroup title="Patch proposals" items={proposals} emptyText="Patch proposal gorunmuyor." />
+      <ReviewGroup title="Recent audit" items={audits} emptyText="Action audit eventi gorunmuyor." />
+    </div>
+  );
+}
+
+function ReviewGroup({ title, items, emptyText }) {
+  return (
+    <div className="space-y-2">
+      <div className="text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">{title}</div>
+      {items.length ? (
+        items.map((item, index) => <ActionReviewItem key={`${title}-${item.id || item.created_at || index}`} item={item} />)
+      ) : (
+        <EmptyCard text={emptyText} />
+      )}
+    </div>
+  );
+}
+
+function ActionReviewItem({ item }) {
+  const title = item.action_type || item.suggested_memory_type || item.event_type || item.status || 'review_item';
+  const status = item.status || 'unknown';
+  const risk = item.risk_level || 'unknown';
+  const summary = item.redacted_summary || 'Redacted summary yok.';
+  const reason = item.reason || item.created_at || '';
+  const files = Number.isFinite(item.files_count) ? `${item.files_count} file` : '';
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="break-words text-sm font-medium text-[var(--text)]">{title}</div>
+          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+            {[status, risk, files].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 text-sm leading-6 text-[var(--text)]">{summary}</div>
+      {reason ? <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{reason}</div> : null}
+    </div>
+  );
+}
+
+function ProjectCockpitPanel({ projectCockpit, fallbackProjects }) {
+  const projects = Array.isArray(projectCockpit?.projects)
+    ? projectCockpit.projects.slice(0, 5)
+    : (Array.isArray(fallbackProjects) ? fallbackProjects.slice(0, 5).map((item) => ({
+        id: item.id,
+        name: item.name,
+        status: item.status,
+        priority: item.priority,
+        updated_at: item.updated_at,
+        summary: 'Project cockpit endpoint yuklenene kadar ham proje notu gosterilmiyor.',
+        open_loops_count: 0,
+        decisions_count: 0,
+        risks_count: Array.isArray(item.blocked_by) ? item.blocked_by.length : 0,
+        next_actions_count: Array.isArray(item.next_actions) ? item.next_actions.length : 0,
+        redacted_note: 'Ham proje notu gosterilmiyor.',
+      })) : []);
+  const active = projectCockpit?.active_project;
+  return (
+    <div className="space-y-3">
+      <MetricGrid
+        items={[
+          ['Total projects', projectCockpit?.total_projects ?? projects.length],
+          ['Active project', active?.name || projects[0]?.name || '-'],
+          ['Risk level', projectCockpit?.risk_level || 'unknown'],
+        ]}
+      />
+      <DecisionCard
+        label="Project summary"
+        summary={projectCockpit?.project_summary || 'Project cockpit henuz yuklenmedi.'}
+        reasons={[
+          projectCockpit?.recommended_next_step ? `Sonraki adim: ${projectCockpit.recommended_next_step}` : '',
+          active?.status ? `Aktif durum: ${active.status}` : '',
+        ].filter(Boolean)}
+      />
+      {projects.length ? (
+        <div className="space-y-2">
+          {projects.map((project) => (
+            <ProjectCockpitItem key={project.id || project.name} project={project} />
+          ))}
+        </div>
+      ) : (
+        <EmptyCard text="Gorunur proje kaydi yok." />
+      )}
+    </div>
+  );
+}
+
+function ProjectCockpitItem({ project }) {
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="break-words text-sm font-medium text-[var(--text)]">{project.name || 'Adsiz proje'}</div>
+          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+            {project.status || 'unknown'} · priority {project.priority ?? '-'} · {project.updated_at || 'no timestamp'}
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 text-sm leading-6 text-[var(--text)]">
+        {project.summary || 'Proje ozeti henuz zayif.'}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <MiniMetric label="Open loops" value={project.open_loops_count ?? 0} />
+        <MiniMetric label="Decisions" value={project.decisions_count ?? 0} />
+        <MiniMetric label="Risks" value={project.risks_count ?? 0} />
+        <MiniMetric label="Next actions" value={project.next_actions_count ?? 0} />
+      </div>
+      <div className="mt-3 text-sm leading-6 text-[var(--muted)]">
+        {project.redacted_note || 'Ham proje notu gosterilmiyor.'}
+      </div>
+    </div>
+  );
+}
+
+function MiniMetric({ label, value }) {
+  return (
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-2 py-2">
+      <div className="text-[9px] uppercase tracking-[0.1em] text-[var(--muted)]">{label}</div>
+      <div className="mt-1 text-sm font-semibold text-[var(--text)]">{value}</div>
+    </div>
+  );
+}
+
+function MeaningRow({ label, value }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--accent-strong)]">{label}</div>
+      <div className="mt-1 text-sm leading-6 text-[var(--text)]">{value}</div>
+    </div>
+  );
+}
+
 function DecisionCard({ label, summary, reasons }) {
-  const rows = Array.isArray(reasons) ? reasons.filter(Boolean).slice(0, 2) : [];
+  const rows = Array.isArray(reasons) ? reasons.filter(Boolean).slice(0, 4) : [];
   return (
     <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">{label}</div>
-      <div className="mt-2 text-sm leading-6 text-[var(--text)]">
-        {summary || 'Net karar sinyali henuz yok.'}
-      </div>
+      <div className="mt-2 text-sm leading-6 text-[var(--text)]">{summary || 'Veri yok.'}</div>
       {rows.length ? (
         <div className="mt-2 space-y-2">
           {rows.map((item, index) => (
@@ -220,116 +561,21 @@ function DecisionCard({ label, summary, reasons }) {
   );
 }
 
-function SignalGroup({ label, rows }) {
-  const items = Array.isArray(rows) ? rows.slice(0, 3) : [];
+function EmptyCard({ text }) {
   return (
-    <div className="mb-4 last:mb-0">
-      <div className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">{label}</div>
-      {items.length ? (
-        <div className="space-y-2">
-          {items.map((row) => (
-            <div key={`${label}-${row.asset}`} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-sm font-medium text-[var(--text)]">{row.asset}</div>
-                <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-                  {row.stance} · {row.score}
-                </div>
-              </div>
-              <div className="mt-2 text-sm leading-6 text-[var(--text)]">{row.summary}</div>
-              {row.reasons?.length ? (
-                <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{row.reasons[0]}</div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
-          Henuz asset bazli sinyal yok.
-        </div>
-      )}
-    </div>
-  );
-}
-
-function FeedRow({ label, row }) {
-  const freshness = row?.freshness || 'unknown';
-  const count = row?.count_24h ?? 0;
-  const summary = row?.summary || 'Veri yok.';
-  return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-[var(--text)]">{label}</div>
-        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-          {freshness} · {count}/24h
-        </div>
-      </div>
-      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{summary}</div>
-    </div>
-  );
-}
-
-function FeedHealthCard({ feedHealth }) {
-  const rows = feedHealth?.feeds || null;
-  const stale = Array.isArray(feedHealth?.stale_feeds) ? feedHealth.stale_feeds : [];
-
-  if (!rows) {
-    return (
-      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
-        Feed health verisi henuz yok.
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-        <div className="text-sm leading-6 text-[var(--text)]">{feedHealth?.summary || 'Durum ozetlenemedi.'}</div>
-        <div className="mt-2 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-          {feedHealth?.healthy_count || 0} saglikli · {feedHealth?.warning_count || 0} izlenmeli · {feedHealth?.down_count || 0} durmus
-        </div>
-        {stale.length ? (
-          <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
-            Kritik feedler: {stale.join(', ')}
-          </div>
-        ) : null}
-      </div>
-      <div className="mt-3 space-y-2">
-        {['crypto', 'equities', 'macro', 'world', 'cyber'].map((key) => (
-          <FeedHealthRow key={key} row={rows[key]} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function FeedHealthRow({ row }) {
-  const label = row?.label || 'Feed';
-  const state = row?.state || 'unknown';
-  const freshness = row?.freshness || 'unknown';
-  const count = row?.count_24h ?? 0;
-  const reason = row?.reason || 'Durum bilgisi yok.';
-
-  return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-[var(--text)]">{label}</div>
-        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-          {state} · {freshness} · {count}/24h
-        </div>
-      </div>
-      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{reason}</div>
+    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
+      {text}
     </div>
   );
 }
 
 function DecisionHistoryRow({ row }) {
-  const title = row?.asset ? `${row.asset} · ${row.stance || 'watch'}` : row?.stance || 'karar';
-  const summary = row?.summary || 'Karar ozeti yok.';
+  const title = row?.asset ? `${row.asset} · ${row.stance || 'watch'}` : row?.decision_type || row?.stance || 'karar';
+  const summary = row?.summary || row?.verdict || 'Karar ozeti yok.';
   const reasons = Array.isArray(row?.reasons) ? row.reasons.slice(0, 1) : [];
   const session = row?.session_title || 'Oturum';
   const age = row?.age_label || 'unknown';
   const status = row?.outcome_status || row?.status || 'unknown';
-  const ageStatus = row?.age_status || 'unknown';
   const outcomeNote = row?.outcome_note || '';
   return (
     <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
@@ -339,37 +585,11 @@ function DecisionHistoryRow({ row }) {
       </div>
       <div className="mt-2 flex items-center justify-between gap-3 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
         <span>{status}</span>
-        <span>{ageStatus} · {age}</span>
+        <span>{age}</span>
       </div>
       <div className="mt-2 text-sm leading-6 text-[var(--text)]">{summary}</div>
       {reasons.length ? <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{reasons[0]}</div> : null}
       {outcomeNote ? <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{outcomeNote}</div> : null}
-    </div>
-  );
-}
-
-function MacroMetricsCard({ metrics }) {
-  const cells = [
-    ['USD/TRY', metrics?.usdtry],
-    ['XAU/USD', metrics?.xauusd],
-    ['Brent', metrics?.brent],
-    ['US 10Y', metrics?.us10y],
-    ['Risk', metrics?.risk_mode],
-  ].filter(([, value]) => value);
-
-  if (!cells.length) return null;
-
-  return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-      <div className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Makro sinyaller</div>
-      <div className="grid grid-cols-2 gap-2">
-        {cells.map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-[var(--line)] bg-black/10 px-3 py-2">
-            <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--muted)]">{label}</div>
-            <div className="mt-1 text-sm font-medium text-[var(--text)]">{value}</div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
