@@ -1,0 +1,257 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter
+
+from backend.src.schemas import (
+    ActionReviewApprovalItemResponse,
+    ActionReviewAuditEventResponse,
+    ActionReviewPatchProposalItemResponse,
+    ActionsReviewResponse,
+)
+
+router = APIRouter()
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+AYEX_DIR = PROJECT_ROOT / ".ayex"
+ACTION_APPROVAL_LOG_PATH = AYEX_DIR / "action_approvals.jsonl"
+ACTION_AUDIT_LOG_PATH = AYEX_DIR / "action_audit.jsonl"
+PATCH_PROPOSAL_DIR = AYEX_DIR / "patch_proposals"
+PATCH_APPLY_EVENT_PATH = AYEX_DIR / "patch_apply_events.jsonl"
+PATCH_RECOVERY_EVENT_PATH = AYEX_DIR / "patch_recovery_events.jsonl"
+MAX_REVIEW_ITEMS = 10
+MAX_TEXT_CHARS = 140
+
+
+@router.get("/actions/review", response_model=ActionsReviewResponse)
+def review_actions() -> ActionsReviewResponse:
+    """Read-only, redacted review surface for action and patch state."""
+
+    approval_rows, _approval_corrupt, _approval_exists = _read_jsonl(ACTION_APPROVAL_LOG_PATH)
+    audit_rows, _audit_corrupt, _audit_exists = _read_jsonl(ACTION_AUDIT_LOG_PATH)
+    apply_rows, _apply_corrupt, _apply_exists = _read_jsonl(PATCH_APPLY_EVENT_PATH)
+    recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(PATCH_RECOVERY_EVENT_PATH)
+    proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(PATCH_PROPOSAL_DIR)
+
+    approvals = _latest_approvals(approval_rows)
+    pending_approvals = [item for item in approvals if item.status == "pending"]
+    patch_proposals = [_safe_patch_proposal(record) for record in proposal_rows]
+    patch_proposals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
+    recent_audit = [_safe_audit_event(row) for row in audit_rows]
+    recent_audit.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
+
+    return ActionsReviewResponse(
+        ok=True,
+        read_only=True,
+        approvals_count=len(pending_approvals),
+        audit_events_count=len(audit_rows),
+        patch_proposals_count=len(proposal_rows),
+        patch_apply_events_count=len(apply_rows),
+        patch_recovery_events_count=len(recovery_rows),
+        approvals=approvals[:MAX_REVIEW_ITEMS],
+        patch_proposals=patch_proposals[:MAX_REVIEW_ITEMS],
+        recent_audit_events=recent_audit[:MAX_REVIEW_ITEMS],
+    )
+
+
+def _latest_approvals(rows: list[dict[str, Any]]) -> list[ActionReviewApprovalItemResponse]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        approval_id = str(row.get("approval_id") or "")
+        if not approval_id:
+            continue
+        grouped.setdefault(approval_id, []).append(row)
+
+    approvals = [_safe_approval_item(items[-1], first=items[0]) for items in grouped.values()]
+    approvals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
+    return approvals
+
+
+def _safe_approval_item(row: dict[str, Any], *, first: dict[str, Any]) -> ActionReviewApprovalItemResponse:
+    boundary = _dict(row.get("boundary"))
+    request = _dict(row.get("request"))
+    operation = _dict(row.get("approved_operation"))
+    contract = _dict(row.get("execution_contract"))
+    status = str(row.get("status") or "unknown")
+    if status == "pending" and _is_expired(str(row.get("expires_at") or "")):
+        status = "expired"
+    action_type = (
+        str(row.get("approval_purpose") or "")
+        or str(operation.get("operation") or "")
+        or str(boundary.get("scope") or "")
+        or str(contract.get("task_type") or "")
+        or "unknown"
+    )
+    return ActionReviewApprovalItemResponse(
+        id=str(row.get("approval_id") or ""),
+        created_at=str(row.get("created_at") or first.get("created_at") or ""),
+        expires_at=str(row.get("expires_at") or ""),
+        status=status,
+        action_type=_redact_text(action_type, limit=80),
+        risk_level=_risk(str(boundary.get("risk") or "")),
+        redacted_summary=_redact_text(str(request.get("text_preview") or "Approval request summary redacted.")),
+        reason=_redact_text(str(boundary.get("reason") or "approval_required"), limit=MAX_TEXT_CHARS),
+    )
+
+
+def _safe_patch_proposal(record: dict[str, Any]) -> ActionReviewPatchProposalItemResponse:
+    targets = record.get("targets") if isinstance(record.get("targets"), list) else []
+    safety = _dict(record.get("safety"))
+    unsafe_reasons = _patch_unsafe_reasons(safety)
+    files_count = int(safety.get("file_count") or len(targets) or 0)
+    operation = _redact_text(str(_first(targets).get("operation") or record.get("operation") or "patch"), limit=80)
+    status = str(record.get("status") or "unknown")
+    summary = f"{status} patch proposal; {files_count} file; operation={operation}."
+    reason = str(record.get("reason") or "")
+    if unsafe_reasons:
+        reason = ", ".join(unsafe_reasons)
+    return ActionReviewPatchProposalItemResponse(
+        id=str(record.get("patch_id") or ""),
+        created_at=str(record.get("created_at") or ""),
+        status=status,
+        files_count=max(0, files_count),
+        risk_level="critical" if unsafe_reasons else "warning",
+        redacted_summary=_redact_text(summary),
+        reason=_redact_text(reason or "patch_proposal_present", limit=MAX_TEXT_CHARS),
+    )
+
+
+def _safe_audit_event(row: dict[str, Any]) -> ActionReviewAuditEventResponse:
+    request = _dict(row.get("request"))
+    boundary = _dict(row.get("boundary"))
+    approval = _dict(row.get("approval"))
+    result = _dict(row.get("result"))
+    action_type = (
+        str(approval.get("approved_operation") or "")
+        or str(approval.get("approval_purpose") or "")
+        or str(boundary.get("scope") or "")
+        or "unknown"
+    )
+    event_type = str(boundary.get("decision") or result.get("source") or row.get("route") or "action_event")
+    return ActionReviewAuditEventResponse(
+        created_at=str(row.get("ts") or ""),
+        event_type=_redact_text(event_type, limit=80),
+        action_type=_redact_text(action_type, limit=80),
+        status=str(result.get("status") or "unknown"),
+        risk_level=_risk(str(boundary.get("risk") or "")),
+        redacted_summary=_redact_text(str(request.get("text_preview") or "Action audit event summary redacted.")),
+    )
+
+
+def _read_jsonl(path: str | Path) -> tuple[list[dict[str, Any]], int, bool]:
+    target = Path(path)
+    if not target.exists():
+        return [], 0, False
+    rows: list[dict[str, Any]] = []
+    corrupt = 0
+    try:
+        lines = target.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return [], 1, True
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            corrupt += 1
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+        else:
+            corrupt += 1
+    return rows, corrupt, True
+
+
+def _read_patch_proposals(path: str | Path) -> tuple[list[dict[str, Any]], int, bool]:
+    root = Path(path)
+    if not root.exists():
+        return [], 0, False
+    rows: list[dict[str, Any]] = []
+    corrupt = 0
+    for proposal_path in sorted(root.glob("*.json")):
+        try:
+            item = json.loads(proposal_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            corrupt += 1
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+        else:
+            corrupt += 1
+    return rows, corrupt, True
+
+
+def _patch_unsafe_reasons(safety: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    if safety.get("project_root_confined") is False:
+        reasons.append("project_root_confined_false")
+    if safety.get("secret_path") is True:
+        reasons.append("secret_path_true")
+    if safety.get("binary_file") is True:
+        reasons.append("binary_file_true")
+    if safety.get("file_count") not in (1, "1"):
+        reasons.append("file_count_not_one")
+    if safety.get("patch_size_ok") is False:
+        reasons.append("patch_size_not_ok")
+    if safety.get("target_size_ok") is False:
+        reasons.append("target_size_not_ok")
+    if safety.get("symlink_safe") is False:
+        reasons.append("symlink_not_safe")
+    return reasons
+
+
+def _redact_text(value: str, *, limit: int = MAX_TEXT_CHARS) -> str:
+    text = " ".join(str(value or "").split())
+    if not text:
+        return ""
+    replacements = (
+        (r"(?i)(authorization:\s*bearer\s+)[^\s]+", r"\1[redacted]"),
+        (r"(?i)\b(bearer)\s+[a-z0-9._~+/=-]{12,}", r"\1 [redacted]"),
+        (r"(?i)\b(api[_-]?key|apikey|token|password|secret|credential)\s*[:=]\s*[^\s,;]+", r"\1=[redacted]"),
+        (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[email]"),
+        (r"https?://[^\s]+", "[url]"),
+        (r"(?<!\w)(?:/|~/)[^\s]+", "[path]"),
+        (r"\b[A-Za-z0-9_-]{24,}\b", "[redacted]"),
+    )
+    for pattern, replacement in replacements:
+        text = re.sub(pattern, replacement, text)
+    text = text.replace(".env", "[env_file]")
+    if len(text) <= limit:
+        return text
+    return f"{text[: limit - 1]}…"
+
+
+def _risk(value: str) -> str:
+    risk = str(value or "").strip().lower()
+    if risk in {"low", "medium", "high", "critical", "warning"}:
+        return risk
+    return "unknown"
+
+
+def _is_expired(value: str) -> bool:
+    if not value:
+        return False
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) <= datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
+def _sort_key(value: str) -> str:
+    return str(value or "")
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _first(value: Any) -> dict[str, Any]:
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        return value[0]
+    return {}

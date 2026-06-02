@@ -14,8 +14,16 @@ from backend.src.routes.chat import router as chat_router
 from backend.src.routes.events import router as events_router
 from backend.src.routes.health import router as health_router
 from backend.src.routes.history import router as history_router
+from backend.src.routes.insights import router as insights_router
 from backend.src.routes.intel import router as intel_router
+from backend.src.routes.memory_review import router as memory_review_router
+from backend.src.routes.operator import router as operator_router
+from backend.src.routes.projects_cockpit import router as projects_cockpit_router
+from backend.src.routes.projects import router as projects_router
 from backend.src.routes.profile import router as profile_router
+from backend.src.routes.self_model import router as self_model_router
+from backend.src.routes.actions import router as actions_router
+from backend.src.routes.actions_review import router as actions_review_router
 from backend.src.routes.usage import router as usage_router
 from backend.src.services.container import build_services
 from backend.src.utils.logging import get_logger, log_event
@@ -24,7 +32,7 @@ logger = get_logger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_INDEX = FRONTEND_DIST / "index.html"
-API_PREFIXES = ("/auth", "/chat", "/action", "/events", "/health", "/sessions", "/profile", "/usage", "/audio", "/voice", "/tts", "/event", "/intel", "/public")
+API_PREFIXES = ("/auth", "/chat", "/action", "/actions", "/events", "/health", "/sessions", "/profile", "/projects", "/self", "/operator", "/memory", "/insights", "/usage", "/audio", "/voice", "/tts", "/event", "/intel")
 
 app = FastAPI(title="AYEX Backend", version="0.2.0")
 app.add_middleware(RequestMetricsMiddleware)
@@ -42,9 +50,17 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(action_router)
+app.include_router(actions_review_router)
+app.include_router(actions_router)
 app.include_router(history_router)
+app.include_router(insights_router)
 app.include_router(intel_router)
+app.include_router(memory_review_router)
+app.include_router(operator_router)
+app.include_router(projects_cockpit_router)
+app.include_router(projects_router)
 app.include_router(profile_router)
+app.include_router(self_model_router)
 app.include_router(usage_router)
 app.include_router(events_router)
 

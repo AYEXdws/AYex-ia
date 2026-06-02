@@ -42,6 +42,8 @@ class ActionRequest(BaseModel):
     model: Optional[str] = None
     session_id: Optional[str] = None
     use_profile: bool = True
+    approved: bool = False
+    approval_id: Optional[str] = None
 
 
 class ActionResponse(BaseModel):
@@ -91,9 +93,236 @@ class DecisionFeedbackRequest(BaseModel):
     note: Optional[str] = None
 
 
+class ProfileState(BaseModel):
+    name: str = "Ahmet"
+    assistant_name: str = "AYEX"
+    communication_tone: str = "net"
+    response_style: str = "kisa ve etkili"
+    feedback_style: str = "net"
+    risk_mode: str = "balanced"
+    time_horizon: str = "medium"
+    preferences: list[str] = Field(default_factory=list)
+    focus_projects: list[str] = Field(default_factory=list)
+    preferred_categories: list[str] = Field(default_factory=list)
+
+
 class ProfileResponse(BaseModel):
     profile: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ProfileUpdateRequest(BaseModel):
     updates: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectRecord(BaseModel):
+    id: str
+    name: str
+    goal: str = ""
+    status: str
+    priority: int = 3
+    current_focus: str = ""
+    next_actions: list[str] = Field(default_factory=list)
+    blocked_by: list[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+    updated_at: str
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str
+    goal: str = ""
+    status: str = "active"
+    priority: int = 3
+    current_focus: str = ""
+    next_actions: list[str] = Field(default_factory=list)
+    blocked_by: list[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    goal: Optional[str] = None
+    status: Optional[str] = None
+    priority: Optional[int] = None
+    current_focus: Optional[str] = None
+    next_actions: Optional[list[str]] = None
+    blocked_by: Optional[list[str]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class ProjectListResponse(BaseModel):
+    projects: list[ProjectRecord] = Field(default_factory=list)
+
+
+class ProjectCockpitItemResponse(BaseModel):
+    id: str
+    name: str
+    status: str = "unknown"
+    priority: int = 3
+    updated_at: str = ""
+    summary: str = ""
+    open_loops_count: int = 0
+    decisions_count: int = 0
+    risks_count: int = 0
+    next_actions_count: int = 0
+    redacted_note: str = ""
+
+
+class ProjectCockpitResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total_projects: int = 0
+    active_project: ProjectCockpitItemResponse | None = None
+    projects: list[ProjectCockpitItemResponse] = Field(default_factory=list)
+    project_summary: str = ""
+    recommended_next_step: str = ""
+    risk_level: str = "unknown"
+
+
+class ActionExecuteRequest(BaseModel):
+    action_type: str
+    target: str = ""
+    content: str = ""
+    approved: bool = False
+
+
+class PermissionGrantResponse(BaseModel):
+    scope: str
+    level: str
+    granted: bool
+    revocable: bool
+    requires_approval: bool
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    updated_at: str
+
+
+class ActionExecuteResponse(BaseModel):
+    status: str
+    scope: str
+    reason: str
+    requires_approval: bool = False
+    result: Dict[str, Any] = Field(default_factory=dict)
+
+
+class PermissionGrantListResponse(BaseModel):
+    grants: list[PermissionGrantResponse] = Field(default_factory=list)
+
+
+class SelfOverviewResponse(BaseModel):
+    summary: str
+    model_roles: Dict[str, Any] = Field(default_factory=dict)
+    counts: Dict[str, int] = Field(default_factory=dict)
+    stale_project_count: int = 0
+    recent_actions: list[Dict[str, Any]] = Field(default_factory=list)
+    recent_decisions: list[Dict[str, Any]] = Field(default_factory=list)
+
+
+class OperatorStatusResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    branch: str = ""
+    changed_entries: int = 0
+    backend_files: int = 0
+    frontend_files: int = 0
+    docs_count: int = 0
+    test_count: int = 0
+    ayex_metadata_count: int = 0
+    memory_review_queue_count: int = 0
+    memory_review_pending_count: int = 0
+    action_approval_count: int = 0
+    action_audit_count: int = 0
+    patch_proposal_count: int = 0
+    patch_apply_event_count: int = 0
+    patch_recovery_event_count: int = 0
+    system_health_verdict: str = "unknown"
+    health_label: str = "Bilinmiyor"
+    health_reason: str = ""
+    recommended_next_step: str = ""
+    risk_level: str = "unknown"
+    pending_summary: str = ""
+    git: Dict[str, Any] = Field(default_factory=dict)
+    docs: Dict[str, Any] = Field(default_factory=dict)
+    operator: Dict[str, Any] = Field(default_factory=dict)
+    runtime: Dict[str, Any] = Field(default_factory=dict)
+
+
+class MemoryReviewItemResponse(BaseModel):
+    id: str
+    status: str = "unknown"
+    created_at: str = ""
+    source_type: str = "unknown"
+    suggested_memory_type: str = "unknown"
+    confidence: float = 0.0
+    redacted_summary: str = ""
+    reason: str = ""
+
+
+class MemoryReviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total_pending: int = 0
+    items: list[MemoryReviewItemResponse] = Field(default_factory=list)
+
+
+class ActionReviewApprovalItemResponse(BaseModel):
+    id: str
+    created_at: str = ""
+    expires_at: str = ""
+    status: str = "unknown"
+    action_type: str = "unknown"
+    risk_level: str = "unknown"
+    redacted_summary: str = ""
+    reason: str = ""
+
+
+class ActionReviewPatchProposalItemResponse(BaseModel):
+    id: str
+    created_at: str = ""
+    status: str = "unknown"
+    files_count: int = 0
+    risk_level: str = "unknown"
+    redacted_summary: str = ""
+    reason: str = ""
+
+
+class ActionReviewAuditEventResponse(BaseModel):
+    created_at: str = ""
+    event_type: str = "unknown"
+    action_type: str = "unknown"
+    status: str = "unknown"
+    risk_level: str = "unknown"
+    redacted_summary: str = ""
+
+
+class ActionsReviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    approvals_count: int = 0
+    audit_events_count: int = 0
+    patch_proposals_count: int = 0
+    patch_apply_events_count: int = 0
+    patch_recovery_events_count: int = 0
+    approvals: list[ActionReviewApprovalItemResponse] = Field(default_factory=list)
+    patch_proposals: list[ActionReviewPatchProposalItemResponse] = Field(default_factory=list)
+    recent_audit_events: list[ActionReviewAuditEventResponse] = Field(default_factory=list)
+
+
+class InsightCardResponse(BaseModel):
+    id: str
+    type: str = "system"
+    title: str = ""
+    severity: str = "info"
+    summary: str = ""
+    why_it_matters: str = ""
+    suggested_direction: str = ""
+
+
+class InsightsOverviewResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    system_state: str = ""
+    primary_focus: str = ""
+    top_risk: str = ""
+    next_best_step: str = ""
+    pending_attention: str = ""
+    insight_cards: list[InsightCardResponse] = Field(default_factory=list)
