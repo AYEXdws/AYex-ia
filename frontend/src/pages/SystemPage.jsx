@@ -200,6 +200,23 @@ export default function SystemPage() {
     [fetchAuthed, loadSurface]
   );
 
+  const handleActionApprovalReject = useCallback(
+    async (approvalId) => {
+      if (!approvalId) return;
+      try {
+        await fetchAuthed(`/actions/review/approvals/${encodeURIComponent(approvalId)}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'operator_rejected_from_cockpit' })
+        });
+        await loadSurface();
+      } catch (err) {
+        setStatus((prev) => ({ ...prev, source: `action_review_error:${err.message}` }));
+      }
+    },
+    [fetchAuthed, loadSurface]
+  );
+
   const activeProject = projects.find((item) => item.id === selectedProjectId) || projects[0] || null;
   const latestDecision = Array.isArray(selfOverview?.recent_decisions) ? selfOverview.recent_decisions[0] : null;
 
@@ -315,6 +332,7 @@ export default function SystemPage() {
                 grants={grants}
                 selectedProjectId={selectedProjectId}
                 onMemoryReviewDecision={handleMemoryReviewDecision}
+                onActionApprovalReject={handleActionApprovalReject}
                 onLogout={logout}
               />
             </section>

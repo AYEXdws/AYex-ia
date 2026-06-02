@@ -323,6 +323,20 @@ class ActionsReviewResponse(BaseModel):
     recent_audit_events: list[ActionReviewAuditEventResponse] = Field(default_factory=list)
 
 
+class ActionReviewDecisionRequest(BaseModel):
+    reason: str = "operator_rejected"
+
+
+class ActionReviewDecisionResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = False
+    id: str
+    previous_status: str = ""
+    new_status: str = ""
+    redacted_summary: str = ""
+    reason: str = ""
+
+
 class InsightCardResponse(BaseModel):
     id: str
     type: str = "system"

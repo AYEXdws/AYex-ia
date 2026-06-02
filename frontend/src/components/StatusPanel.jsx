@@ -26,6 +26,7 @@ export default function StatusPanel({
   grants,
   selectedProjectId,
   onMemoryReviewDecision,
+  onActionApprovalReject,
   onLogout
 }) {
   const { model = '-', latency = '-', mode = '-', source = '-', ready = false } = status;
@@ -138,7 +139,7 @@ export default function StatusPanel({
       </Panel>
 
       <Panel title="ACTION REVIEW">
-        <ActionReviewPanel actionReview={actionReview} operator={operator} />
+        <ActionReviewPanel actionReview={actionReview} operator={operator} onApprovalReject={onActionApprovalReject} />
       </Panel>
 
       <Panel title="PROFIL">
@@ -447,7 +448,7 @@ function MemoryReviewItem({ item, onDecision }) {
   );
 }
 
-function ActionReviewPanel({ actionReview, operator }) {
+function ActionReviewPanel({ actionReview, operator, onApprovalReject }) {
   const approvals = Array.isArray(actionReview?.approvals) ? actionReview.approvals.slice(0, 5) : [];
   const proposals = Array.isArray(actionReview?.patch_proposals) ? actionReview.patch_proposals.slice(0, 5) : [];
   const audits = Array.isArray(actionReview?.recent_audit_events) ? actionReview.recent_audit_events.slice(0, 5) : [];
@@ -463,19 +464,30 @@ function ActionReviewPanel({ actionReview, operator }) {
           ['Patch recovery', actionReview?.patch_recovery_events_count ?? operator?.patch_recovery_event_count ?? 0],
         ]}
       />
-      <ReviewGroup title="Approvals" items={approvals} emptyText="Bekleyen veya yakin tarihli approval gorunmuyor." />
+      <ReviewGroup
+        title="Approvals"
+        items={approvals}
+        emptyText="Bekleyen veya yakin tarihli approval gorunmuyor."
+        onApprovalReject={onApprovalReject}
+      />
       <ReviewGroup title="Patch proposals" items={proposals} emptyText="Patch proposal gorunmuyor." />
       <ReviewGroup title="Recent audit" items={audits} emptyText="Action audit eventi gorunmuyor." />
     </div>
   );
 }
 
-function ReviewGroup({ title, items, emptyText }) {
+function ReviewGroup({ title, items, emptyText, onApprovalReject }) {
   return (
     <div className="space-y-2">
       <div className="text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">{title}</div>
       {items.length ? (
-        items.map((item, index) => <ActionReviewItem key={`${title}-${item.id || item.created_at || index}`} item={item} />)
+        items.map((item, index) => (
+          <ActionReviewItem
+            key={`${title}-${item.id || item.created_at || index}`}
+            item={item}
+            onApprovalReject={onApprovalReject}
+          />
+        ))
       ) : (
         <EmptyCard text={emptyText} />
       )}
@@ -483,13 +495,14 @@ function ReviewGroup({ title, items, emptyText }) {
   );
 }
 
-function ActionReviewItem({ item }) {
+function ActionReviewItem({ item, onApprovalReject }) {
   const title = item.action_type || item.suggested_memory_type || item.event_type || item.status || 'review_item';
   const status = item.status || 'unknown';
   const risk = item.risk_level || 'unknown';
   const summary = item.redacted_summary || 'Redacted summary yok.';
   const reason = item.reason || item.created_at || '';
   const files = Number.isFinite(item.files_count) ? `${item.files_count} file` : '';
+  const canReject = status === 'pending' && item.id && typeof onApprovalReject === 'function';
   return (
     <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
@@ -502,6 +515,15 @@ function ActionReviewItem({ item }) {
       </div>
       <div className="mt-3 text-sm leading-6 text-[var(--text)]">{summary}</div>
       {reason ? <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{reason}</div> : null}
+      {canReject ? (
+        <button
+          type="button"
+          onClick={() => onApprovalReject(item.id)}
+          className="mt-3 w-full rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
+        >
+          Reject approval
+        </button>
+      ) : null}
     </div>
   );
 }

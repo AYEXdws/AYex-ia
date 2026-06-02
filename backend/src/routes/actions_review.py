@@ -7,8 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi import HTTPException
 
+from backend.src.actions.approval_store import append_approval_event, build_revoke_approval_event, load_approval_state
 from backend.src.schemas import (
+    ActionReviewDecisionRequest,
+    ActionReviewDecisionResponse,
     ActionReviewApprovalItemResponse,
     ActionReviewAuditEventResponse,
     ActionReviewPatchProposalItemResponse,
@@ -56,6 +60,33 @@ def review_actions() -> ActionsReviewResponse:
         approvals=approvals[:MAX_REVIEW_ITEMS],
         patch_proposals=patch_proposals[:MAX_REVIEW_ITEMS],
         recent_audit_events=recent_audit[:MAX_REVIEW_ITEMS],
+    )
+
+
+@router.post("/actions/review/approvals/{approval_id}/reject", response_model=ActionReviewDecisionResponse)
+def reject_action_approval(
+    approval_id: str,
+    payload: ActionReviewDecisionRequest | None = None,
+) -> ActionReviewDecisionResponse:
+    """Reject/revoke a pending approval without executing the underlying action."""
+
+    record = load_approval_state(ACTION_APPROVAL_LOG_PATH, approval_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="approval_not_found")
+    previous_status = str(record.get("status") or "unknown")
+    if previous_status != "pending":
+        raise HTTPException(status_code=409, detail=f"approval_not_pending:{previous_status}")
+    revoke = build_revoke_approval_event(record, reason=_redact_text((payload.reason if payload else "") or "operator_rejected"))
+    append_approval_event(ACTION_APPROVAL_LOG_PATH, revoke)
+    safe = _safe_approval_item(revoke, first=record)
+    return ActionReviewDecisionResponse(
+        ok=True,
+        read_only=False,
+        id=safe.id,
+        previous_status=previous_status,
+        new_status=safe.status,
+        redacted_summary=safe.redacted_summary,
+        reason=safe.reason,
     )
 
 
