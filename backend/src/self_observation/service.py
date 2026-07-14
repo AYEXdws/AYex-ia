@@ -192,12 +192,26 @@ class RepoObservationService:
 
         rechecked = self._with_current_freshness(observation)
         self._require_fresh(rechecked)
-        selected = self._select_candidate(candidates, focus=focus)
+        observation_result = dict(rechecked.get("result") or {})
+        selected = self._select_candidate(
+            candidates,
+            focus=focus,
+            observation_result=observation_result,
+        )
         if not selected:
             raise RepoObservationError("self_change_proposal_unavailable", status_code=409)
+        architect_direction = self._safe_text(
+            observation_result.get("next_architecture_move"),
+            700,
+        )
+        architect_why = self._safe_text(
+            observation_result.get("architect_why"),
+            500,
+        )
         proposal = {
-            "why_now": self._safe_text(selected.get("why_now"), 500),
-            "proposed_change_summary": self._safe_text(selected.get("proposed_change_summary"), 700),
+            "why_now": architect_why or self._safe_text(selected.get("why_now"), 500),
+            "proposed_change_summary": architect_direction
+            or self._safe_text(selected.get("proposed_change_summary"), 700),
             "affected_files": self._safe_paths(selected.get("affected_files")),
             "verification_plan": self._safe_text_list(
                 selected.get("verification_plan"), limit=12, max_chars=320
@@ -373,7 +387,12 @@ class RepoObservationService:
         }
 
     @staticmethod
-    def _select_candidate(candidates: list[dict[str, Any]], *, focus: str) -> dict[str, Any] | None:
+    def _select_candidate(
+        candidates: list[dict[str, Any]],
+        *,
+        focus: str,
+        observation_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         clean_focus = " ".join(str(focus or "").lower().split())[:160]
         if clean_focus:
             for candidate in candidates:
@@ -385,7 +404,36 @@ class RepoObservationService:
                 ).lower()
                 if all(token in haystack for token in clean_focus.split()):
                     return candidate
-        return next((candidate for candidate in candidates if isinstance(candidate, dict)), None)
+
+        architecture = dict(observation_result or {})
+        context = " ".join(
+            str(architecture.get(key) or "")
+            for key in (
+                "next_architecture_move",
+                "weakest_layer",
+                "architect_why",
+                "risk_level",
+            )
+        ).lower()
+        context_tokens = {
+            token
+            for token in re.findall(r"[a-z0-9çğıöşü_-]{4,}", context)
+            if token not in {"için", "önce", "sonra", "with", "from", "that", "this"}
+        }
+
+        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        for index, candidate in enumerate(candidates):
+            if not isinstance(candidate, dict):
+                continue
+            haystack = " ".join(
+                str(candidate.get(key) or "")
+                for key in ("title", "intent", "why_now", "proposed_change_summary")
+            ).lower()
+            score = sum(1 for token in context_tokens if token in haystack)
+            ranked.append((score, -index, candidate))
+        if not ranked:
+            return None
+        return max(ranked, key=lambda item: (item[0], item[1]))[2]
 
     def _git_metadata(self) -> dict[str, str]:
         return {

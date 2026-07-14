@@ -307,9 +307,37 @@ def test_change_proposal_filters_private_and_traversal_paths(tmp_path, monkeypat
     )
 
     assert proposal["proposal"]["affected_files"] == ["backend/src/self_observation/service.py"]
+    assert proposal["proposal"]["proposed_change_summary"] == observed["result"]["next_architecture_move"]
+    assert proposal["proposal"]["why_now"] == observed["result"]["architect_why"]
     assert public.repo_write_allowed is False
     assert public.patch_content_included is False
     assert not ({"diff", "patch", "raw_content", "private_payload"} & set(public.model_dump()))
+
+
+def test_change_proposal_ranks_candidates_from_observed_architecture_direction():
+    candidates = [
+        {
+            "title": "Frontend polish",
+            "intent": "product_polish",
+            "proposed_change_summary": "Adjust visual details.",
+        },
+        {
+            "title": "Project state freshness",
+            "intent": "project_state_stabilization",
+            "proposed_change_summary": "Refresh the canonical project state contract.",
+        },
+    ]
+
+    selected = RepoObservationService._select_candidate(
+        candidates,
+        focus="",
+        observation_result={
+            "next_architecture_move": "Refresh canonical project state before the next operator decision.",
+            "weakest_layer": "project state freshness",
+        },
+    )
+
+    assert selected["intent"] == "project_state_stabilization"
 
 
 def test_observation_response_redacts_legacy_sensitive_metadata_and_private_paths():

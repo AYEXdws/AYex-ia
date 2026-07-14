@@ -118,12 +118,35 @@ test('partial and exhausted observations are never presented as complete', () =>
   assert.equal(observation.freshness, 'partial');
   assert.equal(observation.freshnessLabel, 'Kısmi gözlem');
   assert.equal(observation.partial, true);
+  assert.equal(observation.proposalReady, false);
   assert.equal(observation.coverageLabel, 'Kısmi gözlem');
   assert.equal(observation.coverageReason, 'duration limit');
   assert.equal(observation.budgetExhausted, true);
   assert.equal(observation.budgetLabel, 'Sınıra ulaştı');
   assert.match(observation.budgetDetail, /180\/180 dosya/);
   assert.match(observation.budgetDetail, /750\/750 ms/);
+});
+
+test('change proposal requires a fresh complete read-only observation', () => {
+  const ready = normalizeRepoObservation({
+    read_only: true,
+    observation_id: 'obs_ready_1',
+    freshness_status: 'fresh',
+    partial: false,
+    scan_budget: { files_seen: 10, max_files: 100, exhausted: false },
+  }, NOW);
+  const stale = normalizeRepoObservation({
+    read_only: true,
+    observation_id: 'obs_stale_1',
+    freshness_status: 'stale',
+    partial: false,
+    scan_budget: { files_seen: 10, max_files: 100, exhausted: false },
+  }, NOW);
+
+  assert.equal(ready.proposalReady, true);
+  assert.equal(ready.proposalUnavailableReason, '');
+  assert.equal(stale.proposalReady, false);
+  assert.match(stale.proposalUnavailableReason, /güncel, tam ve salt okunur/);
 });
 
 test('backend freshness_status is the canonical freshness field', () => {

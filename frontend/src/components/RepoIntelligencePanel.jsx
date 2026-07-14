@@ -74,7 +74,7 @@ export default function RepoIntelligencePanel({ api }) {
 
   async function createProposal(event) {
     event.preventDefault();
-    if (!api || !observation?.observationId || state.busy) return;
+    if (!api || !observation?.proposalReady || state.busy) return;
     setState({ loading: false, busy: 'proposal', error: '', notice: '' });
     try {
       const data = await api.post('/self/change-proposals', {
@@ -135,7 +135,8 @@ export default function RepoIntelligencePanel({ api }) {
             onFocusChange={setFocus}
             onSubmit={createProposal}
             busy={state.busy === 'proposal'}
-            disabled={Boolean(state.busy) || !observation.observationId}
+            disabled={Boolean(state.busy) || !observation.proposalReady}
+            unavailableReason={observation.proposalUnavailableReason}
           />
           {proposal ? <ProposalSummary proposal={proposal} /> : null}
         </>
@@ -353,12 +354,12 @@ function ProposalBoundary() {
   );
 }
 
-function ProposalCommand({ focus, onFocusChange, onSubmit, busy, disabled }) {
+function ProposalCommand({ focus, onFocusChange, onSubmit, busy, disabled, unavailableReason }) {
   return (
     <form onSubmit={onSubmit} className="rounded-lg border border-[var(--line)] bg-white/[0.02] p-3">
       <div className="text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">Gelişim yönü</div>
       <p className="mt-2 text-sm leading-5 text-[var(--muted)]">
-        İsteğe bağlı bir odak ver. AYEX-IA yalnızca değerlendirir; değişiklik uygulamaz.
+        {unavailableReason || 'İsteğe bağlı bir odak ver. AYEX-IA yalnızca değerlendirir; değişiklik uygulamaz.'}
       </p>
       <label className="sr-only" htmlFor="repo-intelligence-focus">Gelişim odağı</label>
       <input
@@ -460,10 +461,21 @@ export function normalizeRepoObservation(value, now = Date.now()) {
   const areas = normalizeAreaCounts(source.area_counts);
   const risks = normalizeRiskList(source.risk_flags);
   const readOnly = source.read_only === true;
+  const proposalReady = Boolean(
+    readOnly
+    && safeIdentifier(source.observation_id)
+    && freshness.state === 'fresh'
+    && !partial
+    && !budget.exhausted
+  );
 
   return {
     observationId: safeIdentifier(source.observation_id),
     readOnly,
+    proposalReady,
+    proposalUnavailableReason: proposalReady
+      ? ''
+      : 'Yön önerisi için güncel, tam ve salt okunur bir repo gözlemi gerekli.',
     headline: safeDisplayText(
       source.system_state || source.headline || source.summary,
       'Repo durumu güvenli metadata üzerinden hazırlandı.',
