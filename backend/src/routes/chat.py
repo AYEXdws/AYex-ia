@@ -1676,6 +1676,9 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         if project_work_turn and not conversation_repair_turn
         else ("" if conversation_repair_turn or _should_suppress_memory(text) else query_ctx.merged_memory)
     )
+    context_packet = getattr(query_ctx, "context_packet", None)
+    active_project = getattr(context_packet, "active_project", None)
+    canonical_project_context = str(getattr(query_ctx, "active_project_context", "") or "")
     memory_relevance = build_memory_relevance(
         MemoryRelevanceInput(
             text=text,
@@ -1683,8 +1686,12 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             message_domain=message_understanding.domain,
             message_intent=message_understanding.intent,
             profile_context=query_ctx.profile_context,
-            core_project_context=core_bundle.prompt_text if core_bundle and getattr(core_bundle, "prompt_text", "") else "",
+            core_project_context=(
+                canonical_project_context
+                or (core_bundle.prompt_text if core_bundle and getattr(core_bundle, "prompt_text", "") else "")
+            ),
             merged_memory=raw_memory_context,
+            active_project_id=str(getattr(active_project, "project_id", "") or project_id),
         )
     )
     memory_relevance_metrics = {
