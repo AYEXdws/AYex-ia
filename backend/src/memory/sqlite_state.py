@@ -2,12 +2,33 @@ from __future__ import annotations
 
 import json
 import hashlib
+import re
 import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+
+PROJECT_STATE_TEXT_FIELDS = ("purpose", "current_phase", "current_focus")
+PROJECT_STATE_LIST_FIELDS = ("open_loops", "decisions", "risks", "next_actions", "source_refs")
+PROJECT_STATE_FIELDS = PROJECT_STATE_TEXT_FIELDS + PROJECT_STATE_LIST_FIELDS
+PROJECT_STATE_SENSITIVE_RE = re.compile(
+    r"(?i)(authorization\s*:\s*bearer|api[_-]?key\s*[:=]|token\s*[:=]|"
+    r"password\s*[:=]|secret\s*[:=]|credential\s*[:=]|"
+    r"-----begin [a-z ]*private key-----)"
+)
+PROJECT_STATE_PRIVATE_RE = re.compile(
+    r"(?i)(?<!\w)(?:/Users/|/home/|/var/|/private/|~/)[^\s]+|"
+    r"(?:\.env|\.ayex)(?:[/\\][^\s]*)?"
+)
+
+
+class ProjectStateProposalError(ValueError):
+    def __init__(self, code: str):
+        self.code = str(code or "project_state_proposal_error")
+        super().__init__(self.code)
 
 
 def _utc_now() -> str:
@@ -26,6 +47,15 @@ def _json_load(value: str | None, default: Any) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return default
+
+
+def _project_state_has_sensitive_value(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_project_state_has_sensitive_value(item) for item in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(_project_state_has_sensitive_value(item) for item in value)
+    text = str(value or "")
+    return bool(PROJECT_STATE_SENSITIVE_RE.search(text) or PROJECT_STATE_PRIVATE_RE.search(text))
 
 
 class SQLiteStateStore:
@@ -1686,6 +1716,221 @@ class SQLiteStateStore:
                 conn.close()
         return row
 
+    def list_project_state_proposals(
+        self,
+        project_id: str,
+        *,
+        limit: int = 50,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                project = conn.execute(
+                    "SELECT id FROM projects WHERE id = ?",
+                    (project_id,),
+                ).fetchone()
+                state = self._get_project_state_conn(conn, project_id)
+                if not project or not state:
+                    return None
+                rows = conn.execute(
+                    """
+                    SELECT * FROM project_state_proposals
+                    WHERE project_id = ?
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (project_id, max(1, min(100, int(limit or 50)))),
+                ).fetchall()
+            finally:
+                conn.close()
+        return {
+            "project_id": project_id,
+            "canonical_version": int(state["version"] or 1),
+            "proposals": [self._project_state_proposal_row_to_dict(row) for row in rows],
+        }
+
+    def apply_project_state_proposal(
+        self,
+        *,
+        project_id: str,
+        proposal_id: str,
+        expected_version: int,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM project_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row or str(proposal_row["project_id"]) != project_id:
+                    raise ProjectStateProposalError("project_state_proposal_not_found")
+                if str(proposal_row["status"]) != "pending_review":
+                    raise ProjectStateProposalError("project_state_proposal_not_pending")
+
+                project_row = conn.execute(
+                    "SELECT id, name, status FROM projects WHERE id = ?",
+                    (project_id,),
+                ).fetchone()
+                before = self._get_project_state_conn(conn, project_id)
+                if not project_row or not before:
+                    raise ProjectStateProposalError("project_state_not_found")
+
+                current_version = int(before["version"] or 1)
+                if int(expected_version) != current_version:
+                    raise ProjectStateProposalError("project_state_version_conflict")
+
+                proposal = dict(_json_load(proposal_row["proposal_json"], {}))
+                changed_fields = sorted(field for field in PROJECT_STATE_FIELDS if field in proposal)
+                if not changed_fields:
+                    raise ProjectStateProposalError("project_state_proposal_empty")
+                if _project_state_has_sensitive_value(proposal):
+                    raise ProjectStateProposalError("project_state_proposal_sensitive")
+
+                after = dict(before)
+                for field in PROJECT_STATE_TEXT_FIELDS:
+                    if field in proposal:
+                        after[field] = str(proposal[field] or "").strip()
+                for field in PROJECT_STATE_LIST_FIELDS:
+                    if field in proposal:
+                        after[field] = self._string_list(proposal[field])
+                after.update(
+                    {
+                        "last_reviewed_at": now,
+                        "version": current_version + 1,
+                        "updated_at": now,
+                    }
+                )
+
+                self._upsert_project_state(conn, after)
+                project_update = conn.execute(
+                    """
+                    UPDATE projects
+                    SET goal = ?, current_focus = ?, next_actions_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        after["purpose"],
+                        after["current_focus"],
+                        _json_dump(after["next_actions"]),
+                        now,
+                        project_id,
+                    ),
+                )
+                proposal_update = conn.execute(
+                    """
+                    UPDATE project_state_proposals
+                    SET status = 'applied', reviewed_at = ?
+                    WHERE id = ? AND project_id = ? AND status = 'pending_review'
+                    """,
+                    (now, proposal_id, project_id),
+                )
+                if project_update.rowcount != 1 or proposal_update.rowcount != 1:
+                    raise ProjectStateProposalError("project_state_proposal_apply_conflict")
+
+                self._append_project_state_audit(
+                    conn,
+                    project_id=project_id,
+                    event_type="project_state_proposal_applied",
+                    before=before,
+                    after=after,
+                    summary="Reviewed project state proposal applied to canonical state.",
+                    actor=actor,
+                    metadata={
+                        "proposal_id": proposal_id,
+                        "changed_fields": changed_fields,
+                        "previous_version": current_version,
+                        "version": current_version + 1,
+                    },
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+        return {
+            "id": proposal_id,
+            "project_id": project_id,
+            "status": "applied",
+            "changed_fields": changed_fields,
+            "previous_version": current_version,
+            "version": current_version + 1,
+            "reviewed_at": now,
+            "state": {
+                **after,
+                "project_name": str(project_row["name"]),
+                "status": str(project_row["status"]),
+            },
+        }
+
+    def reject_project_state_proposal(
+        self,
+        *,
+        project_id: str,
+        proposal_id: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM project_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row or str(proposal_row["project_id"]) != project_id:
+                    raise ProjectStateProposalError("project_state_proposal_not_found")
+                if str(proposal_row["status"]) != "pending_review":
+                    raise ProjectStateProposalError("project_state_proposal_not_pending")
+
+                state = self._get_project_state_conn(conn, project_id)
+                if not state:
+                    raise ProjectStateProposalError("project_state_not_found")
+                proposal = dict(_json_load(proposal_row["proposal_json"], {}))
+                changed_fields = sorted(field for field in PROJECT_STATE_FIELDS if field in proposal)
+                proposal_update = conn.execute(
+                    """
+                    UPDATE project_state_proposals
+                    SET status = 'rejected', reviewed_at = ?
+                    WHERE id = ? AND project_id = ? AND status = 'pending_review'
+                    """,
+                    (now, proposal_id, project_id),
+                )
+                if proposal_update.rowcount != 1:
+                    raise ProjectStateProposalError("project_state_proposal_reject_conflict")
+
+                self._append_project_state_audit(
+                    conn,
+                    project_id=project_id,
+                    event_type="project_state_proposal_rejected",
+                    before={"status": "pending_review", "changed_fields": changed_fields},
+                    after={"status": "rejected", "changed_fields": changed_fields},
+                    summary="Reviewed project state proposal rejected; canonical state was not changed.",
+                    actor=actor,
+                    metadata={"proposal_id": proposal_id, "changed_fields": changed_fields},
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+        return {
+            "id": proposal_id,
+            "project_id": project_id,
+            "status": "rejected",
+            "changed_fields": changed_fields,
+            "version": int(state["version"] or 1),
+            "reviewed_at": now,
+        }
+
     def _migrate_project_state_v1(self, conn: sqlite3.Connection) -> None:
         migration_version = "0001_project_state_v1"
         exists = conn.execute(
@@ -2273,6 +2518,18 @@ class SQLiteStateStore:
             "version": int(row["version"] or 1),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+        }
+
+    def _project_state_proposal_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "project_id": row["project_id"],
+            "status": row["status"],
+            "proposal": dict(_json_load(row["proposal_json"], {})),
+            "reason": row["reason"],
+            "source": row["source"],
+            "created_at": row["created_at"],
+            "reviewed_at": row["reviewed_at"],
         }
 
     def _memory_record_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:

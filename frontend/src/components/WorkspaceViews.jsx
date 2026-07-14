@@ -10,19 +10,28 @@ import {
   Plus,
   RefreshCw,
   Target,
+  XCircle,
 } from 'lucide-react';
 import ActionLifecyclePanel from './ActionLifecyclePanel';
 import MemoryLifecyclePanel from './MemoryLifecyclePanel';
 import RepoIntelligencePanel from './RepoIntelligencePanel';
+import { createApiClient } from '../lib/apiClient';
 import {
+  applyProjectStateProposal,
   buildProjectStateProposal,
   EMPTY_PROJECT_STATE_PROPOSAL,
+  fetchCanonicalProjectState,
+  fetchProjectStateProposals,
   PROJECT_STATE_FIELD_LABELS,
   projectStateFreshnessLabel,
   projectStateFreshnessTone,
+  rejectProjectStateProposal,
 } from '../lib/projectState';
 
+const API_BASE = import.meta.env.VITE_API_BASE || '';
+
 export function ProjectWorkspace({
+  api,
   projects,
   projectCockpit,
   selectedProjectId,
@@ -31,6 +40,13 @@ export function ProjectWorkspace({
   onCreateProject,
   onCreateStateProposal,
 }) {
+  const reviewApi = useMemo(
+    () => api || createApiClient({
+      baseUrl: API_BASE,
+      getToken: () => (typeof localStorage === 'undefined' ? '' : localStorage.getItem('ayex_token') || ''),
+    }),
+    [api]
+  );
   const cockpitProjects = Array.isArray(projectCockpit?.projects) ? projectCockpit.projects : [];
   const mergedProjects = useMemo(
     () => mergeProjectSources(projects, cockpitProjects),
@@ -83,6 +99,7 @@ export function ProjectWorkspace({
           project={selected}
           cockpit={projectCockpit}
           canonicalState={canonicalProjectState}
+          reviewApi={reviewApi}
           onCreateProposal={onCreateStateProposal}
         />
       </div>
@@ -300,22 +317,72 @@ function FreshnessItem({ label, value, detail, tone = 'unknown' }) {
   );
 }
 
-function ProjectDetail({ project, cockpit, canonicalState, onCreateProposal }) {
+function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreateProposal }) {
   const [proposing, setProposing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState(EMPTY_PROJECT_STATE_PROPOSAL);
+  const [stateOverride, setStateOverride] = useState({ projectId: '', data: null });
+  const [reviewState, setReviewState] = useState({ projectId: '', data: null, loading: false, error: '' });
+  const [reviewBusy, setReviewBusy] = useState('');
 
   useEffect(() => {
     setDraft(EMPTY_PROJECT_STATE_PROPOSAL);
     setProposing(false);
     setError('');
     setNotice('');
+    setStateOverride({ projectId: '', data: null });
+    setReviewBusy('');
   }, [project?.id]);
+
+  useEffect(() => {
+    const projectId = String(project?.id || '').trim();
+    if (!projectId || !reviewApi) {
+      setReviewState({ projectId: '', data: null, loading: false, error: '' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    loadProposalReview(projectId, { signal: controller.signal });
+    return () => controller.abort();
+  }, [project?.id, reviewApi]);
 
   if (!project) {
     return <section className="project-detail"><EmptyState title="Proje seçilmedi" text="Durum zeminini görmek için bir proje seç." /></section>;
+  }
+
+  async function loadProposalReview(projectId, { signal, quiet = false } = {}) {
+    setReviewState((current) => ({
+      projectId,
+      data: quiet && current.projectId === projectId ? current.data : null,
+      loading: !quiet,
+      error: '',
+    }));
+    try {
+      const data = await fetchProjectStateProposals(reviewApi, projectId, { signal });
+      if (signal?.aborted) return null;
+      setReviewState({ projectId, data, loading: false, error: '' });
+      return data;
+    } catch (loadError) {
+      if (signal?.aborted || loadError?.name === 'AbortError') return null;
+      setReviewState({
+        projectId,
+        data: null,
+        loading: false,
+        error: 'Değişiklik teklifleri güvenli biçimde yüklenemedi.',
+      });
+      return null;
+    }
+  }
+
+  async function refreshCanonicalState() {
+    try {
+      const data = await fetchCanonicalProjectState(reviewApi, project.id);
+      setStateOverride({ projectId: project.id, data });
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   async function submitProposal() {
@@ -338,6 +405,7 @@ function ProjectDetail({ project, cockpit, canonicalState, onCreateProposal }) {
       setDraft(EMPTY_PROJECT_STATE_PROPOSAL);
       setProposing(false);
       setNotice(`Teklif inceleme kuyruğuna alındı. Ana kayıt değişmedi. ${proposal.changedFields.length} alan önerildi.`);
+      await loadProposalReview(project.id, { quiet: true });
     } catch {
       setError('Değişiklik teklifi oluşturulamadı. Ana proje zemini değiştirilmedi.');
     } finally {
@@ -345,10 +413,64 @@ function ProjectDetail({ project, cockpit, canonicalState, onCreateProposal }) {
     }
   }
 
+  async function reviewProposal(item, decision) {
+    if (!item?.id || reviewBusy) return;
+    const labels = item.changedFields
+      .map((field) => PROJECT_STATE_FIELD_LABELS[field] || field)
+      .join(', ');
+    const expectedVersion = reviewState.data?.canonicalVersion;
+    if (decision === 'apply' && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
+      setReviewState((current) => ({ ...current, error: 'Ana kayıt sürümü doğrulanamadı. Teklif uygulanmadı.' }));
+      return;
+    }
+    const confirmed = decision === 'apply'
+      ? window.confirm(`${labels} alanları ana proje zeminine v${expectedVersion} üzerinden uygulansın mı? Bu işlem yalnızca bu açık onayla yapılır.`)
+      : window.confirm(`${labels} alanlarını içeren teklif reddedilsin mi? Ana proje zemini değişmeyecek.`);
+    if (!confirmed) return;
+
+    setReviewBusy(`${decision}:${item.id}`);
+    setNotice('');
+    setReviewState((current) => ({ ...current, error: '' }));
+    try {
+      if (decision === 'apply') {
+        const result = await applyProjectStateProposal(
+          reviewApi,
+          project.id,
+          item.id,
+          expectedVersion
+        );
+        setStateOverride({ projectId: project.id, data: result.canonicalState });
+        setNotice(`Teklif açık onayla uygulandı. Ana kayıt v${result.version}.`);
+      } else {
+        await rejectProjectStateProposal(reviewApi, project.id, item.id);
+        setNotice('Teklif açık onayla reddedildi. Ana kayıt değişmedi.');
+      }
+      await loadProposalReview(project.id, { quiet: true });
+    } catch (reviewError) {
+      if (reviewError?.status === 409) {
+        await refreshCanonicalState();
+        await loadProposalReview(project.id, { quiet: true });
+      }
+      setReviewState((current) => ({
+        ...current,
+        error: reviewError?.status === 409
+          ? 'Teklif veya ana kayıt sürümü değişti. Bilgiler yenilendi; işlem yapılmadı.'
+          : 'İnceleme kararı kaydedilemedi. Ana kayıt korunuyor.',
+      }));
+    } finally {
+      setReviewBusy('');
+    }
+  }
+
   const stateMatchesProject = canonicalState?.projectId === project.id;
-  const state = stateMatchesProject ? canonicalState?.data : null;
-  const stateLoading = stateMatchesProject && canonicalState?.loading;
-  const stateError = stateMatchesProject ? canonicalState?.error : '';
+  const parentState = stateMatchesProject ? canonicalState?.data : null;
+  const localState = stateOverride.projectId === project.id ? stateOverride.data : null;
+  const state = localState && (!parentState || localState.version >= parentState.version) ? localState : parentState;
+  const stateLoading = !state && stateMatchesProject && canonicalState?.loading;
+  const stateError = state ? '' : stateMatchesProject ? canonicalState?.error : '';
+  const proposalReview = reviewState.projectId === project.id ? reviewState.data : null;
+  const proposalReviewLoading = reviewState.projectId === project.id && reviewState.loading;
+  const proposalReviewError = reviewState.projectId === project.id ? reviewState.error : '';
   const summary = state?.purpose || project.summary || cockpit?.project_summary || project.goal || 'Proje özeti henüz oluşturulmadı.';
   return (
     <section className="project-detail" aria-label={`${project.name} proje durumu`}>
@@ -420,6 +542,15 @@ function ProjectDetail({ project, cockpit, canonicalState, onCreateProposal }) {
         </div>
       ) : null}
 
+      <ProjectStateProposalReview
+        review={proposalReview}
+        loading={proposalReviewLoading}
+        error={proposalReviewError}
+        busyKey={reviewBusy}
+        onApply={(item) => reviewProposal(item, 'apply')}
+        onReject={(item) => reviewProposal(item, 'reject')}
+      />
+
       {proposing && state ? (
         <ProjectStateProposalForm
           draft={draft}
@@ -434,6 +565,89 @@ function ProjectDetail({ project, cockpit, canonicalState, onCreateProposal }) {
           onSubmit={submitProposal}
         />
       ) : null}
+    </section>
+  );
+}
+
+function ProjectStateProposalReview({ review, loading, error, busyKey, onApply, onReject }) {
+  const proposals = Array.isArray(review?.proposals) ? review.proposals : [];
+  const pending = proposals.filter((item) => item.status === 'pending_review').slice(0, 10);
+
+  return (
+    <section className="project-proposal project-proposal-review" aria-label="Proje zemini inceleme kuyruğu">
+      <div className="project-proposal-head">
+        <div>
+          <small>İnceleme kuyruğu</small>
+          <strong>{loading ? 'Teklifler yükleniyor' : `${pending.length} bekleyen teklif`}</strong>
+          <p>Değişiklikler yalnızca açık onay ve doğrulanmış ana kayıt sürümüyle uygulanır.</p>
+        </div>
+      </div>
+
+      {error ? <div className="inline-notice is-error" role="alert">{error}</div> : null}
+      {!loading && !error && !pending.length ? (
+        <div className="inline-notice">Bekleyen proje zemini teklifi yok.</div>
+      ) : null}
+
+      {pending.map((item) => {
+        const applyBusy = busyKey === `apply:${item.id}`;
+        const rejectBusy = busyKey === `reject:${item.id}`;
+        const labels = item.changedFields
+          .map((field) => PROJECT_STATE_FIELD_LABELS[field] || field)
+          .join(', ');
+        return (
+          <article key={item.id} className="mt-3 border-t border-[var(--line)] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--muted)]">
+                  {labels || 'Alan bilgisi yok'}
+                </div>
+                <div className="mt-1 text-xs text-[var(--muted)]">
+                  Ana kayıt v{review?.canonicalVersion || '?'} · {formatDate(item.createdAt)}
+                </div>
+              </div>
+              <span className="status-word">İnceleme bekliyor</span>
+            </div>
+
+            <div className="mt-3 grid gap-2">
+              {item.changedFields.slice(0, 7).map((field) => {
+                const rawValue = item.changes?.[field];
+                const value = Array.isArray(rawValue) ? rawValue.slice(0, 5).join(' · ') : rawValue;
+                return (
+                  <div key={field} className="state-line">
+                    <ArrowRight size={15} aria-hidden="true" />
+                    <span>
+                      <small>{PROJECT_STATE_FIELD_LABELS[field] || field}</small>
+                      <strong>{cleanText(value || 'Boş değer önerildi.')}</strong>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {item.reason ? <p className="mb-0 mt-3 text-xs leading-5 text-[var(--muted)]">Gerekçe: {cleanText(item.reason)}</p> : null}
+            <div className="project-proposal-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(busyKey)}
+                onClick={() => onReject?.(item)}
+              >
+                <XCircle size={15} aria-hidden="true" />
+                {rejectBusy ? 'Reddediliyor' : 'Reddet'}
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={Boolean(busyKey)}
+                onClick={() => onApply?.(item)}
+              >
+                <CheckCircle2 size={15} aria-hidden="true" />
+                {applyBusy ? 'Uygulanıyor' : 'Onayla ve uygula'}
+              </button>
+            </div>
+          </article>
+        );
+      })}
     </section>
   );
 }

@@ -210,6 +210,58 @@ class ProjectStateProposalResponse(BaseModel):
     created_at: str
 
 
+class ProjectStateProposalChanges(BaseModel):
+    purpose: Optional[str] = None
+    current_phase: Optional[str] = None
+    current_focus: Optional[str] = None
+    open_loops: Optional[list[str]] = None
+    decisions: Optional[list[str]] = None
+    risks: Optional[list[str]] = None
+    next_actions: Optional[list[str]] = None
+    source_refs: Optional[list[str]] = None
+
+
+class ProjectStateProposalListItemResponse(BaseModel):
+    id: str
+    project_id: str
+    status: Literal["pending_review", "applied", "rejected"]
+    changed_fields: list[str] = Field(default_factory=list)
+    changes: ProjectStateProposalChanges
+    reason: str = ""
+    source: str = ""
+    created_at: str
+    reviewed_at: str = ""
+
+
+class ProjectStateProposalListResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    project_id: str
+    canonical_version: int = 1
+    proposals: list[ProjectStateProposalListItemResponse] = Field(default_factory=list)
+
+
+class ProjectStateProposalApplyRequest(BaseModel):
+    confirm: Literal[True]
+    expected_version: int = Field(ge=1)
+
+
+class ProjectStateProposalRejectRequest(BaseModel):
+    confirm: Literal[True]
+
+
+class ProjectStateProposalDecisionResponse(BaseModel):
+    ok: bool = True
+    id: str
+    project_id: str
+    status: Literal["applied", "rejected"]
+    changed_fields: list[str] = Field(default_factory=list)
+    previous_version: Optional[int] = None
+    version: int
+    reviewed_at: str
+    canonical_state: Optional[ProjectStateResponse] = None
+
+
 class ProjectCockpitItemResponse(BaseModel):
     id: str
     name: str

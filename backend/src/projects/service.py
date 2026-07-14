@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.src.memory.sqlite_state import ProjectStateProposalError
+
 
 class ProjectService:
     def __init__(self, state_store: Any):
@@ -49,3 +51,37 @@ class ProjectService:
             reason=reason,
             source=source,
         )
+
+    def list_state_proposals(self, project_id: str, *, limit: int = 50) -> dict[str, Any] | None:
+        return self.state_store.list_project_state_proposals(project_id, limit=limit)
+
+    def apply_state_proposal(
+        self,
+        project_id: str,
+        proposal_id: str,
+        *,
+        expected_version: int,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        return self.state_store.apply_project_state_proposal(
+            project_id=project_id,
+            proposal_id=proposal_id,
+            expected_version=expected_version,
+            actor=actor,
+        )
+
+    def reject_state_proposal(
+        self,
+        project_id: str,
+        proposal_id: str,
+        *,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        return self.state_store.reject_project_state_proposal(
+            project_id=project_id,
+            proposal_id=proposal_id,
+            actor=actor,
+        )
+
+
+__all__ = ["ProjectService", "ProjectStateProposalError"]
