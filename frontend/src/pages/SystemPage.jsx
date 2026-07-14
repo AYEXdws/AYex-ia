@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import BackgroundFX from '../components/BackgroundFX';
 import ChatPanel from '../components/ChatPanel';
 import SessionRail from '../components/SessionRail';
 import StatusPanel from '../components/StatusPanel';
+import { createApiClient } from '../lib/apiClient';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
 const SESSION_STORAGE_KEY = 'ayex_selected_session_id';
 const PROJECT_STORAGE_KEY = 'ayex_selected_project_id';
+const publicApi = createApiClient({ baseUrl: API_BASE });
 
 export default function SystemPage() {
   const [token, setToken] = useState(localStorage.getItem('ayex_token') || '');
@@ -43,8 +45,10 @@ export default function SystemPage() {
   const [projectCockpit, setProjectCockpit] = useState(null);
   const [insightOverview, setInsightOverview] = useState(null);
   const [operatorToday, setOperatorToday] = useState(null);
+  const [systemSnapshot, setSystemSnapshot] = useState(null);
   const [intelBrief, setIntelBrief] = useState(null);
   const [insight, setInsight] = useState(null);
+  const [surfaceState, setSurfaceState] = useState({ loading: false, partial: false });
   const [selectedSessionId, setSelectedSessionId] = useState(localStorage.getItem(SESSION_STORAGE_KEY) || '');
   const [selectedProjectId, setSelectedProjectId] = useState(localStorage.getItem(PROJECT_STORAGE_KEY) || '');
 
@@ -52,20 +56,13 @@ export default function SystemPage() {
     e.preventDefault();
     setAuth((s) => ({ ...s, error: '', loading: true }));
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: auth.username, password: auth.password })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.access_token) {
-        throw new Error(data?.detail || 'Login failed');
-      }
+      const data = await publicApi.post('/auth/login', { username: auth.username, password: auth.password });
+      if (!data.access_token) throw new Error('Login failed');
       localStorage.setItem('ayex_token', data.access_token);
       setToken(data.access_token);
       setStatus((s) => ({ ...s, ready: true }));
-    } catch (err) {
-      setAuth((s) => ({ ...s, error: err.message }));
+    } catch {
+      setAuth((s) => ({ ...s, error: 'Giriş doğrulanamadı. Bilgilerini kontrol edip yeniden dene.' }));
     } finally {
       setAuth((s) => ({ ...s, loading: false }));
     }
@@ -99,101 +96,124 @@ export default function SystemPage() {
     setProjectCockpit(null);
     setInsightOverview(null);
     setOperatorToday(null);
+    setSystemSnapshot(null);
     setIntelBrief(null);
     setInsight(null);
+    setSurfaceState({ loading: false, partial: false });
     setSelectedSessionId('');
     setSelectedProjectId('');
     localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem(PROJECT_STORAGE_KEY);
   }
 
-  const fetchAuthed = useCallback(
-    async (path, options = {}) => {
-      const res = await fetch(`${API_BASE}${path}`, {
-        ...options,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(options.headers || {})
-        }
-      });
-      const contentType = res.headers.get('content-type') || '';
-      const data = contentType.includes('application/json') ? await res.json() : {};
-      if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
+  const api = useMemo(
+    () =>
+      createApiClient({
+        baseUrl: API_BASE,
+        getToken: () => token,
+        onUnauthorized: () => {
           localStorage.removeItem('ayex_token');
           setToken('');
         }
-        const error = new Error(data?.detail || 'Request failed');
-        error.status = res.status;
-        throw error;
-      }
-      return data;
-    },
+      }),
     [token]
   );
 
-  const loadSurface = useCallback(async () => {
-    if (!token) return;
-    try {
-      const [
-        sessionData,
-        projectData,
-        profileData,
-        selfData,
-        operatorData,
-        memoryReviewData,
-        actionReviewData,
-        projectCockpitData,
-        insightOverviewData,
-        operatorTodayData
-      ] = await Promise.all([
-        fetchAuthed('/sessions?limit=24'),
-        fetchAuthed('/projects?limit=16'),
-        fetchAuthed('/profile'),
-        fetchAuthed('/self/overview'),
-        fetchAuthed('/operator/status').catch(() => null),
-        fetchAuthed('/memory/review').catch(() => null),
-        fetchAuthed('/actions/review').catch(() => null),
-        fetchAuthed('/projects/cockpit').catch(() => null),
-        fetchAuthed('/insights/overview').catch(() => null),
-        fetchAuthed('/operator/today').catch(() => null),
-      ]);
+  const loadCompatibilitySnapshot = useCallback(async () => {
+    const paths = [
+      '/operator/status',
+      '/insights/overview',
+      '/projects/cockpit',
+      '/operator/today',
+      '/memory/review',
+      '/actions/review'
+    ];
+    const results = await Promise.allSettled(paths.map((path) => api.get(path)));
+    const values = results.map(settledValue);
+    if (values[0]) setOperatorStatus(values[0]);
+    if (values[1]) setInsightOverview(values[1]);
+    if (values[2]) setProjectCockpit(values[2]);
+    if (values[3]) setOperatorToday(values[3]);
+    if (values[4]) setMemoryReview(values[4]);
+    if (values[5]) setActionReview(values[5]);
+    return results.every((result) => result.status === 'fulfilled');
+  }, [api]);
 
-      const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
-      const nextProjects = Array.isArray(projectData?.projects) ? projectData.projects : [];
+  const loadCriticalSurface = useCallback(async () => {
+    if (!token) return;
+    setSurfaceState({ loading: true, partial: false });
+    const results = await Promise.allSettled([
+      api.get('/operator/snapshot'),
+      api.get('/sessions?limit=24'),
+      api.get('/projects?limit=16'),
+      api.get('/profile')
+    ]);
+    const [snapshotResult, sessionResult, projectResult, profileResult] = results;
+    const sessionData = settledValue(sessionResult);
+    const projectData = settledValue(projectResult);
+    const profileData = settledValue(profileResult);
+    const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : null;
+    const nextProjects = Array.isArray(projectData?.projects) ? projectData.projects : null;
+
+    if (nextSessions) {
       setSessions(nextSessions);
-      setProjects(nextProjects);
-      setProfile(profileData?.profile || null);
-      setSelfOverview(selfData || null);
-      setOperatorStatus(operatorData || null);
-      setMemoryReview(memoryReviewData || null);
-      setActionReview(actionReviewData || null);
-      setProjectCockpit(projectCockpitData || null);
-      setInsightOverview(insightOverviewData || null);
-      setOperatorToday(operatorTodayData || null);
-      setSelectedSessionId((current) => {
-        const stored = localStorage.getItem(SESSION_STORAGE_KEY) || '';
-        if (current && nextSessions.some((item) => item.id === current)) return current;
-        if (stored && nextSessions.some((item) => item.id === stored)) return stored;
-        return nextSessions[0]?.id || '';
-      });
-      setSelectedProjectId((current) => {
-        const stored = localStorage.getItem(PROJECT_STORAGE_KEY) || '';
-        if (current && nextProjects.some((item) => item.id === current)) return current;
-        if (stored && nextProjects.some((item) => item.id === stored)) return stored;
-        return nextProjects[0]?.id || '';
-      });
-    } catch (err) {
-      if (err?.status === 401 || err?.status === 403) {
-        return;
-      }
-      setStatus((prev) => ({ ...prev, ready: true, source: 'surface_error' }));
+      restoreSelection(nextSessions, SESSION_STORAGE_KEY, setSelectedSessionId);
     }
-  }, [fetchAuthed, token]);
+    if (nextProjects) {
+      setProjects(nextProjects);
+      restoreSelection(nextProjects, PROJECT_STORAGE_KEY, setSelectedProjectId);
+    }
+    if (profileData) {
+      setProfile(profileData?.profile || null);
+    }
+
+    const snapshot = settledValue(snapshotResult);
+    let compatibilityLoaded = false;
+    if (snapshot) {
+      setSystemSnapshot(snapshot);
+      applySnapshotAdapters(snapshot, nextProjects || [], {
+        setOperatorStatus,
+        setInsightOverview,
+        setProjectCockpit,
+        setOperatorToday
+      });
+    } else {
+      compatibilityLoaded = await loadCompatibilitySnapshot();
+    }
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled').length;
+    setSurfaceState({
+      loading: false,
+      partial:
+        results.slice(1).some((result) => result.status === 'rejected') ||
+        (snapshotResult.status === 'rejected' && !compatibilityLoaded)
+    });
+    setStatus((previous) => ({ ...previous, ready: fulfilled > 0 || compatibilityLoaded }));
+  }, [api, loadCompatibilitySnapshot, token]);
+
+  const loadCockpitDetails = useCallback(async () => {
+    if (!token) return;
+    const results = await Promise.allSettled([
+      api.get('/operator/status'),
+      api.get('/memory/review'),
+      api.get('/actions/review'),
+      api.get('/projects/cockpit'),
+      api.get('/insights/overview'),
+      api.get('/operator/today')
+    ]);
+    const values = results.map(settledValue);
+    if (values[0]) setOperatorStatus(values[0]);
+    if (values[1]) setMemoryReview(values[1]);
+    if (values[2]) setActionReview(values[2]);
+    if (values[3]) setProjectCockpit(values[3]);
+    if (values[4]) setInsightOverview(values[4]);
+    if (values[5]) setOperatorToday(values[5]);
+  }, [api, token]);
 
   const loadHeavySurface = useCallback(async () => {
     if (!token) return;
     const [
+      selfData,
       domainData,
       voiceData,
       publicPreviewData,
@@ -209,24 +229,26 @@ export default function SystemPage() {
       proposalPreviewData,
       grantData,
       intelData,
-    ] = await Promise.all([
-      fetchAuthed('/self/domains').catch(() => null),
-      fetchAuthed('/voice/status').catch(() => null),
-      fetchAuthed('/public/insights/preview').catch(() => null),
-      fetchAuthed('/self/repo-map').catch(() => null),
-      fetchAuthed('/self/system-understanding').catch(() => null),
-      fetchAuthed('/self/improvement-plan').catch(() => null),
-      fetchAuthed('/self/reader-summaries').catch(() => null),
-      fetchAuthed('/self/architect-review').catch(() => null),
-      fetchAuthed('/self/self-edit-proposals').catch(() => null),
-      fetchAuthed('/self/verified-apply-loop').catch(() => null),
-      fetchAuthed('/self/learning-candidates').catch(() => null),
-      fetchAuthed('/self/next-five-phases').catch(() => null),
-      fetchAuthed('/self/proposal-preview').catch(() => null),
-      fetchAuthed('/actions/grants').catch(() => ({ grants: [] })),
-      fetchAuthed('/intel').catch(() => null),
-    ]);
+    ] = (await Promise.allSettled([
+      api.get('/self/overview'),
+      api.get('/self/domains'),
+      api.get('/voice/status'),
+      api.get('/public/insights/preview'),
+      api.get('/self/repo-map'),
+      api.get('/self/system-understanding'),
+      api.get('/self/improvement-plan'),
+      api.get('/self/reader-summaries'),
+      api.get('/self/architect-review'),
+      api.get('/self/self-edit-proposals'),
+      api.get('/self/verified-apply-loop'),
+      api.get('/self/learning-candidates'),
+      api.get('/self/next-five-phases'),
+      api.get('/self/proposal-preview'),
+      api.get('/actions/grants'),
+      api.get('/intel')
+    ])).map(settledValue);
 
+    setSelfOverview(selfData || null);
     setPersonalDomains(domainData || null);
     setVoiceStatus(voiceData || null);
     setPublicInsightPreview(publicPreviewData || null);
@@ -242,34 +264,45 @@ export default function SystemPage() {
     setSelfProposalPreview(proposalPreviewData || null);
     setGrants(Array.isArray(grantData?.grants) ? grantData.grants : []);
     setIntelBrief(intelData || null);
-  }, [fetchAuthed, token]);
+  }, [api, token]);
 
   const refreshSessionList = useCallback(async () => {
     if (!token) return;
     try {
-      const sessionData = await fetchAuthed('/sessions?limit=24');
+      const sessionData = await api.get('/sessions?limit=24');
       const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
       setSessions(nextSessions);
       setSelectedSessionId((current) => {
         if (current && nextSessions.some((item) => item.id === current)) return current;
         return nextSessions[0]?.id || current || '';
       });
-    } catch (err) {
-      setStatus((prev) => ({ ...prev, source: `session_refresh_error:${err.message}` }));
+    } catch {
+      setSurfaceState((current) => ({ ...current, partial: true }));
     }
-  }, [fetchAuthed, token]);
-
-  useEffect(() => {
-    loadSurface();
-    const timer = window.setTimeout(loadHeavySurface, 500);
-    return () => window.clearTimeout(timer);
-  }, [loadHeavySurface, loadSurface]);
+  }, [api, token]);
 
   useEffect(() => {
     if (!token) return undefined;
-    const timer = window.setInterval(loadSurface, 90000);
+    let cancelled = false;
+    let detailTimer;
+    let archiveTimer;
+    loadCriticalSurface().finally(() => {
+      if (cancelled) return;
+      detailTimer = window.setTimeout(loadCockpitDetails, 300);
+      archiveTimer = window.setTimeout(loadHeavySurface, 1800);
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(detailTimer);
+      window.clearTimeout(archiveTimer);
+    };
+  }, [loadCockpitDetails, loadCriticalSurface, loadHeavySurface, token]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    const timer = window.setInterval(loadCriticalSurface, 90000);
     return () => window.clearInterval(timer);
-  }, [loadSurface, token]);
+  }, [loadCriticalSurface, token]);
 
   useEffect(() => {
     if (selectedSessionId) {
@@ -287,24 +320,20 @@ export default function SystemPage() {
     const name = window.prompt('Proje adi');
     if (!name || !name.trim()) return;
     try {
-      const created = await fetchAuthed('/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          goal: '',
-          status: 'active',
-          priority: 3,
-          current_focus: '',
-          next_actions: [],
-          blocked_by: [],
-          metadata: {}
-        })
+      const created = await api.post('/projects', {
+        name: name.trim(),
+        goal: '',
+        status: 'active',
+        priority: 3,
+        current_focus: '',
+        next_actions: [],
+        blocked_by: [],
+        metadata: {}
       });
       setSelectedProjectId(created.id || '');
-      await loadSurface();
-    } catch (err) {
-      setStatus((prev) => ({ ...prev, source: `project_error:${err.message}` }));
+      await loadCriticalSurface();
+    } catch {
+      setSurfaceState((current) => ({ ...current, partial: true }));
     }
   }
 
@@ -315,21 +344,19 @@ export default function SystemPage() {
       next_actions: Array.isArray(updates?.next_actions) ? updates.next_actions.filter(Boolean) : [],
       blocked_by: Array.isArray(updates?.blocked_by) ? updates.blocked_by.filter(Boolean) : [],
     };
-    const updated = await fetchAuthed(`/projects/${encodeURIComponent(projectId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cleaned),
-    });
+    const updated = await api.patch(`/projects/${encodeURIComponent(projectId)}`, cleaned);
     setProjects((current) =>
       current.map((project) => (project.id === projectId ? { ...project, ...updated } : project))
     );
-    await loadSurface();
+    await loadCriticalSurface();
   }
 
   const activeProject = projects.find((item) => item.id === selectedProjectId) || projects[0] || null;
-  const topRisk = insightOverview?.top_risk || operatorStatus?.health_reason || 'Risk sinyali henüz yüklenmedi.';
-  const nextStep = insightOverview?.next_best_step || operatorStatus?.recommended_next_step || 'Sıradaki adım henüz hesaplanmadı.';
-  const pendingLine = insightOverview?.pending_attention || operatorStatus?.pending_summary || 'Bekleyenler henüz yüklenmedi.';
+  const topRisk = systemSnapshot?.focus?.top_risk || insightOverview?.top_risk || operatorStatus?.health_reason || 'Risk sinyali henüz yüklenmedi.';
+  const nextStep = systemSnapshot?.focus?.next_step || insightOverview?.next_best_step || operatorStatus?.recommended_next_step || 'Sıradaki adım henüz hesaplanmadı.';
+  const pendingLine = systemSnapshot
+    ? snapshotPendingLine(systemSnapshot.pending)
+    : insightOverview?.pending_attention || operatorStatus?.pending_summary || 'Bekleyenler henüz yüklenmedi.';
 
   return (
     <motion.main
@@ -387,6 +414,11 @@ export default function SystemPage() {
                   <div className="section-kicker">Kişisel Operasyon Sistemi</div>
                   <h1>AYEX-IA</h1>
                   <div className="brand-subtitle">PC OS · kontrol sende</div>
+                  {surfaceState.loading ? (
+                    <div className="mt-1 text-[10px] text-[var(--muted)]" role="status">Sinyaller yükleniyor</div>
+                  ) : surfaceState.partial ? (
+                    <div className="mt-1 text-[10px] text-[var(--accent-strong)]" role="status">Bazı sinyaller arka planda yenileniyor</div>
+                  ) : null}
                 </div>
               </div>
               <div className="operator-signal-grid">
@@ -410,7 +442,7 @@ export default function SystemPage() {
                 onUpdateProject={handleUpdateProjectGround}
               />
               <ChatPanel
-                token={token}
+                api={api}
                 selectedSessionId={selectedSessionId}
                 selectedProjectId={activeProject?.id || selectedProjectId}
                 selectedProjectName={activeProject?.name || ''}
@@ -459,6 +491,88 @@ export default function SystemPage() {
       </div>
     </motion.main>
   );
+}
+
+function settledValue(result) {
+  return result?.status === 'fulfilled' ? result.value : null;
+}
+
+function restoreSelection(items, storageKey, setSelection) {
+  setSelection((current) => {
+    const stored = localStorage.getItem(storageKey) || '';
+    if (current && items.some((item) => item.id === current)) return current;
+    if (stored && items.some((item) => item.id === stored)) return stored;
+    return items[0]?.id || '';
+  });
+}
+
+function applySnapshotAdapters(snapshot, projects, setters) {
+  const health = snapshot?.health || {};
+  const focus = snapshot?.focus || {};
+  const pending = snapshot?.pending || {};
+  const repo = snapshot?.repo || {};
+  const activeProject =
+    projects.find((project) => project.id === focus.active_project_id) || projects[0] || null;
+  const operator = {
+    ok: snapshot?.ok,
+    read_only: snapshot?.read_only,
+    branch: repo.branch || '',
+    changed_entries: repo.changed_entries ?? 0,
+    health_label: health.label || 'Bilinmiyor',
+    health_reason: health.reason || '',
+    risk_level: health.risk_level || 'unknown',
+    system_health_verdict: health.verdict || 'unknown',
+    recommended_next_step: focus.next_step || '',
+    pending_summary: snapshotPendingLine(pending),
+    memory_review_pending_count: pending.memory ?? 0,
+    action_approval_count: pending.approvals ?? 0,
+    patch_proposal_count: pending.patch_proposals ?? 0,
+    action_audit_count: pending.audit_events ?? 0,
+    patch_apply_event_count: pending.patch_apply_events ?? 0,
+    patch_recovery_event_count: pending.patch_recovery_events ?? 0
+  };
+  const insight = {
+    ok: snapshot?.ok,
+    read_only: snapshot?.read_only,
+    system_state: health.label || health.verdict || '',
+    primary_focus: focus.today_focus || focus.active_project_name || '',
+    top_risk: focus.top_risk || health.reason || '',
+    next_best_step: focus.next_step || '',
+    pending_attention: snapshotPendingLine(pending),
+    today_focus: focus.today_focus || ''
+  };
+  const projectCockpit = {
+    ok: snapshot?.ok,
+    read_only: snapshot?.read_only,
+    total_projects: projects.length,
+    active_project: activeProject,
+    projects,
+    project_summary: focus.project_summary || '',
+    recommended_next_step: focus.next_step || '',
+    risk_level: health.risk_level || 'unknown'
+  };
+  const today = {
+    ok: snapshot?.ok,
+    read_only: snapshot?.read_only,
+    title: 'Bugünün operator özeti',
+    summary: focus.project_summary || health.reason || '',
+    focus_items: focus.today_focus ? [focus.today_focus] : [],
+    blockers: focus.top_risk ? [focus.top_risk] : [],
+    recommended_sequence: focus.next_step ? [focus.next_step] : []
+  };
+
+  setters.setOperatorStatus((current) => ({ ...current, ...operator }));
+  setters.setInsightOverview((current) => ({ ...current, ...insight }));
+  setters.setProjectCockpit((current) => ({ ...current, ...projectCockpit }));
+  setters.setOperatorToday((current) => ({ ...current, ...today }));
+}
+
+function snapshotPendingLine(pending = {}) {
+  const memory = Number(pending.memory || 0);
+  const approvals = Number(pending.approvals || 0);
+  const proposals = Number(pending.patch_proposals || 0);
+  if (!memory && !approvals && !proposals) return 'Bekleyen kritik kayıt yok.';
+  return `${memory} hafıza, ${approvals} onay, ${proposals} kod teklifi bekliyor.`;
 }
 
 function TopSignal({ label, value }) {

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import MessageBubble from './MessageBubble';
 import TypingDots from './TypingDots';
+import { sendChatMessage } from '../lib/chatTransport';
 
-const API_BASE = import.meta.env.VITE_API_BASE || '';
 const INITIAL_MESSAGE = {
   role: 'assistant',
   text: 'AYEX-IA hazır. Bugünkü ağırlığı, riski ve en doğru hamleyi birlikte netleştirebiliriz.',
@@ -15,7 +15,7 @@ const INITIAL_MESSAGE = {
 };
 
 export default function ChatPanel({
-  token,
+  api,
   selectedSessionId,
   selectedProjectId,
   selectedProjectName,
@@ -31,9 +31,11 @@ export default function ChatPanel({
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
+  const [chatStage, setChatStage] = useState('');
   const [loadingSession, setLoadingSession] = useState(false);
   const bottomRef = useRef(null);
   const sessionLoadIdRef = useRef(0);
+  const requestControllerRef = useRef(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -51,13 +53,7 @@ export default function ChatPanel({
       setLoadingSession(true);
       try {
         const safeSessionId = encodeURIComponent(String(selectedSessionId).trim());
-        const res = await fetch(`${API_BASE}/sessions/${safeSessionId}/messages?limit=250`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.detail || 'Session load failed');
-        }
+        const data = await api.get(`/sessions/${safeSessionId}/messages?limit=250`);
         if (sessionLoadIdRef.current !== loadId) return;
         const mapped = Array.isArray(data?.messages)
           ? data.messages.map((message) => ({
@@ -73,13 +69,13 @@ export default function ChatPanel({
         setMessages(mapped.length ? mapped : [INITIAL_MESSAGE]);
         const latestAssistant = [...(data?.messages || [])].reverse().find((message) => message.role === 'assistant');
         onInsight?.(latestAssistant?.metrics?.explainability || null);
-      } catch (err) {
+      } catch {
         if (sessionLoadIdRef.current !== loadId) return;
         setMessages([
           {
             role: 'assistant',
-            text: `Oturum yuklenemedi: ${err.message}`,
-            meta: 'session error'
+            text: 'Oturum şu an yüklenemedi. Bağlantı düzeldiğinde yeniden deneyebilirsin.',
+            meta: 'oturum bekliyor'
           }
         ]);
       } finally {
@@ -90,7 +86,9 @@ export default function ChatPanel({
     }
 
     loadSession();
-  }, [selectedSessionId, token, onInsight]);
+  }, [api, selectedSessionId, onInsight]);
+
+  useEffect(() => () => requestControllerRef.current?.abort(), []);
 
   const canSend = useMemo(() => text.trim().length > 0 && !typing, [text, typing]);
   const promptPresets = [
@@ -123,28 +121,35 @@ export default function ChatPanel({
       }
     ]);
     setTyping(true);
+    setChatStage('Yanıt hazırlanıyor');
     const started = performance.now();
+    const streamMessageId = `stream-${Date.now()}`;
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
 
     try {
-      const res = await fetch(`${API_BASE}/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
+      const { data } = await sendChatMessage({
+        api,
+        signal: controller.signal,
+        payload: {
           text: payloadText,
           session_id: selectedSessionId || undefined,
           project_id: selectedProjectId || undefined
-        })
+        },
+        onStatus: (event) => setChatStage(streamStageLabel(event)),
+        onDelta: (streamedText) => {
+          upsertStreamingMessage(setMessages, streamMessageId, {
+            role: 'assistant',
+            text: cleanVisibleMessageText(streamedText),
+            meta: 'yanıt geliyor',
+            messageId: streamMessageId,
+            sessionId: selectedSessionId || '',
+            feedback: null,
+            responseMode: ''
+          });
+        }
       });
-
-      const data = await res.json();
       const latency = Math.max(1, Math.round(performance.now() - started));
-
-      if (!res.ok) {
-        throw new Error(data?.detail || 'Request failed');
-      }
       if (typeof data?.session_id === 'string' && data.session_id.trim()) {
         onSessionChange?.(data.session_id.trim());
       }
@@ -165,30 +170,30 @@ export default function ChatPanel({
       onInsight?.(explainability);
       onRefreshSurface?.();
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          messageId: String(metrics.message_id || ''),
-          sessionId: data.session_id || selectedSessionId || '',
-          role: 'assistant',
-          text: cleanVisibleMessageText(data.reply || 'No response'),
-          meta: buildMeta(metrics, source, metrics.latency_ms || latency),
-          responseMode: metrics.response_mode || '',
-          feedback: null
-        }
-      ]);
-    } catch (err) {
+      upsertStreamingMessage(setMessages, streamMessageId, {
+        messageId: String(metrics.message_id || streamMessageId),
+        sessionId: data.session_id || selectedSessionId || '',
+        role: 'assistant',
+        text: cleanVisibleMessageText(data.reply || 'Yanıt tamamlandı.'),
+        meta: buildMeta(metrics, source, metrics.latency_ms || latency),
+        responseMode: metrics.response_mode || '',
+        feedback: null
+      });
+    } catch {
       onStatus((prev) => ({ ...prev, ready: true, latency: '-' }));
-      setMessages((prev) => [
-        ...prev,
-        {
+      upsertStreamingMessage(setMessages, streamMessageId, {
           role: 'assistant',
-          text: `System error: ${err.message}`,
-          meta: 'error'
-        }
-      ]);
+          text: 'Yanıt şu an tamamlanamadı. Biraz sonra yeniden deneyebilirsin.',
+          meta: 'bağlantı bekliyor',
+          messageId: streamMessageId,
+          sessionId: selectedSessionId || '',
+          feedback: null,
+          responseMode: ''
+      });
     } finally {
+      requestControllerRef.current = null;
       setTyping(false);
+      setChatStage('');
     }
   }
 
@@ -248,6 +253,9 @@ export default function ChatPanel({
           />
         ))}
         <AnimatePresence>{typing ? <TypingDots key="typing" /> : null}</AnimatePresence>
+        {typing && chatStage ? (
+          <div className="px-1 text-[11px] text-[var(--muted)]" role="status">{chatStage}</div>
+        ) : null}
         <div ref={bottomRef} />
       </div>
 
@@ -277,6 +285,22 @@ export default function ChatPanel({
       </motion.form>
     </div>
   );
+}
+
+function upsertStreamingMessage(setMessages, streamMessageId, message) {
+  setMessages((current) => {
+    const index = current.findIndex((item) => item.messageId === streamMessageId);
+    if (index === -1) return [...current, message];
+    return current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...message } : item));
+  });
+}
+
+function streamStageLabel(event) {
+  const value = String(event?.stage || event?.status || event?.message || '').toLowerCase();
+  if (value.includes('context') || value.includes('bağlam')) return 'Bağlam hazırlanıyor';
+  if (value.includes('model') || value.includes('generat')) return 'Yanıt oluşturuluyor';
+  if (value.includes('save') || value.includes('persist')) return 'Yanıt tamamlanıyor';
+  return 'Yanıt hazırlanıyor';
 }
 
 function DailyBriefingStrip({ activeProject, operatorToday, insightOverview, projectCockpit }) {

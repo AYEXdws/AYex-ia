@@ -164,8 +164,8 @@ function ActiveProjectBrief({ project, onUpdateProject }) {
         blocked_by: draft.risk.trim() ? [draft.risk.trim()] : [],
       });
       setEditing(false);
-    } catch (err) {
-      setError(err.message || 'Proje zemini kaydedilemedi.');
+    } catch {
+      setError('Proje zemini şu an kaydedilemedi. Biraz sonra yeniden dene.');
     } finally {
       setSaving(false);
     }
