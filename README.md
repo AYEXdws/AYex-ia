@@ -1,16 +1,16 @@
 # AYEX-IA
 
-AYEX-IA, Ahmet Cemal Kurulay için geliştirilen local-first kişisel IA işletim sistemidir.
+AYEX-IA, Ahmet Cemal Kurulay için geliştirilen local-first kişisel IA işletim sistemidir. Chat, ürünün kendisi değil; proje durumu, hafıza, güvenli aksiyon ve repo farkındalığına erişen komut yüzeyidir.
 
-Repo artık reset hazırlığında değil; Günlük Operator v1 yol haritasının aktif geliştirme aşamasındadır.
+Repo, Günlük Operator v1 için **yerel sürüm adayıdır**. Bu ifade yayınlandığı, push edildiği veya tam otonom olduğu anlamına gelmez.
 
 ## Durum
 
 Ürün yönü:
-- public intel urunu degil
-- n8n feed merkezi degil
-- dashboard-first urun degil
-- Ahmet icin personal cognitive core
+- public intel ürünü değil
+- n8n feed merkezi değil
+- dashboard-first ürün değil
+- Ahmet için kişisel bilişsel ve operasyonel çekirdek
 
 Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlük odağı için güvenilir netlik üretmektir.
 
@@ -21,7 +21,7 @@ Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlü
 - Canonical operator truth: `GET /operator/snapshot`
 - State store: SQLite through `backend/src/memory/sqlite_state.py`
 - Primary interaction surfaces: `/chat` and `/action`
-- Self-observation: bounded, read-only repo metadata and proposal previews
+- Self-observation: sınırlandırılmış, güncelliği doğrulanan read-only repo metadata ve proposal-only yönlendirme
 
 Current release line: `v1.0 local operator candidate`.
 
@@ -30,16 +30,16 @@ Current release line: `v1.0 local operator candidate`.
 - Operator truth: `GET /operator/snapshot`
 - Canonical project state: `GET /projects/{id}/state`
 - Proposal-only project updates: `POST /projects/{id}/state-proposals`
-- Normal and NDJSON chat: `POST /chat`, `POST /chat/stream`
-- Reviewed memory lifecycle: approve, reject, apply and undo
-- Approval-bound low-risk actions: proposal, exact approval, execute and undo
-- Repo Intelligence: bounded observation and proposal-only architecture direction
+- Normal ve buffered NDJSON chat: `POST /chat`, `POST /chat/stream`
+- Reviewed memory lifecycle: approve, reject, apply, audit, reconciliation ve undo
+- Approval-bound düşük riskli action: yalnızca `document.create` için proposal, exact approval, execute, reconciliation ve undo
+- Repo Intelligence: dosya/byte/süre bütçeli gözlem, freshness/fingerprint doğrulaması ve proposal-only mimari yön
 
 Chat context precedence is fixed: current message, recent session, active project, approved memory, profile, then optional repo/intel metadata. Project state and approved memory are canonical; old conversation similarity cannot override them.
 
-Repo observation is on demand. Normal login does not scan the repository. Model-assisted Reader/Architect reasoning is optional through `use_model=true`; deterministic bounded metadata is the default and fallback.
+Repo observation istek üzerine çalışır. Normal login repoyu taramaz. Model-assisted Reader/Architect reasoning `use_model=true` ile açıkça istenir; varsayılan ve hata dönüşü deterministik, sınırlandırılmış metadata yoludur. Stale, partial veya doğrulanamayan bir observation üzerinden change proposal üretilmez.
 
-## Bu Repo Simdi Ne Iceriyor
+## Bu Repo Şimdi Ne İçeriyor
 
 Kalan kanonik alanlar:
 - `backend/src`
@@ -90,22 +90,36 @@ Bu reset sonrasinda cekirdek disi sayilan alanlar:
 6. Repo Reader ve Architect proposal katmanı
 7. v1 hardening
 
-All seven v1 steps are implemented on the local integration branch. Release/push is a separate owner decision.
+v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde bulunuyor. İzole local release gate geçmiştir; owner acceptance, secret/history kararı ve push ayrı kararlardır.
 
 ## Safety Boundary
 
-- Memory writes require reviewed state, explicit apply confirmation, audit and undo.
-- Low-risk document creation requires a persisted proposal, session-bound signed approval and separate execute confirmation.
+- Memory writes reviewed state, explicit apply confirmation, audit, reconciliation ve undo ister.
+- Düşük riskli belge oluşturma persisted proposal, session-bound signed approval ve ayrı execute confirmation ister.
 - The legacy generic filesystem write path is fail-closed.
-- Repo Intelligence never returns `.env*`, `.ayex`, raw file contents, private payloads or diffs.
+- Repo Intelligence traversal sırasında sensitive/generated ağaçları budar, symlink ve kök dışı yolları reddeder; `.env*`, `.ayex`, raw file content, private payload veya diff döndürmez.
 - Self-change output is proposal-only; patch apply, commit and push are not exposed.
 
 ## Known Limits
 
-- `/chat/stream` provides immediate status events and streamed transport chunks; provider-native token streaming is not yet implemented.
+- `/chat/stream` status/heartbeat ve buffered NDJSON parçaları üretir; provider-native token streaming değildir.
+- JSONL compatibility kayıtları ile SQLite canonical state tek fiziksel transaction değildir; memory/action reconciliation durumları bu sınırı görünür ve recoverable tutar.
 - Repo sanitization is deterministic allowlist/regex defense, not a complete DLP product.
 - Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
+- Repo observation bütçe nedeniyle bilinçli olarak `partial` olabilir; eski fingerprint kullanan kayıtlar stale kabul edilir.
+- Action execution genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu destekler.
 - Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
+
+## Yerel Release Gate
+
+Gerçek `.env` ve `.ayex` verisine dokunmadan compile, test, build ve whitespace gate çalıştırmak için:
+
+```bash
+./scripts/verify_v1_local.sh --check
+./scripts/verify_v1_local.sh
+```
+
+Script macOS sandbox altında gerçek repo `.env*`/`.ayex` okumalarını ve network erişimini reddeder; model çağrısı, stage, commit veya push yapmaz. Browser acceptance ve gerçek kullanıcı verisiyle owner acceptance bu scriptin dışında, ayrı ve bilinçli adımlardır.
 
 Üç ajanlı geliştirmede State & Trust, Cognition ve Product alanları ayrı worktree/branch sahiplikleriyle yürütülür. Hiçbir ajan kullanıcı onayı olmadan kalıcı memory, patch apply, commit push veya dış sistem mutation'ı yapmaz.
 

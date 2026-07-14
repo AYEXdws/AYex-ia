@@ -2,7 +2,7 @@
 
 Last Updated: 2026-07-14
 Owner: Ahmet / AYEXdws
-Status: V1 local operator candidate
+Status: V1 local operator candidate; not released
 Project Type: Layered cognitive system with physical, personal, and public surfaces
 
 ---
@@ -165,9 +165,9 @@ Sistem, çekirdekten dış halkalara doğru büyütülecek.
 - Canonical operator packet: `GET /operator/snapshot`
 - Session continuity: chat JSONL + SQLite fallback
 - Project, decision, permission and action state: SQLite + audited local metadata
-- Memory lifecycle: candidate review, approve/reject, explicit apply, audit and undo çalışır
-- Safe Actions v1: `document.create` proposal, exact session-bound approval, execute and hash-guarded undo çalışır
-- Self-observation: bounded on-demand repo observation, optional model-assisted Reader/Architect and proposal-only change direction çalışır
+- Memory lifecycle: candidate review, approve/reject, explicit apply, audit, cross-store reconciliation ve undo çalışır
+- Safe Actions v1: yalnızca `document.create` için proposal, exact session-bound approval, execute, reconciliation ve hash-guarded undo çalışır
+- Self-observation: dosya/byte/süre bütçeli, symlink-safe, on-demand repo observation; freshness/fingerprint doğrulaması; optional model-assisted Reader/Architect ve proposal-only change direction çalışır
 
 ### Important Top-Level Folders
 - `backend/src` → API, routes, services, middleware, intel-style logic
@@ -233,8 +233,11 @@ Sistem şu alanlarda rol alabilmeli:
 - active project state güncelliği kullanıcı girdisine bağlıdır; stale state hâlâ yanlış yönlendirme riski taşır
 - session, long memory, project memory ve review queue farklı persistence yollarında
 - compatibility JSONL kaynakları ile canonical SQLite arasında geçiş borcu tamamen bitmedi
-- provider-native token streaming yok; NDJSON taşıma akışı tam cevap sonrası delta parçaları üretir
+- provider-native token streaming yok; NDJSON taşıma status/heartbeat verir ve model cevabını hazır olduktan sonra buffered delta parçalarına böler
 - model-assisted Reader/Architect opsiyoneldir ve deterministic sanitization tam DLP değildir
+- repo observation stale, partial veya doğrulanamayan durumda change proposal fail-closed davranır
+- JSONL compatibility kayıtları ile SQLite canonical state tek transaction değildir; reconciliation durumu ve recovery akışı bu borcu yönetir
+- action yürütme genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu açar
 - self-edit proposal seviyesindedir; patch apply/commit/push bilinçli olarak kapalıdır
 
 ---
@@ -242,9 +245,10 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- v1 local candidate'ı gerçek kullanıcı verisiyle kabul testinden geçirmek
+- başarılı izole local release gate sonucunu browser/owner acceptance ile tamamlamak
+- v1 local candidate'ı gerçek kullanıcı verisiyle owner acceptance testinden geçirmek
 - active project state'i Ahmet'in güncel ana projesiyle doldurmak
-- browser smoke sonuçlarını gerçek runtime üzerinde tekrar doğrulamak
+- desktop/mobile browser smoke sonuçlarını gerçek runtime üzerinde tekrar doğrulamak
 - release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
 
 Near-term priority:
@@ -262,11 +266,11 @@ Later priority:
 
 ## 11. Next Actions
 
-1. Ahmet gerçek runtime üzerinde login, session restore ve aktif proje kabulünü doğrular
+1. Ahmet gerçek runtime üzerinde login, session restore, aktif proje, memory ve action recovery kabulünü doğrular
 2. Secret/history cleanup kararı release öncesi kesinleştirilir
 3. Local integration branch için release commit/push kararı alınır
 4. Goals, routines ve tasks domain'leri proposal-first tasarlanır
-5. Provider streaming ve repo observation cache performans fazına alınır
+5. Provider-native streaming ve repo observation cache ayrı performans fazında ele alınır
 
 ---
 

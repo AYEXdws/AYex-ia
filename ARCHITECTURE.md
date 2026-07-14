@@ -167,7 +167,7 @@ Role:
 - authenticated routing and service connection
 - `/operator/snapshot` üzerinden canonical safe operator packet
 - SQLite project/session/decision/permission state
-- reviewed memory ve approval-bound action boundaries
+- reviewed memory lifecycle, cross-store reconciliation ve approval-bound action boundaries
 - canonical `ProjectState`, `ChatContextPacket`, `MemoryRecord`, `ActionProposal` and `SystemSnapshot` contracts
 - bounded repo observation jobs and proposal-only self-change records
 
@@ -186,9 +186,9 @@ Role:
 - `SystemSnapshot`: health, focus, pending work, repo state, performance and freshness
 - `ProjectState`: purpose, phase, focus, loops, decisions, risks and next actions
 - `ChatContextPacket`: fixed source precedence with canonical project and approved memory
-- `MemoryRecord`: reviewed apply version, audit state and rollback lifecycle
-- `ActionProposal`: bounded intent, exact approval binding, execution and undo state
-- `RepoObservation`: redacted metadata, fingerprint, deterministic/model-assisted reasoning mode
+- `MemoryRecord`: reviewed apply version, audit state, reconciliation status ve rollback lifecycle
+- `ActionProposal`: `document.create` ile sınırlandırılmış intent, exact approval binding, execution, reconciliation ve undo state
+- `RepoObservation`: redacted metadata, scan budget, partial reasons, v2 fingerprint, freshness ve deterministic/model-assisted reasoning mode
 
 ### Compatibility Layer
 Path: `src/ayex_api/server.py`
@@ -231,11 +231,27 @@ Role:
 
 ### Repo Intelligence Flow
 1. User explicitly starts an observation
-2. Scanner excludes `.env*`, `.ayex`, generated and private runtime trees
-3. Deterministic Reader creates bounded metadata summaries
-4. Optional model adapters receive only allowlisted metadata and fail soft
-5. Architect returns proposal-only direction
-6. No diff, patch, apply, commit or push path is exposed
+2. Scanner traversal sırasında `.env*`, `.ayex`, generated/private runtime trees ve symlink yolları budar
+3. Dosya sayısı, dosya başına byte, toplam byte ve süre bütçeleri uygulanır
+4. Deterministic Reader bounded metadata summaries üretir; bütçe kesintileri `partial` olarak işaretlenir
+5. Observation fingerprint güncelliği proposal öncesi ve sonrasında doğrulanır
+6. Optional model adapters yalnızca allowlisted metadata alır ve fail-soft davranır
+7. Architect proposal-only yön döndürür
+8. Stale, partial veya doğrulanamayan observation fail-closed olur; diff, patch, apply, commit veya push yolu açılmaz
+
+### Memory and Action Consistency Flow
+1. JSONL review/approval kayıtları compatibility ve event-history sınırını taşır
+2. SQLite canonical lifecycle, audit, execution ve undo state'ini taşır
+3. Her mutation stable operation/audit kimliği ile hazırlanır
+4. Cross-store adım tamamlanamazsa reconciliation status kalıcı olarak işaretlenir
+5. Retry aynı operation kimliğiyle idempotent recovery yapar veya fail-closed kalır
+6. Bu düzen iki store'u tek transaction yapmaz; aradaki farkı görünür, denetlenebilir ve recoverable kılar
+
+### Chat Transport Truth
+1. `/chat` tam JSON cevap yoludur
+2. `/chat/stream` status ve heartbeat event'lerini erken verebilir
+3. Model cevabı hazır olduktan sonra içerik buffered NDJSON delta parçaları olarak taşınır
+4. Bu transport provider-native token streaming değildir
 
 ### Operator Truth Flow
 1. Project, memory, action and repo sources expose safe metadata
@@ -287,10 +303,25 @@ Disallowed expansion:
 - dokümansız entegrasyon büyütme
 - her fikri çekirdeğe bağlamadan sisteme atma
 - fiziksel cihazı erken aşamada çekirdeğin önüne koyma
+- stale/partial repo observation üzerinden self-change üretme
+- kullanıcı onayı olmadan memory, action, patch, commit veya push mutation'ı
 
 ---
 
-## 9. Core Architectural Truth
+## 9. Release Boundary
+
+V1 local candidate şu sınırlar içinde değerlendirilir:
+- canonical operator ve project state
+- context precedence kullanan chat
+- reviewed ve undo edilebilir memory lifecycle
+- yalnızca `document.create` için approval-bound action lifecycle
+- bounded/fresh repo observation ve proposal-only self-improvement
+
+Release gate; compile, backend/frontend test, frontend production build, `git diff --check`, desktop/mobile browser smoke, gerçek kullanıcı acceptance ve secret/history kararından oluşur. Yerel gate scripti macOS sandbox ile gerçek repo `.env*`/`.ayex` okumalarını ve network erişimini işletim sistemi seviyesinde reddeder.
+
+---
+
+## 10. Core Architectural Truth
 
 AYEX-IA should evolve as:
 - a physical body,
