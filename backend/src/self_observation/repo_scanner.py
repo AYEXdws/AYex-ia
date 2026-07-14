@@ -1039,9 +1039,9 @@ def _git(project_root: Path, args: list[str]) -> str:
 
 def _is_excluded(path: Path) -> bool:
     parts = set(path.parts)
-    if parts & EXCLUDED_DIRS:
+    if parts & (EXCLUDED_DIRS | RUNTIME_DIRS):
         return True
-    if path.name in SECRET_FILE_NAMES:
+    if path.name in SECRET_FILE_NAMES or path.name.startswith(".env."):
         return True
     return False
 

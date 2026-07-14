@@ -22,6 +22,9 @@ from backend.src.self_observation.repo_scanner import (
 
 def test_repo_scanner_excludes_secret_values_and_classifies_central_files(tmp_path):
     (tmp_path / ".env").write_text("OPENAI_API_KEY=real-looking-secret-value\n", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("AYEX_PASS=another-sensitive-value\n", encoding="utf-8")
+    (tmp_path / ".ayex").mkdir()
+    (tmp_path / ".ayex" / "private-session.json").write_text('{"private":"runtime"}', encoding="utf-8")
     (tmp_path / "backend" / "src" / "routes").mkdir(parents=True)
     (tmp_path / "frontend" / "src" / "components").mkdir(parents=True)
     (tmp_path / "backend" / "src" / "index.py").write_text("from fastapi import FastAPI\n", encoding="utf-8")
@@ -41,6 +44,8 @@ def test_repo_scanner_excludes_secret_values_and_classifies_central_files(tmp_pa
     assert repo["ok"] is True
     assert repo["read_only"] is True
     assert "real-looking-secret-value" not in rendered
+    assert "another-sensitive-value" not in rendered
+    assert "private-session.json" not in rendered
     assert ".env exists but is not read" in repo["risk_flags"]
     assert any(item["path"] == "backend/src/index.py" for item in repo["central_files"])
 
