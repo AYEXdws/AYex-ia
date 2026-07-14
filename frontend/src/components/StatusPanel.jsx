@@ -235,21 +235,6 @@ export default function StatusPanel({
         <PersonalDomainsPanel personalDomains={personalDomains} />
       </Panel>
 
-      <Panel title="SELF OBSERVATION">
-        <SelfObservationPanel
-          selfRepoMap={selfRepoMap}
-          selfSystemUnderstanding={selfSystemUnderstanding}
-          selfImprovementPlan={selfImprovementPlan}
-          selfReaderSummaries={selfReaderSummaries}
-          selfArchitectReview={selfArchitectReview}
-          selfEditProposals={selfEditProposals}
-          selfVerifiedApplyLoop={selfVerifiedApplyLoop}
-          selfLearningCandidates={selfLearningCandidates}
-          selfNextFivePhases={selfNextFivePhases}
-          selfProposalPreview={selfProposalPreview}
-        />
-      </Panel>
-
       <Panel title="VOICE / PHYSICAL">
         <VoiceStatusPanel voiceStatus={voiceStatus} />
       </Panel>

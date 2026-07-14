@@ -339,16 +339,6 @@ export default function SystemPage() {
       domainData,
       voiceData,
       publicPreviewData,
-      repoMapData,
-      systemUnderstandingData,
-      improvementPlanData,
-      readerSummariesData,
-      architectReviewData,
-      selfEditProposalsData,
-      verifiedApplyLoopData,
-      learningCandidatesData,
-      nextFivePhasesData,
-      proposalPreviewData,
       grantData,
       intelData,
     ] = (await Promise.allSettled([
@@ -356,16 +346,6 @@ export default function SystemPage() {
       api.get('/self/domains'),
       api.get('/voice/status'),
       api.get('/public/insights/preview'),
-      api.get('/self/repo-map'),
-      api.get('/self/system-understanding'),
-      api.get('/self/improvement-plan'),
-      api.get('/self/reader-summaries'),
-      api.get('/self/architect-review'),
-      api.get('/self/self-edit-proposals'),
-      api.get('/self/verified-apply-loop'),
-      api.get('/self/learning-candidates'),
-      api.get('/self/next-five-phases'),
-      api.get('/self/proposal-preview'),
       api.get('/actions/grants'),
       api.get('/intel')
     ])).map(settledValue);
@@ -374,16 +354,6 @@ export default function SystemPage() {
     setPersonalDomains(domainData || null);
     setVoiceStatus(voiceData || null);
     setPublicInsightPreview(publicPreviewData || null);
-    setSelfRepoMap(repoMapData || null);
-    setSelfSystemUnderstanding(systemUnderstandingData || null);
-    setSelfImprovementPlan(improvementPlanData || null);
-    setSelfReaderSummaries(readerSummariesData || null);
-    setSelfArchitectReview(architectReviewData || null);
-    setSelfEditProposals(selfEditProposalsData || null);
-    setSelfVerifiedApplyLoop(verifiedApplyLoopData || null);
-    setSelfLearningCandidates(learningCandidatesData || null);
-    setSelfNextFivePhases(nextFivePhasesData || null);
-    setSelfProposalPreview(proposalPreviewData || null);
     setGrants(Array.isArray(grantData?.grants) ? grantData.grants : []);
     setIntelBrief(intelData || null);
   }, [api, token]);
