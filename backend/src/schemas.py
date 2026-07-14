@@ -562,6 +562,58 @@ class OperatorTodayResponse(BaseModel):
     recommended_sequence: list[str] = Field(default_factory=list)
 
 
+class SystemSnapshotHealthResponse(BaseModel):
+    label: str = "Bilinmiyor"
+    reason: str = ""
+    risk_level: str = "unknown"
+    verdict: str = "unknown"
+
+
+class SystemSnapshotFocusResponse(BaseModel):
+    active_project_id: str = ""
+    active_project_name: str = ""
+    project_status: str = "unknown"
+    current_phase: str = ""
+    today_focus: str = ""
+    top_risk: str = ""
+    next_step: str = ""
+    project_summary: str = ""
+
+
+class SystemSnapshotPendingResponse(BaseModel):
+    memory: int = 0
+    approvals: int = 0
+    patch_proposals: int = 0
+    audit_events: int = 0
+    patch_apply_events: int = 0
+    patch_recovery_events: int = 0
+
+
+class SystemSnapshotRepoResponse(BaseModel):
+    branch: str = ""
+    changed_entries: int = 0
+    working_tree_state: str = "unknown"
+
+
+class SystemSnapshotFreshnessResponse(BaseModel):
+    generated_at: str = ""
+    project_updated_at: str = ""
+    project_age_days: int | None = None
+    stale_sources: list[str] = Field(default_factory=list)
+    degraded_sources: list[str] = Field(default_factory=list)
+
+
+class SystemSnapshotResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    version: str = "v0.3"
+    health: SystemSnapshotHealthResponse = Field(default_factory=SystemSnapshotHealthResponse)
+    focus: SystemSnapshotFocusResponse = Field(default_factory=SystemSnapshotFocusResponse)
+    pending: SystemSnapshotPendingResponse = Field(default_factory=SystemSnapshotPendingResponse)
+    repo: SystemSnapshotRepoResponse = Field(default_factory=SystemSnapshotRepoResponse)
+    freshness: SystemSnapshotFreshnessResponse = Field(default_factory=SystemSnapshotFreshnessResponse)
+
+
 class MemoryReviewItemResponse(BaseModel):
     id: str
     status: str = "unknown"
