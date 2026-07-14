@@ -211,6 +211,11 @@ class SQLiteStateStore:
                         source TEXT DEFAULT 'user',
                         created_at TEXT NOT NULL,
                         reviewed_at TEXT DEFAULT '',
+                        before_state_json TEXT NOT NULL DEFAULT '',
+                        before_state_hash TEXT NOT NULL DEFAULT '',
+                        applied_version INTEGER NOT NULL DEFAULT 0,
+                        undone_at TEXT DEFAULT '',
+                        undo_reason TEXT DEFAULT '',
                         FOREIGN KEY(project_id) REFERENCES projects(id)
                     );
                     CREATE INDEX IF NOT EXISTS idx_project_state_proposals_project
@@ -327,6 +332,7 @@ class SQLiteStateStore:
                     """
                 )
                 self._migrate_project_state_v1(conn)
+                self._migrate_project_state_undo_v1(conn)
                 self._migrate_memory_reconciliation_v1(conn)
                 self._migrate_low_risk_action_reconciliation_v1(conn)
                 conn.execute(
@@ -1746,7 +1752,16 @@ class SQLiteStateStore:
         return {
             "project_id": project_id,
             "canonical_version": int(state["version"] or 1),
-            "proposals": [self._project_state_proposal_row_to_dict(row) for row in rows],
+            "proposals": [
+                {
+                    **self._project_state_proposal_row_to_dict(row),
+                    "undo_available": self._project_state_proposal_undo_available(
+                        row,
+                        canonical_version=int(state["version"] or 1),
+                    ),
+                }
+                for row in rows
+            ],
         }
 
     def apply_project_state_proposal(
@@ -1789,6 +1804,7 @@ class SQLiteStateStore:
                     raise ProjectStateProposalError("project_state_proposal_empty")
                 if _project_state_has_sensitive_value(proposal):
                     raise ProjectStateProposalError("project_state_proposal_sensitive")
+                before_snapshot = self._project_state_undo_snapshot(before)
 
                 after = dict(before)
                 for field in PROJECT_STATE_TEXT_FIELDS:
@@ -1823,10 +1839,18 @@ class SQLiteStateStore:
                 proposal_update = conn.execute(
                     """
                     UPDATE project_state_proposals
-                    SET status = 'applied', reviewed_at = ?
+                    SET status = 'applied', reviewed_at = ?, before_state_json = ?,
+                        before_state_hash = ?, applied_version = ?, undone_at = '', undo_reason = ''
                     WHERE id = ? AND project_id = ? AND status = 'pending_review'
                     """,
-                    (now, proposal_id, project_id),
+                    (
+                        now,
+                        _json_dump(before_snapshot),
+                        self._state_hash(before_snapshot),
+                        current_version + 1,
+                        proposal_id,
+                        project_id,
+                    ),
                 )
                 if project_update.rowcount != 1 or proposal_update.rowcount != 1:
                     raise ProjectStateProposalError("project_state_proposal_apply_conflict")
@@ -1863,6 +1887,145 @@ class SQLiteStateStore:
             "reviewed_at": now,
             "state": {
                 **after,
+                "project_name": str(project_row["name"]),
+                "status": str(project_row["status"]),
+            },
+        }
+
+    def undo_project_state_proposal(
+        self,
+        *,
+        project_id: str,
+        proposal_id: str,
+        expected_version: int,
+        reason: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        normalized_reason = " ".join(str(reason or "").split())
+        if len(normalized_reason) < 3 or len(normalized_reason) > 500:
+            raise ProjectStateProposalError("project_state_proposal_undo_reason_invalid")
+        if _project_state_has_sensitive_value(normalized_reason):
+            raise ProjectStateProposalError("project_state_proposal_undo_reason_sensitive")
+
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM project_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row or str(proposal_row["project_id"]) != project_id:
+                    raise ProjectStateProposalError("project_state_proposal_not_found")
+
+                proposal_status = str(proposal_row["status"] or "")
+                if proposal_status == "undone":
+                    raise ProjectStateProposalError("project_state_proposal_already_undone")
+                if proposal_status != "applied":
+                    raise ProjectStateProposalError("project_state_proposal_not_applied")
+
+                project_row = conn.execute(
+                    "SELECT id, name, status FROM projects WHERE id = ?",
+                    (project_id,),
+                ).fetchone()
+                before = self._get_project_state_conn(conn, project_id)
+                if not project_row or not before:
+                    raise ProjectStateProposalError("project_state_not_found")
+
+                current_version = int(before["version"] or 1)
+                if int(expected_version) != current_version:
+                    raise ProjectStateProposalError("project_state_version_conflict")
+
+                applied_version = int(proposal_row["applied_version"] or 0)
+                snapshot_hash = str(proposal_row["before_state_hash"] or "").strip()
+                if (
+                    applied_version < 2
+                    or not str(proposal_row["before_state_json"] or "").strip()
+                    or not snapshot_hash
+                ):
+                    raise ProjectStateProposalError("project_state_proposal_undo_unavailable")
+                if current_version != applied_version:
+                    raise ProjectStateProposalError("project_state_proposal_undo_stale")
+
+                restored = self._load_project_state_undo_snapshot(
+                    proposal_row["before_state_json"],
+                    project_id=project_id,
+                    applied_version=applied_version,
+                )
+                if self._state_hash(restored) != snapshot_hash:
+                    raise ProjectStateProposalError("project_state_proposal_snapshot_integrity")
+                proposal = dict(_json_load(proposal_row["proposal_json"], {}))
+                changed_fields = sorted(field for field in PROJECT_STATE_FIELDS if field in proposal)
+                restored.update(
+                    {
+                        "last_reviewed_at": now,
+                        "version": current_version + 1,
+                        "updated_at": now,
+                    }
+                )
+
+                self._upsert_project_state(conn, restored)
+                project_update = conn.execute(
+                    """
+                    UPDATE projects
+                    SET goal = ?, current_focus = ?, next_actions_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        restored["purpose"],
+                        restored["current_focus"],
+                        _json_dump(restored["next_actions"]),
+                        now,
+                        project_id,
+                    ),
+                )
+                proposal_update = conn.execute(
+                    """
+                    UPDATE project_state_proposals
+                    SET status = 'undone', undone_at = ?, undo_reason = ?
+                    WHERE id = ? AND project_id = ? AND status = 'applied' AND applied_version = ?
+                    """,
+                    (now, normalized_reason, proposal_id, project_id, current_version),
+                )
+                if project_update.rowcount != 1 or proposal_update.rowcount != 1:
+                    raise ProjectStateProposalError("project_state_proposal_undo_conflict")
+
+                self._append_project_state_audit(
+                    conn,
+                    project_id=project_id,
+                    event_type="project_state_proposal_undone",
+                    before=before,
+                    after=restored,
+                    summary="Applied project state proposal was undone through explicit review.",
+                    actor=actor,
+                    metadata={
+                        "proposal_id": proposal_id,
+                        "changed_fields": changed_fields,
+                        "applied_version": applied_version,
+                        "previous_version": current_version,
+                        "version": current_version + 1,
+                        "reason_recorded": True,
+                    },
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+        return {
+            "id": proposal_id,
+            "project_id": project_id,
+            "status": "undone",
+            "changed_fields": changed_fields,
+            "previous_version": current_version,
+            "version": current_version + 1,
+            "reviewed_at": str(proposal_row["reviewed_at"] or ""),
+            "undone_at": now,
+            "state": {
+                **restored,
                 "project_name": str(project_row["name"]),
                 "status": str(project_row["status"]),
             },
@@ -1960,6 +2123,28 @@ class SQLiteStateStore:
             (migration_version, _utc_now()),
         )
 
+    def _migrate_project_state_undo_v1(self, conn: sqlite3.Connection) -> None:
+        columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(project_state_proposals)").fetchall()
+        }
+        additions = {
+            "before_state_json": "TEXT NOT NULL DEFAULT ''",
+            "before_state_hash": "TEXT NOT NULL DEFAULT ''",
+            "applied_version": "INTEGER NOT NULL DEFAULT 0",
+            "undone_at": "TEXT DEFAULT ''",
+            "undo_reason": "TEXT DEFAULT ''",
+        }
+        for name, declaration in additions.items():
+            if name not in columns:
+                conn.execute(
+                    f"ALTER TABLE project_state_proposals ADD COLUMN {name} {declaration}"
+                )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+            ("0007_project_state_undo_v1", _utc_now()),
+        )
+
     def _migrate_memory_reconciliation_v1(self, conn: sqlite3.Connection) -> None:
         columns = {
             str(row["name"])
@@ -2012,6 +2197,88 @@ class SQLiteStateStore:
             "version": 1,
             "created_at": created_at,
             "updated_at": updated_at,
+        }
+
+    def _project_state_undo_snapshot(self, state: dict[str, Any]) -> dict[str, Any]:
+        snapshot = {
+            "project_id": str(state.get("project_id") or ""),
+            **{
+                field: str(state.get(field) or "").strip()
+                for field in PROJECT_STATE_TEXT_FIELDS
+            },
+            **{
+                field: self._string_list(state.get(field))
+                for field in PROJECT_STATE_LIST_FIELDS
+            },
+            "last_reviewed_at": str(state.get("last_reviewed_at") or ""),
+            "version": max(1, int(state.get("version") or 1)),
+            "created_at": str(state.get("created_at") or ""),
+            "updated_at": str(state.get("updated_at") or ""),
+        }
+        if not snapshot["project_id"] or not snapshot["created_at"] or not snapshot["updated_at"]:
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if _project_state_has_sensitive_value(snapshot):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_sensitive")
+        return snapshot
+
+    def _load_project_state_undo_snapshot(
+        self,
+        raw: object,
+        *,
+        project_id: str,
+        applied_version: int,
+    ) -> dict[str, Any]:
+        try:
+            snapshot = json.loads(str(raw or ""))
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid") from exc
+        if not isinstance(snapshot, dict):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if _project_state_has_sensitive_value(snapshot):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_sensitive")
+
+        required = {
+            "project_id",
+            *PROJECT_STATE_FIELDS,
+            "last_reviewed_at",
+            "version",
+            "created_at",
+            "updated_at",
+        }
+        if not required.issubset(snapshot):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if str(snapshot.get("project_id") or "") != project_id:
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        try:
+            snapshot_version = int(snapshot.get("version") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid") from exc
+        if snapshot_version != applied_version - 1:
+            raise ProjectStateProposalError("project_state_proposal_snapshot_version_conflict")
+        if any(not isinstance(snapshot.get(field), str) for field in PROJECT_STATE_TEXT_FIELDS):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if any(not isinstance(snapshot.get(field), list) for field in PROJECT_STATE_LIST_FIELDS):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if any(
+            not isinstance(item, str)
+            for field in PROJECT_STATE_LIST_FIELDS
+            for item in snapshot[field]
+        ):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+        if any(
+            not isinstance(snapshot.get(field), str)
+            for field in ("last_reviewed_at", "created_at", "updated_at")
+        ):
+            raise ProjectStateProposalError("project_state_proposal_snapshot_invalid")
+
+        return {
+            "project_id": project_id,
+            **{field: str(snapshot[field]).strip() for field in PROJECT_STATE_TEXT_FIELDS},
+            **{field: self._string_list(snapshot[field]) for field in PROJECT_STATE_LIST_FIELDS},
+            "last_reviewed_at": str(snapshot["last_reviewed_at"]),
+            "version": snapshot_version,
+            "created_at": str(snapshot["created_at"]),
+            "updated_at": str(snapshot["updated_at"]),
         }
 
     def _insert_project_state(self, conn: sqlite3.Connection, state: dict[str, Any]) -> None:
@@ -2530,7 +2797,31 @@ class SQLiteStateStore:
             "source": row["source"],
             "created_at": row["created_at"],
             "reviewed_at": row["reviewed_at"],
+            "applied_version": int(row["applied_version"] or 0),
+            "undone_at": str(row["undone_at"] or ""),
         }
+
+    def _project_state_proposal_undo_available(
+        self,
+        row: sqlite3.Row,
+        *,
+        canonical_version: int,
+    ) -> bool:
+        if str(row["status"] or "") != "applied":
+            return False
+        applied_version = int(row["applied_version"] or 0)
+        snapshot_hash = str(row["before_state_hash"] or "").strip()
+        if applied_version < 2 or applied_version != canonical_version or not snapshot_hash:
+            return False
+        try:
+            snapshot = self._load_project_state_undo_snapshot(
+                row["before_state_json"],
+                project_id=str(row["project_id"]),
+                applied_version=applied_version,
+            )
+        except ProjectStateProposalError:
+            return False
+        return self._state_hash(snapshot) == snapshot_hash
 
     def _memory_record_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

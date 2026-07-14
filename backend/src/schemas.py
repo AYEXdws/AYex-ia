@@ -224,13 +224,16 @@ class ProjectStateProposalChanges(BaseModel):
 class ProjectStateProposalListItemResponse(BaseModel):
     id: str
     project_id: str
-    status: Literal["pending_review", "applied", "rejected"]
+    status: Literal["pending_review", "applied", "rejected", "undone"]
     changed_fields: list[str] = Field(default_factory=list)
     changes: ProjectStateProposalChanges
     reason: str = ""
     source: str = ""
     created_at: str
     reviewed_at: str = ""
+    applied_version: Optional[int] = None
+    undo_available: bool = False
+    undone_at: str = ""
 
 
 class ProjectStateProposalListResponse(BaseModel):
@@ -250,15 +253,22 @@ class ProjectStateProposalRejectRequest(BaseModel):
     confirm: Literal[True]
 
 
+class ProjectStateProposalUndoRequest(BaseModel):
+    confirm: Literal[True]
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class ProjectStateProposalDecisionResponse(BaseModel):
     ok: bool = True
     id: str
     project_id: str
-    status: Literal["applied", "rejected"]
+    status: Literal["applied", "rejected", "undone"]
     changed_fields: list[str] = Field(default_factory=list)
     previous_version: Optional[int] = None
     version: int
     reviewed_at: str
+    undone_at: Optional[str] = None
     canonical_state: Optional[ProjectStateResponse] = None
 
 

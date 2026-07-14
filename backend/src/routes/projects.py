@@ -19,6 +19,7 @@ from backend.src.schemas import (
     ProjectStateProposalRequest,
     ProjectStateProposalRejectRequest,
     ProjectStateProposalResponse,
+    ProjectStateProposalUndoRequest,
     ProjectStateResponse,
     ProjectUpdateRequest,
 )
@@ -177,6 +178,44 @@ def apply_project_state_proposal(
 
 
 @router.post(
+    "/projects/{project_id}/state-proposals/{proposal_id}/undo",
+    response_model=ProjectStateProposalDecisionResponse,
+    response_model_exclude_none=True,
+)
+def undo_project_state_proposal(
+    project_id: str,
+    proposal_id: str,
+    payload: ProjectStateProposalUndoRequest,
+    services: BackendServices = Depends(get_services),
+) -> ProjectStateProposalDecisionResponse:
+    reason = " ".join(payload.reason.split())
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="Undo reason must contain at least 3 characters")
+    _validate_undo_reason(reason)
+    try:
+        row = services.projects.undo_state_proposal(
+            project_id,
+            proposal_id,
+            expected_version=payload.expected_version,
+            reason=reason,
+            actor="user",
+        )
+    except ProjectStateProposalError as exc:
+        _raise_proposal_error(exc)
+    return ProjectStateProposalDecisionResponse(
+        id=_safe_state_text(row["id"], limit=160),
+        project_id=_safe_state_text(row["project_id"], limit=160),
+        status="undone",
+        changed_fields=_safe_changed_fields(row.get("changed_fields")),
+        previous_version=max(1, int(row["previous_version"])),
+        version=max(1, int(row["version"])),
+        reviewed_at=str(row["reviewed_at"]),
+        undone_at=str(row["undone_at"]),
+        canonical_state=_project_state_response(row["state"]),
+    )
+
+
+@router.post(
     "/projects/{project_id}/state-proposals/{proposal_id}/reject",
     response_model=ProjectStateProposalDecisionResponse,
     response_model_exclude_none=True,
@@ -224,7 +263,7 @@ def _project_state_response(row: dict[str, object]) -> ProjectStateResponse:
 
 def _safe_proposal_item(row: dict[str, object]) -> ProjectStateProposalListItemResponse | None:
     status = str(row.get("status") or "")
-    if status not in {"pending_review", "applied", "rejected"}:
+    if status not in {"pending_review", "applied", "rejected", "undone"}:
         return None
     proposal = dict(row.get("proposal") or {})
     changed_fields = _safe_changed_fields(proposal)
@@ -246,6 +285,13 @@ def _safe_proposal_item(row: dict[str, object]) -> ProjectStateProposalListItemR
         source=_safe_state_text(row.get("source"), limit=80),
         created_at=_safe_state_text(row.get("created_at"), limit=80),
         reviewed_at=_safe_state_text(row.get("reviewed_at"), limit=80),
+        applied_version=(
+            max(1, int(row.get("applied_version") or 1))
+            if int(row.get("applied_version") or 0) > 0
+            else None
+        ),
+        undo_available=bool(row.get("undo_available")),
+        undone_at=_safe_state_text(row.get("undone_at"), limit=80),
     )
 
 
@@ -262,16 +308,37 @@ def _safe_changed_fields(value: object) -> list[str]:
 def _raise_proposal_error(error: ProjectStateProposalError) -> None:
     if error.code in {"project_state_proposal_not_found", "project_state_not_found"}:
         raise HTTPException(status_code=404, detail="Project state proposal not found") from error
+    if error.code in {
+        "project_state_proposal_undo_reason_invalid",
+        "project_state_proposal_undo_reason_sensitive",
+    }:
+        raise HTTPException(status_code=422, detail="Undo reason is invalid or sensitive-looking") from error
     details = {
         "project_state_version_conflict": "Canonical project state version changed; reload before applying",
         "project_state_proposal_not_pending": "Project state proposal is no longer pending review",
         "project_state_proposal_empty": "Project state proposal has no applicable fields",
         "project_state_proposal_sensitive": "Project state proposal contains sensitive-looking values",
+        "project_state_proposal_snapshot_sensitive": "Project state undo snapshot contains sensitive-looking values",
+        "project_state_proposal_snapshot_invalid": "Project state undo snapshot is invalid",
+        "project_state_proposal_snapshot_integrity": "Project state undo snapshot integrity check failed",
+        "project_state_proposal_snapshot_version_conflict": "Project state undo snapshot is not bound to the applied version",
+        "project_state_proposal_undo_unavailable": "This applied legacy proposal has no safe undo snapshot",
+        "project_state_proposal_undo_stale": "Canonical project state changed after this proposal was applied",
+        "project_state_proposal_already_undone": "Project state proposal has already been undone",
+        "project_state_proposal_not_applied": "Only an applied project state proposal can be undone",
+        "project_state_proposal_undo_conflict": "Project state proposal undo could not be committed atomically",
     }
     raise HTTPException(
         status_code=409,
         detail=details.get(error.code, "Project state proposal review conflict"),
     ) from error
+
+
+def _validate_undo_reason(reason: str) -> None:
+    if SENSITIVE_VALUE_RE.search(reason):
+        raise HTTPException(status_code=422, detail="Sensitive-looking values are not accepted in undo reasons")
+    if ABSOLUTE_PATH_RE.search(reason) or PRIVATE_DATA_RE.search(reason):
+        raise HTTPException(status_code=422, detail="Private local references are not accepted in undo reasons")
 
 
 def _validate_state_proposal(payload: dict[str, object]) -> None:

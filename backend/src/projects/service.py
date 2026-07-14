@@ -83,5 +83,22 @@ class ProjectService:
             actor=actor,
         )
 
+    def undo_state_proposal(
+        self,
+        project_id: str,
+        proposal_id: str,
+        *,
+        expected_version: int,
+        reason: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        return self.state_store.undo_project_state_proposal(
+            project_id=project_id,
+            proposal_id=proposal_id,
+            expected_version=expected_version,
+            reason=reason,
+            actor=actor,
+        )
+
 
 __all__ = ["ProjectService", "ProjectStateProposalError"]
