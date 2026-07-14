@@ -76,9 +76,9 @@ def _sequence(*, changed_entries: int, memory_pending: int, approvals: int, patc
     if changed_entries > 0:
         steps.append("Once repo durumunu temiz commit gruplariyla sabitle.")
     if approvals or patches:
-        steps.append("Action Review kayitlarini incele; execute/apply islerini ayri karara birak.")
+        steps.append("Action Review kayitlarini incele; yan etkili execution islerini ayri karara birak.")
     if memory_pending:
-        steps.append("Memory Review adaylarini approve/reject seviyesinde temizle.")
+        steps.append("Memory Review adaylarini sadece tip, confidence ve redacted summary seviyesinde incele.")
     if next_step:
         steps.append(next_step)
     if not steps:

@@ -250,6 +250,36 @@ class SQLiteStateStore:
                 conn.close()
         return [self._session_row_to_dict(row) for row in rows]
 
+    def list_session_memory_summaries(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT
+                        session_id,
+                        MIN(created_at) AS created_at,
+                        MAX(created_at) AS updated_at,
+                        COUNT(*) AS message_count
+                    FROM session_memory
+                    GROUP BY session_id
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (max(1, min(200, int(limit or 30))),),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [
+            {
+                "session_id": row["session_id"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "message_count": int(row["message_count"] or 0),
+            }
+            for row in rows
+        ]
+
     def write_long_term_memory(
         self,
         *,

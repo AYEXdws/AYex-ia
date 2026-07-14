@@ -275,12 +275,25 @@ def build_response_policy(
     profile_data = dict(profile_data or {})
     intel_context = dict(intel_context or {})
     low = _normalize(text)
+    conversation_repair = _is_conversation_repair_query(low)
     parts = [
-        "Yanit kurali: once sonucu soyle, sonra kisa gerekce ver.",
-        "Gereksiz gevezelik yapma. Bos dengecilik kurma. Ahmet'in anlayacagi net Turkce kullan.",
+        "Yanit kurali: insani konus. Ahmet'in son mesajina dogrudan cevap ver; once onu duydugunu goster, sonra net yon ver.",
+        "Asistan gibi rol yapma. 'Memnuniyet duyarim', 'size yardimci olabilirim', 'elbette' gibi steril kaliplar kullanma.",
+        "Ic sistem jargonu, trace, kaynak durumu, skor, mode, endpoint, metadata veya hafiza teknigi anlatma; kullanici sormadikca bunlari sakla.",
         "Teknik jargon varsa sadeleştir; 'ne oldu, neden onemli, Ahmet icin sonucu ne' mantigi ile acikla.",
-        "Yanitin omurgasi kararli olsun. Ozellikle analiz ve secim sorularinda belirsiz gevezelik yapma.",
     ]
+
+    if conversation_repair:
+        parts.extend(
+            [
+                "Bu bir conversation repair mesaji. Kullanici cevaptan tatmin olmuyor veya kafasi karisik.",
+                "Savunmaya gecme, rapor yazma, plan sisme. Once sorunu kabul et: cevaplar yapay geliyorsa bu urun problemidir.",
+                "Cevap yapisi: 1) Kisa ve samimi kabul, 2) sorunun net teshisi, 3) hemen uygulanacak tek duzeltme veya iki net secenek.",
+                "Bu modda baslik, uzun madde listesi, motivasyon konusmasi ve teknik mimari dokumu kullanma.",
+            ]
+        )
+    else:
+        parts.append("Yanitin omurgasi kararli olsun. Ozellikle analiz ve secim sorularinda belirsiz gevezelik yapma.")
 
     if response_mode == "inventory":
         parts.append(
@@ -500,6 +513,8 @@ def classify_message_v0(text: str) -> MessageUnderstanding:
 
 def detect_response_mode(text: str, *, intent_category: str, response_style: str) -> str:
     low = _normalize(text)
+    if _is_conversation_repair_query(low):
+        return "conversation_repair"
     if _is_live_inventory_query(low):
         return "inventory"
     if is_market_decision_query(low):
@@ -511,6 +526,31 @@ def detect_response_mode(text: str, *, intent_category: str, response_style: str
     if response_style == "brief":
         return "brief"
     return "normal"
+
+
+def _is_conversation_repair_query(text: str) -> bool:
+    dissatisfaction = _hits(
+        text,
+        (
+            "tatmin etmiyor",
+            "tatmin edici degil",
+            "yapay geliyor",
+            "robot gibi",
+            "bos sohbet",
+            "cevaplari iyi degil",
+            "cevaplar iyi degil",
+            "hicbir seyi tatmin etmiyor",
+            "hicbir şeyi tatmin etmiyor",
+            "kafam karisiyor",
+            "kafam karışıyor",
+            "karmasiklik",
+            "karmaşıklık",
+            "anlamiyorum",
+            "anlamıyorum",
+        ),
+    )
+    product_scope = _hits(text, ("ia", "ayex", "chat", "cevap", "cevaplar", "sistem", "proje"))
+    return bool(dissatisfaction and product_scope)
 
 
 def _normalize(text: str) -> str:
@@ -572,10 +612,25 @@ def _memory_preview(memory_context: str, long_memory_text: str) -> tuple[str, ..
             clean = line.strip().lstrip("-").strip()
             if not clean:
                 continue
-            rows.append(clean[:140])
+            redacted = _redacted_memory_preview_line(clean)
+            if redacted:
+                rows.append(redacted[:140])
             if len(rows) >= 3:
                 return tuple(rows)
     return tuple(rows)
+
+
+def _redacted_memory_preview_line(clean: str) -> str:
+    lowered = clean.lower()
+    if "profil memory" in lowered or "profile memory" in lowered:
+        return "Profil hafızası kullanıldı (redacted)."
+    if "conversation memory" in lowered:
+        return "Konuşma hafızası kullanıldı (redacted)."
+    if "event memory" in lowered:
+        return "Event hafızası kullanıldı (redacted)."
+    if any(marker in clean for marker in ("{", "}", "[", "]", "token", "secret", "password", "/Users/")):
+        return "Hafıza sinyali kullanıldı (redacted)."
+    return clean
 
 
 def _intel_preview(intel_context: dict[str, Any]) -> tuple[str, ...]:

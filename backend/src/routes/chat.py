@@ -429,12 +429,29 @@ def _is_cockpit_status_query(text: str) -> bool:
         "bekleyen ne var",
         "bekleyenler ne",
         "hangi isler bekliyor",
+        "bugun nasil ilerleyelim",
+        "bugun ne yapmaliyiz",
+        "bugunku odagim ne",
+        "bugunku ana odagim ne",
+        "once hangi risk",
+        "en dogru hamle ne",
+        "sıradaki en doğru hamle ne",
+        "siradaki en dogru hamle ne",
+        "nasil ilerlemeliyiz",
+        "nasil ilerleyelim",
+        "neye odaklanmaliyim",
+        "neye odaklanalim",
+        "operator ne oneriyor",
+        "ayex ia nasil ilerlemeli",
     )
     if any(marker in normalized for marker in markers):
         return True
-    has_status_word = any(word in normalized.split() for word in ("durum", "durumu", "neredeyiz", "bekleyen", "bekleyenler"))
+    tokens = set(normalized.split())
+    has_status_word = any(word in tokens for word in ("durum", "durumu", "neredeyiz", "bekleyen", "bekleyenler"))
     has_system_scope = any(scope in normalized for scope in ("ayex", "sistem", "proje", "project", "cockpit", "operator"))
-    return has_status_word and has_system_scope
+    has_operator_question = bool(tokens & {"bugun", "bugunku", "once", "siradaki", "sonraki", "hamle", "odak", "risk"})
+    has_direction_word = bool(tokens & {"ilerleyelim", "ilerlemeliyiz", "yapmaliyiz", "yapalim", "netlestirelim", "oneriyor"})
+    return (has_status_word and has_system_scope) or (has_operator_question and has_direction_word)
 
 
 def _is_self_observation_query(text: str) -> bool:
@@ -445,7 +462,18 @@ def _is_self_observation_query(text: str) -> bool:
         "kendini nasil goruyor",
         "kendini nasil goruyorsun",
         "kendi dosyalarini oku",
+        "kendi dosyalarini gorebiliyor",
+        "kendi dosyalarini gorebiliyor musun",
+        "kendi sistem dosyalarini",
+        "kendi sistem dosyalarini gorebiliyor",
+        "kendi sistem dosyalarini gorebiliyor musun",
+        "sistem dosyalarini gorebiliyor",
+        "sistem dosyalarini gorebiliyor musun",
+        "proje dosyalarini gorebiliyor",
+        "proje dosyalarini gorebiliyor musun",
         "dosyalarini oku",
+        "dosyalarini gorebiliyor musun",
+        "dosyalarini gorebiliyor",
         "repo durumun ne",
         "repo durumu ne",
         "dosya haritan ne",
@@ -466,10 +494,13 @@ def _is_self_observation_query(text: str) -> bool:
     if any(marker in normalized for marker in markers):
         return True
     tokens = set(normalized.split())
-    has_self_scope = bool(tokens & {"kendini", "kendi", "repo", "dosya", "dosyalar", "dosyalarini", "self"})
-    has_observation = bool(tokens & {"oku", "okuyabilsin", "gor", "goruyor", "goruyorsun", "harita", "merkezi", "gelistir"})
+    has_self_scope = bool(tokens & {"kendini", "kendi", "repo", "dosya", "dosyalar", "dosyalarini", "sistem", "proje", "self"})
+    has_observation = bool(tokens & {"oku", "okuyabilsin", "gor", "gorebiliyor", "gorebiliyorsun", "goruyor", "goruyorsun", "harita", "merkezi", "gelistir"})
     has_ayex = "ayex" in tokens or "ayexia" in normalized or "ayex ia" in normalized
-    return has_ayex and has_self_scope and has_observation
+    if has_ayex and has_self_scope and has_observation:
+        return True
+    asks_about_system_files = "sistem" in tokens and bool(tokens & {"dosya", "dosyalar", "dosyalarini"}) and has_observation
+    return bool(asks_about_system_files and bool(tokens & {"kendi", "sen", "senin"}))
 
 
 def _safe_text(value: Any, fallback: str = "") -> str:
@@ -482,6 +513,82 @@ def _safe_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _quick_local_reply(text: str) -> str:
+    normalized = _normalize_cockpit_intent_text(text)
+    if not normalized:
+        return ""
+    tokens = normalized.split()
+    if len(tokens) > 6:
+        return ""
+    token_set = set(tokens)
+    if token_set & {"merhaba", "selam", "naber"}:
+        return "Buradayım Ahmet. Ne netleşsin?"
+    if token_set & {"nasilsin", "nasilsinn", "nasilsinm"}:
+        return "Hazırım. Bugün odağı, riski veya sıradaki hamleyi netleştirebiliriz."
+    if token_set & {"tesekkur", "sagol", "eyvallah"}:
+        return "Tamam. Gerektiğinde kısa ve net devam ederiz."
+    if normalized in {"ok", "tamam", "peki", "devam", "anladim", "olur"}:
+        return "Tamam. Bir sonraki adımı söyle, toparlayayım."
+    return ""
+
+
+def _build_quick_local_chat_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    reply: str,
+    project_metrics: dict[str, Any],
+    memory_candidate_metrics: dict[str, Any],
+    memory_review_enqueue_metrics: dict[str, Any],
+    understanding_metrics: dict[str, Any],
+    answer_specificity_metrics: dict[str, Any],
+) -> ChatResponse:
+    assistant_message = services.chat_store.append_message(
+        session_id,
+        role="assistant",
+        text=reply,
+        source="local_fast",
+        latency_ms=0,
+        metrics={
+            "ok": True,
+            "source": "local_fast",
+            "intent": "quick_local",
+            "response_mode": "quick",
+            **project_metrics,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **understanding_metrics,
+            **answer_specificity_metrics,
+        },
+    )
+    append_state_message(
+        services,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        response_mode="quick",
+        metadata={"source": "local_fast", "message_id": assistant_message.get("id", ""), **project_metrics},
+    )
+    return ChatResponse(
+        reply=reply,
+        session_id=session_id,
+        metrics={
+            "message_id": assistant_message.get("id", ""),
+            "source": "local_fast",
+            "ok": True,
+            "latency_ms": 0,
+            "response_mode": "quick",
+            "response_style": "quick",
+            "route": "local_fast",
+            **project_metrics,
+            **memory_candidate_metrics,
+            **memory_review_enqueue_metrics,
+            **understanding_metrics,
+            **answer_specificity_metrics,
+        },
+    )
 
 
 def _build_cockpit_chat_summary() -> _CockpitChatSummary:
@@ -672,7 +779,7 @@ def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary) ->
     source_total = len(summary.source_status)
     source_ok = sum(1 for value in summary.source_status.values() if value)
     central = ", ".join(summary.central_files[:5]) if summary.central_files else "Merkezi dosya listesi şu an okunamadı."
-    apply_note = "kapalı" if not summary.apply_enabled else "açık"
+    execution_note = "kapalı" if not summary.apply_enabled else "açık"
     return "\n\n".join(
         [
             f"{prefix}Kısa hüküm: AYEX-IA şu an kendini okuyabilen read-only operator/self-observation prototipi; henüz kendi kodunu otomatik değiştiren agent değil.",
@@ -684,9 +791,8 @@ def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary) ->
             f"En büyük risk: {summary.top_risk}",
             f"Sıradaki geliştirme: {summary.next_best_step}",
             f"Önerilen preview: {summary.proposal_preview_title} · risk {summary.proposal_preview_risk}",
-            f"Bekleyen agentic katman: {summary.reader_summary_count} reader summary, {summary.proposal_count} proposal-only self-edit önerisi; apply yolu {apply_note}.",
+            f"Bekleyen agentic katman: {summary.reader_summary_count} reader summary, {summary.proposal_count} proposal-only self-edit önerisi; kod uygulama yolu {execution_note}.",
             f"Kaynak durumu: {source_ok}/{source_total} read-only self-observation kaynağı okundu.",
-            "Güvenlik sınırı: Bu cevap dosya içeriği, secret, .env, .ayex payload, diff veya patch content basmadan üretildi; approve/apply/restore yapılmadı.",
         ]
     )
 
@@ -757,29 +863,20 @@ def _build_self_observation_chat_response(
 
 def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
     prefix = "" if summary.ok else "Operator verisi şu an okunamadı, ama mevcut bağlama göre: "
-    source_total = len(summary.source_status)
-    source_ok = sum(1 for value in summary.source_status.values() if value)
-    source_note = (
-        f"{source_ok}/{source_total} read-only kaynak okundu."
-        if source_ok == source_total
-        else f"{source_ok}/{source_total} read-only kaynak okundu; eksik kaynaklar fail-soft geçildi."
-    )
     pending_attention = summary.pending_attention.strip()
     if pending_attention.lower().startswith("bekleyenler:"):
         pending_attention = pending_attention.split(":", 1)[1].strip()
     pending_counts = f"{summary.memory_pending} memory, {summary.approvals} approval, {summary.patch_proposals} patch proposal"
     pending = f"{pending_attention or 'Bekleyen operator kaydı görünmüyor.'} ({pending_counts})"
     lines = [
-        f"{prefix}Şu anki durum: {summary.system_state}",
-        f"Ana odak: {summary.primary_focus}",
-        f"En büyük risk: {summary.top_risk}",
+        f"{prefix}Kısa hüküm: {summary.system_state}",
+        f"Bugünkü ana odak: {summary.primary_focus}",
+        f"Kritik risk: {summary.top_risk}",
         f"Bekleyenler: {pending}",
-        f"Sıradaki mantıklı adım: {summary.next_best_step}",
-        f"Kaynak durumu: {source_note}",
-        "Not: Bu cevap sadece read-only cockpit metadata'sından üretildi; approve/apply/restore yapılmadı.",
+        f"Tek sonraki hamle: {summary.next_best_step}",
     ]
     if summary.project_summary:
-        lines.insert(2, f"Proje özeti: {summary.project_summary}")
+        lines.insert(2, f"Proje zemini: {summary.project_summary}")
     return "\n\n".join(line for line in lines if line.strip())
 
 
@@ -846,6 +943,79 @@ def _build_cockpit_chat_response(
 
 def _normalize_reply(text: str) -> str:
     return " ".join(str(text or "").lower().split())
+
+
+def _naturalize_reply_text(reply: str, *, response_mode: str = "") -> tuple[str, dict[str, Any]]:
+    """Remove narrow assistant/debug boilerplate before persistence."""
+    original = str(reply or "").strip()
+    if not original:
+        return original, {"reply_naturalized": False, "reply_naturalized_rules": []}
+
+    text = original
+    rules: list[str] = []
+
+    prefix_replacements = (
+        ("Elbette, ", ""),
+        ("Tabii ki, ", ""),
+        ("Tabii, ", ""),
+        ("Bir yapay zeka olarak, ", ""),
+        ("Bir AI olarak, ", ""),
+    )
+    for old, new in prefix_replacements:
+        if text.startswith(old):
+            text = new + text[len(old) :]
+            rules.append(f"prefix:{old.strip()}")
+
+    sterile_sentences = (
+        "Size yardımcı olmaktan memnuniyet duyarım.",
+        "Size yardimci olmaktan memnuniyet duyarim.",
+        "Yardımcı olmaktan memnuniyet duyarım.",
+        "Yardimci olmaktan memnuniyet duyarim.",
+        "Başka bir konuda yardımcı olabilir miyim?",
+        "Baska bir konuda yardimci olabilir miyim?",
+    )
+    for phrase in sterile_sentences:
+        if phrase in text:
+            text = text.replace(phrase, "")
+            rules.append(f"phrase:{phrase[:24]}")
+
+    debug_line_markers = (
+        "Kaynak durumu:",
+        "Güvenlik sınırı:",
+        "Guvenlik siniri:",
+        "Endpoint ok",
+        "read-only doğrulaması",
+        "read-only dogrulamasi",
+        "Cevap izleri",
+        "CEVAP İZLERİ",
+        "CEVAP IZLERI",
+    )
+    kept_lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if any(stripped.startswith(marker) or marker in stripped for marker in debug_line_markers):
+            rules.append("debug_line")
+            continue
+        kept_lines.append(line)
+    text = "\n".join(kept_lines)
+
+    if response_mode == "conversation_repair":
+        repair_noise = (
+            "Anlıyorum, ",
+            "Anliyorum, ",
+        )
+        for old in repair_noise:
+            if text.startswith(old) and len(text.split()) > 8:
+                text = text[len(old) :]
+                rules.append(f"repair_prefix:{old.strip()}")
+
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if not text:
+        text = original
+        rules = []
+
+    return text, {"reply_naturalized": text != original, "reply_naturalized_rules": rules[:8]}
 
 
 def _is_stale_intel_duplicate(dedup: dict[str, Any] | None) -> bool:
@@ -941,6 +1111,21 @@ def _build_context_engine_context(text: str) -> tuple[str, dict[str, Any]]:
     except Exception:
         metrics["context_failure_reason"] = "context_retrieval_failed"
         return "", metrics
+
+
+def _suppressed_context_engine_metrics(reason: str) -> dict[str, Any]:
+    return {
+        "context_engine_enabled": True,
+        "context_packet_used": False,
+        "context_retrieval_intent": "",
+        "context_selected_item_count": 0,
+        "context_candidate_pattern_count": 0,
+        "context_selected_domains": [],
+        "project_ingestion_used": False,
+        "project_ingestion_ok": False,
+        "project_ingestion_warning_count": 0,
+        "context_suppressed_reason": reason,
+    }
 
 
 def _extract_memory_candidate_preview(text: str) -> tuple[Any | None, dict[str, Any]]:
@@ -1062,6 +1247,26 @@ def _should_suppress_memory(text: str) -> bool:
     if is_market_decision_query(text):
         return True
     low = _normalize_reply(text)
+    if any(
+        marker in low
+        for marker in (
+            "tatmin etmiyor",
+            "tatmin edici degil",
+            "tatmin edici değil",
+            "yapay geliyor",
+            "robot gibi",
+            "bos sohbet",
+            "boş sohbet",
+            "cevaplari iyi degil",
+            "cevaplar iyi degil",
+            "cevapları iyi değil",
+            "kafam karisiyor",
+            "kafam karışıyor",
+            "anlamiyorum",
+            "anlamıyorum",
+        )
+    ):
+        return True
     current_domain_markers = (
         "guncel makro",
         "güncel makro",
@@ -1295,6 +1500,18 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         content=text,
         metadata={"source": "chat", **project_metrics},
     )
+    quick_reply = "" if cockpit_status_query or self_observation_query else _quick_local_reply(text)
+    if quick_reply:
+        return _build_quick_local_chat_response(
+            services=services,
+            session_id=session.id,
+            reply=quick_reply,
+            project_metrics=project_metrics,
+            memory_candidate_metrics=memory_candidate_metrics,
+            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+            understanding_metrics=understanding_metrics,
+            answer_specificity_metrics=answer_specificity_metrics,
+        )
     if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
         return _build_live_data_response(services=services, session_id=session.id)
     if self_observation_query:
@@ -1368,6 +1585,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         max_intel_events=max(4, int(getattr(services.settings, "intel_prompt_max_events", 6) or 6)),
         include_intel=CHAT_EXTERNAL_INTEL_ENABLED,
     )
+    conversation_repair_turn = query_ctx.response_mode == "conversation_repair"
     tool_evidence = collect_tool_evidence(
         services,
         intent_category=query_ctx.intent_category,
@@ -1449,7 +1667,11 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     if tool_evidence.text:
         model_input = f"{model_input}\n\nCanli arac kaniti:\n{tool_evidence.text}"
 
-    raw_memory_context = query_ctx.merged_memory if project_work_turn else ("" if _should_suppress_memory(text) else query_ctx.merged_memory)
+    raw_memory_context = (
+        query_ctx.merged_memory
+        if project_work_turn and not conversation_repair_turn
+        else ("" if conversation_repair_turn or _should_suppress_memory(text) else query_ctx.merged_memory)
+    )
     memory_relevance = build_memory_relevance(
         MemoryRelevanceInput(
             text=text,
@@ -1486,7 +1708,10 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             if str(part or "").strip()
         ]
     )
-    context_engine_prompt, context_engine_metrics = _build_context_engine_context(text)
+    if conversation_repair_turn:
+        context_engine_prompt, context_engine_metrics = "", _suppressed_context_engine_metrics("conversation_repair")
+    else:
+        context_engine_prompt, context_engine_metrics = _build_context_engine_context(text)
     combined_memory_context = "\n\n".join(
         [
             part
@@ -1520,6 +1745,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     reply = enforce_decision_reply(decision=decision, reply=reply, strict=False if project_work_turn else is_market_decision_query(text))
     if CHAT_EXTERNAL_INTEL_ENABLED:
         reply = _enforce_grounded_intel_reply(reply=reply, query_ctx=query_ctx, decision=decision)
+    reply, reply_naturalize_metrics = _naturalize_reply_text(reply, response_mode=query_ctx.response_mode)
 
     latency_ms = int(getattr(result, "latency_ms", 0) or 0)
     source = str(getattr(result, "source", "") or "openai_direct")
@@ -1566,6 +1792,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **memory_review_enqueue_metrics,
             **answer_specificity_metrics,
             **understanding_metrics,
+            **reply_naturalize_metrics,
         },
     )
     append_state_message(
@@ -1653,5 +1880,6 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **memory_review_enqueue_metrics,
             **answer_specificity_metrics,
             **understanding_metrics,
+            **reply_naturalize_metrics,
         },
     )

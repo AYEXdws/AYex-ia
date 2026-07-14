@@ -41,6 +41,7 @@ def make_settings(tmp_path: Path) -> BackendSettings:
         audio_default_engine="openai",
         web_mvp_only=True,
         data_dir=str(data_dir),
+        state_db_path=str(data_dir / "state.db"),
         profile_path=str(profile_path),
         chat_dir=str(chats),
         daily_request_limit=350,

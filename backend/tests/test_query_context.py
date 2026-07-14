@@ -6,6 +6,7 @@ from backend.src.services.query_context import (
     MessageUnderstanding,
     build_answer_specificity_policy,
     build_query_context,
+    build_response_policy,
     classify_message_v0,
     detect_response_mode,
 )
@@ -39,6 +40,33 @@ def test_detect_response_mode_marks_analysis_queries():
     )
 
     assert out == "analysis"
+
+
+def test_detect_response_mode_marks_conversation_repair_queries():
+    out = detect_response_mode(
+        "bu ia cevapları beni tatmin etmiyor, çok yapay geliyor",
+        intent_category="chat",
+        response_style="normal",
+    )
+
+    assert out == "conversation_repair"
+
+
+def test_response_policy_for_conversation_repair_prioritizes_human_reply():
+    out = build_response_policy(
+        "cevaplar iyi değil, yapay geliyor ve kafam karışıyor",
+        intent_category="chat",
+        response_style="normal",
+        response_mode="conversation_repair",
+        profile_data={},
+        include_intel=False,
+    )
+
+    assert "conversation repair" in out
+    assert "Savunmaya gecme" in out
+    assert "rapor yazma" in out
+    assert "steril kaliplar" in out
+    assert "endpoint" in out
 
 
 def test_classify_message_v0_project_next_step_question():

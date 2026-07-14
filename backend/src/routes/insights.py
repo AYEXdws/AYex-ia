@@ -139,9 +139,9 @@ def _next_best_step(active_project: str, changed_entries: int, patch_proposals: 
     if changed_entries > 100:
         return "Once repo hygiene planini uygula; sonra cockpit panellerindeki pending kayitlari sirayla incele."
     if patch_proposals:
-        return "Patch proposal ozetlerini read-only incele; apply/restore akisini yeni bir faza birak."
+        return "Patch proposal ozetlerini read-only incele; yan etkili execution akisini yeni bir faza birak."
     if memory_pending:
-        return "Memory Review panelinde bekleyen adaylari icerik acmadan siniflandir; approve/apply ekleme."
+        return "Memory Review panelinde bekleyen adaylari icerik acmadan siniflandir; kalici hafiza yazimini yeni bir faza birak."
     if active_project and active_project.lower() == "ayex-ia":
         return "AYEX-IA icin operator/productization cizgisini surdur; siradaki adim cockpit karar yuzeyini sadeleştirmek."
     if active_project:
@@ -181,15 +181,15 @@ def _decision_surface(
         return {
             "decision_label": "Action safety'yi incele",
             "decision_reason": "Bekleyen approval veya patch proposal varken once risk ve niyet netlestirilmeli.",
-            "today_focus": "Action Review ozetlerini oku; apply/restore akisini ayri fazda tut.",
-            "avoid_now": "Tek tik apply, restore veya otomatik approval ekleme.",
+            "today_focus": "Action Review ozetlerini oku; yan etkili execution akisini ayri fazda tut.",
+            "avoid_now": "Tek tik execution veya otomatik onay ekleme.",
         }
     if memory_pending:
         return {
             "decision_label": "Memory review'e odaklan",
             "decision_reason": "Kalici hafiza guven siniridir; pending adaylar truth kabul edilmeden incelenmeli.",
             "today_focus": "Memory adaylarini tip, confidence ve redacted summary seviyesinde siniflandir.",
-            "avoid_now": "Raw evidence gostermek veya otomatik memory apply yapmak.",
+            "avoid_now": "Raw evidence gostermek veya otomatik kalici hafiza yazmak.",
         }
     if project_risk in {"warning", "critical"}:
         return {
@@ -245,7 +245,7 @@ def _insight_cards(
                 severity="attention",
                 summary=f"{memory_pending} memory adayi pending durumda.",
                 why_it_matters="Kalici hafiza operator guven siniridir; adaylar review olmadan truth kabul edilmemeli.",
-                suggested_direction="Adaylari read-only panelde sayi ve tip olarak izle; approve/apply sonraki fazda kalsin.",
+                suggested_direction="Adaylari read-only panelde sayi ve tip olarak izle; kalici hafiza yazimi sonraki fazda kalsin.",
             )
         )
     if patch_proposals or approvals:
@@ -257,7 +257,7 @@ def _insight_cards(
                 severity="warning",
                 summary=f"{approvals} approval ve {patch_proposals} patch proposal gorunuyor.",
                 why_it_matters="Patch ve approval kayitlari yan etki riski tasir; gorunurluk ile execution ayni faza karistirilmamali.",
-                suggested_direction="Ozetleri incele, fakat apply/restore/approve butonlarini ayri tasarim fazina birak.",
+                suggested_direction="Ozetleri incele, fakat yan etkili execution butonlarini ayri tasarim fazina birak.",
             )
         )
     if active_project:

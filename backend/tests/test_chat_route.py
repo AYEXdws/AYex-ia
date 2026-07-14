@@ -8,8 +8,18 @@ from types import SimpleNamespace
 import backend.src.routes.chat as chat_route
 from backend.src.context_engine.bootstrap import default_seed_context_path
 from backend.src.context_engine.review_queue import read_memory_review_queue_items
-from backend.src.routes.chat import _enforce_grounded_intel_reply, _format_all_events, _is_live_data_query, _should_suppress_memory, chat
+from backend.src.routes.chat import (
+    _enforce_grounded_intel_reply,
+    _format_all_events,
+    _is_cockpit_status_query,
+    _is_live_data_query,
+    _is_self_observation_query,
+    _naturalize_reply_text,
+    _should_suppress_memory,
+    chat,
+)
 from backend.src.schemas import ChatRequest
+from backend.src.services.query_context import _memory_preview
 
 
 class _FakeGuard:
@@ -268,8 +278,21 @@ def test_chat_cockpit_status_query_uses_read_only_cockpit_summary():
     assert out.metrics["response_mode"] == "cockpit_status"
     assert out.metrics["read_only"] is True
     assert out.metrics["source"] == "cockpit_status"
-    assert "Şu anki durum:" in out.reply
-    assert "Sıradaki mantıklı adım:" in out.reply
+    assert "Kısa hüküm:" in out.reply
+    assert "Tek sonraki hamle:" in out.reply
+    assert services.model.calls == 0
+
+
+def test_chat_daily_operator_question_uses_read_only_cockpit_summary():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="bugün nasıl ilerleyelim")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_cockpit_status_query(payload.text) is True
+    assert out.metrics["intent"] == "cockpit_status"
+    assert out.metrics["source"] == "cockpit_status"
+    assert "Bugünkü ana odak:" in out.reply
     assert services.model.calls == 0
 
 
@@ -286,8 +309,36 @@ def test_chat_self_observation_query_uses_read_only_repo_summary():
     assert out.metrics["reader_summary_count"] >= 0
     assert out.metrics["apply_enabled"] is False
     assert "Kısa hüküm:" in out.reply
-    assert "Güvenlik sınırı:" in out.reply
+    assert "kod uygulama yolu" in out.reply
     assert services.model.calls == 0
+
+
+def test_chat_self_observation_query_detects_natural_file_visibility_question():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="kendi sistem dosyalarını görebiliyor musun")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_self_observation_query(payload.text) is True
+    assert out.metrics["intent"] == "self_observation"
+    assert out.metrics["source"] == "self_observation"
+    assert "Kısa hüküm:" in out.reply
+    assert "read-only" in out.reply
+    assert "kod uygulama yolu" in out.reply
+    assert services.model.calls == 0
+
+
+def test_memory_preview_redacts_raw_profile_memory_trace():
+    rows = _memory_preview(
+        "",
+        "Profil memory: {'name': 'Ahmet', 'assistant_name': 'AYEX', 'token': 'abc', 'path': '/Users/ayexdws/private'}",
+    )
+
+    blob = " ".join(rows)
+    assert rows == ("Profil hafızası kullanıldı (redacted).",)
+    assert "Ahmet" not in blob
+    assert "abc" not in blob
+    assert "/Users/" not in blob
 
 
 def test_chat_product_vision_query_uses_context_engine_packet():
@@ -315,9 +366,21 @@ def test_chat_self_understanding_query_marks_candidate_patterns_safely():
     assert "hypotheses for review" in memory_context
 
 
-def test_chat_generic_query_keeps_context_engine_compact_and_safe():
+def test_chat_quick_local_reply_skips_model_for_trivial_greeting():
     services = _FakeServices(model_text="Merhaba Ahmet.")
     payload = ChatRequest(text="merhaba")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert out.metrics["source"] == "local_fast"
+    assert out.metrics["response_mode"] == "quick"
+    assert services.model.calls == 0
+    assert len(services.chat_store.appended) == 2
+
+
+def test_chat_generic_query_keeps_context_engine_compact_and_safe():
+    services = _FakeServices(model_text="Bugun once sistemi netlestirelim.")
+    payload = ChatRequest(text="bu ürünü daha anlaşılır nasıl anlatırım")
 
     out = asyncio.run(chat(payload, _FakeRequest(), services=services))
 
@@ -327,6 +390,50 @@ def test_chat_generic_query_keeps_context_engine_compact_and_safe():
     assert "/Users/" not in memory_context
     assert "evidence_refs" not in memory_context
     assert "after_content_b64" not in memory_context
+
+
+def test_chat_conversation_repair_suppresses_heavy_context():
+    services = _FakeServices(model_text="Haklısın, cevap yapay geliyorsa önce dili düzeltmemiz gerekiyor.")
+    payload = ChatRequest(text="bu ia cevapları beni tatmin etmiyor ve yapay geliyor")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert out.metrics["response_mode"] == "conversation_repair"
+    assert out.metrics["context_engine_enabled"] is True
+    assert out.metrics["context_packet_used"] is False
+    assert out.metrics["context_suppressed_reason"] == "conversation_repair"
+    memory_context = services.model.last_kwargs.get("memory_context", "")
+    assert "Context Engine" not in memory_context
+    assert "AYEX CONTEXT PACKET" not in memory_context
+    assert services.model.calls == 1
+
+
+def test_naturalize_reply_text_removes_sterile_and_debug_boilerplate():
+    reply, metrics = _naturalize_reply_text(
+        "Elbette, Size yardımcı olmaktan memnuniyet duyarım.\n\n"
+        "Kaynak durumu: openai_direct\n\n"
+        "Asıl mesele bu dili Ahmet'e göre kurmak.",
+        response_mode="conversation_repair",
+    )
+
+    assert "yardımcı olmaktan memnuniyet" not in reply
+    assert "Kaynak durumu" not in reply
+    assert "Asıl mesele" in reply
+    assert metrics["reply_naturalized"] is True
+
+
+def test_chat_conversation_repair_naturalizes_model_boilerplate():
+    services = _FakeServices(
+        model_text="Elbette, Size yardımcı olmaktan memnuniyet duyarım.\n\nAsıl mesele cevap dilini düzeltmek."
+    )
+    payload = ChatRequest(text="bu ia cevapları beni tatmin etmiyor ve yapay geliyor")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert "yardımcı olmaktan memnuniyet" not in out.reply
+    assert "Asıl mesele" in out.reply
+    assert out.metrics["reply_naturalized"] is True
+    assert services.chat_store.appended[-1][2] == out.reply
 
 
 def test_chat_context_engine_seed_failure_is_fail_soft(monkeypatch):
@@ -700,6 +807,7 @@ def test_should_suppress_memory_for_current_state_queries():
     assert _should_suppress_memory("şuan elinde ki canlı veriler nelerdir")
     assert _should_suppress_memory("guncel makro tarafta ne oluyor")
     assert _should_suppress_memory("1 ay icin hangi coin daha mantikli")
+    assert _should_suppress_memory("cevaplar yapay geliyor ve beni tatmin etmiyor")
     assert not _should_suppress_memory("ayex projesi hakkinda ne dusunuyorsun")
 
 
