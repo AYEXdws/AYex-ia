@@ -595,6 +595,10 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 
+.chat-surface.has-history {
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+
 .chat-header {
   display: flex;
   min-width: 0;
@@ -835,6 +839,39 @@ button:disabled {
   color: var(--red-strong);
   font-size: 11px;
   line-height: 1.55;
+}
+
+.historical-context-notice {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 9px;
+  width: min(calc(100% - 32px), 860px);
+  margin: 10px auto;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface-muted);
+  padding: 10px 12px;
+  color: var(--accent-strong);
+}
+
+.historical-context-notice > svg {
+  margin-top: 2px;
+}
+
+.historical-context-notice p {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.historical-context-notice strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: 11px;
 }
 
 .chat-presence.is-error {
@@ -1356,6 +1393,66 @@ button:disabled {
   display: flex;
   justify-content: flex-end;
   gap: 9px;
+}
+
+.project-proposal-actions button,
+.project-undo-summary button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.project-undo-history {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+
+.project-undo-item {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-muted);
+  padding: 12px;
+}
+
+.project-undo-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.project-undo-summary > span {
+  min-width: 0;
+}
+
+.project-undo-summary strong,
+.project-undo-summary small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.project-undo-summary strong {
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.project-undo-summary small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.project-undo-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
 
 .secondary-button {
@@ -1995,6 +2092,11 @@ button:disabled {
     line-height: 1.65;
   }
 
+  .historical-context-notice {
+    width: calc(100% - 20px);
+    margin: 8px auto;
+  }
+
   .chat-composer {
     width: calc(100% - 16px);
     margin-bottom: 8px;
@@ -2046,6 +2148,15 @@ button:disabled {
   .project-proposal-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .project-undo-summary {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .project-undo-summary button {
+    width: 100%;
   }
 
   .metric-item:nth-child(2) {

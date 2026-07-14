@@ -10,10 +10,12 @@ const TEXT_FIELDS = ['purpose', 'current_phase', 'current_focus'];
 const REVIEW_FIELDS = [...TEXT_FIELDS, ...LIST_FIELDS, 'source_refs'];
 const MAX_LIST_ITEMS = 10;
 const MAX_ITEM_LENGTH = 500;
-const REVIEW_STATUSES = new Set(['pending_review', 'applied', 'rejected']);
+const REVIEW_STATUSES = new Set(['pending_review', 'applied', 'rejected', 'undone']);
 const SENSITIVE_VALUE_RE = /(authorization\s*:\s*bearer|api[_-]?key\s*[:=]|token\s*[:=]|password\s*[:=]|secret\s*[:=]|credential\s*[:=]|-----begin [a-z ]*private key-----)/i;
 const ABSOLUTE_PATH_RE = /(^|\s)(?:\/Users\/|\/home\/|\/var\/|\/private\/|~\/)[^\s]+/g;
 const PRIVATE_DATA_RE = /(?:\.env|\.ayex)(?:[/\\][^\s]*)?/gi;
+const MUTATION_PRIVATE_PATH_RE = /(^|\s)(?:\/Users\/|\/home\/|\/var\/|\/private\/|~\/)[^\s]+/i;
+const MUTATION_PRIVATE_DATA_RE = /(?:\.env|\.ayex)(?:[/\\][^\s]*)?/i;
 
 export const EMPTY_PROJECT_STATE_PROPOSAL = Object.freeze({
   purpose: '',
@@ -145,6 +147,49 @@ export function normalizeProjectStateProposalDecision(payload, expectedProjectId
   };
 }
 
+export function normalizeProjectStateProposalUndo(
+  payload,
+  expectedProjectId,
+  expectedProposalId,
+  expectedVersion
+) {
+  if (!payload || typeof payload !== 'object') return null;
+  const projectId = boundedText(payload.project_id, 160);
+  const proposalId = boundedText(payload.id, 160);
+  const status = boundedText(payload.status, 32);
+  const version = strictPositiveInteger(payload.version);
+  const previousVersion = strictPositiveInteger(payload.previous_version);
+  const canonicalState = payload.canonical_state
+    ? normalizeProjectState(payload.canonical_state, projectId)
+    : null;
+  if (
+    !projectId
+    || !proposalId
+    || projectId !== expectedProjectId
+    || proposalId !== expectedProposalId
+    || status !== 'undone'
+    || !Number.isInteger(expectedVersion)
+    || expectedVersion < 1
+    || previousVersion !== expectedVersion
+    || !version
+    || version <= expectedVersion
+    || !canonicalState
+    || canonicalState.readOnly !== true
+    || canonicalState.projectId !== projectId
+    || canonicalState.version !== version
+  ) return null;
+  return {
+    projectId,
+    proposalId,
+    status,
+    changedFields: safeChangedFields(payload.changed_fields),
+    previousVersion,
+    version,
+    undoneAt: boundedText(payload.undone_at || payload.reviewed_at, 80),
+    canonicalState,
+  };
+}
+
 export async function fetchProjectStateProposals(api, projectId, options = {}) {
   const normalizedProjectId = requiredIdentifier(projectId, 'project');
   const payload = await api.get(
@@ -190,6 +235,35 @@ export async function rejectProjectStateProposal(api, projectId, proposalId, opt
   );
   const result = normalizeProjectStateProposalDecision(payload, normalizedProjectId, normalizedProposalId);
   if (!result || result.status !== 'rejected') throw new Error('invalid project state reject response');
+  return result;
+}
+
+export async function undoProjectStateProposal(
+  api,
+  projectId,
+  proposalId,
+  expectedVersion,
+  reason,
+  options = {}
+) {
+  const normalizedProjectId = requiredIdentifier(projectId, 'project');
+  const normalizedProposalId = requiredIdentifier(proposalId, 'proposal');
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    throw new Error('invalid expected project state version');
+  }
+  const normalizedReason = boundedMutationReason(reason);
+  const payload = await api.post(
+    `/projects/${encodeURIComponent(normalizedProjectId)}/state-proposals/${encodeURIComponent(normalizedProposalId)}/undo`,
+    { confirm: true, expected_version: expectedVersion, reason: normalizedReason },
+    options
+  );
+  const result = normalizeProjectStateProposalUndo(
+    payload,
+    normalizedProjectId,
+    normalizedProposalId,
+    expectedVersion
+  );
+  if (!result) throw new Error('invalid project state undo response');
   return result;
 }
 
@@ -251,6 +325,9 @@ function normalizeProposalItem(payload, expectedProjectId) {
     source: boundedReviewText(payload.source, 80),
     createdAt: boundedText(payload.created_at, 80),
     reviewedAt: boundedText(payload.reviewed_at, 80),
+    appliedVersion: safeOptionalInteger(payload.applied_version),
+    undoAvailable: status === 'applied' && payload.undo_available === true,
+    undoneAt: boundedText(payload.undone_at, 80),
   };
 }
 
@@ -280,6 +357,15 @@ function requiredIdentifier(value, label) {
   return identifier;
 }
 
+function boundedMutationReason(value) {
+  const reason = boundedText(value, TEXT_LIMITS.reason);
+  if (!reason) throw new Error('project state undo reason is required');
+  if (SENSITIVE_VALUE_RE.test(reason) || MUTATION_PRIVATE_PATH_RE.test(reason) || MUTATION_PRIVATE_DATA_RE.test(reason)) {
+    throw new Error('project state undo reason contains private-looking data');
+  }
+  return reason;
+}
+
 function boundedText(value, limit) {
   return String(value || '').replace(/\s+/g, ' ').trim().slice(0, limit);
 }
@@ -295,6 +381,11 @@ function safeInteger(value, fallback) {
 }
 
 function safeOptionalInteger(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+function strictPositiveInteger(value) {
   const number = Number(value);
   return Number.isInteger(number) && number > 0 ? number : null;
 }

@@ -6,7 +6,9 @@ import {
   fetchProjectStateProposals,
   normalizeProjectStateProposalDecision,
   normalizeProjectStateProposalList,
+  normalizeProjectStateProposalUndo,
   rejectProjectStateProposal,
+  undoProjectStateProposal,
 } from '../src/lib/projectState.js';
 
 test('project state proposal list is bounded and redacts private-looking values', () => {
@@ -96,4 +98,128 @@ test('project state reject is explicit and proposal responses fail closed on ide
     ),
     null
   );
+});
+
+test('project state list exposes undo only when backend marks a safe applied record', () => {
+  const result = normalizeProjectStateProposalList({
+    read_only: true,
+    project_id: 'project-1',
+    canonical_version: 5,
+    proposals: [
+      {
+        id: 'proposal-applied',
+        project_id: 'project-1',
+        status: 'applied',
+        changed_fields: ['current_focus'],
+        changes: { current_focus: 'Güncel odak' },
+        reviewed_at: '2026-07-15T12:00:00Z',
+        applied_version: 5,
+        undo_available: true,
+      },
+      {
+        id: 'proposal-unsafe',
+        project_id: 'project-1',
+        status: 'applied',
+        changed_fields: ['current_focus'],
+        changes: { current_focus: 'Eski odak' },
+        reviewed_at: '2026-07-14T12:00:00Z',
+        undo_available: false,
+      },
+    ],
+  }, 'project-1');
+
+  assert.equal(result.proposals[0].appliedVersion, 5);
+  assert.equal(result.proposals[0].undoAvailable, true);
+  assert.equal(result.proposals[1].undoAvailable, false);
+});
+
+test('project state undo sends explicit confirmation, canonical version and bounded reason', async () => {
+  const calls = [];
+  const api = {
+    post: async (path, body) => {
+      calls.push({ path, body });
+      return {
+        id: 'proposal-1',
+        project_id: 'project-1',
+        status: 'undone',
+        changed_fields: ['current_focus'],
+        previous_version: 5,
+        version: 6,
+        undone_at: '2026-07-15T13:00:00Z',
+        canonical_state: {
+          read_only: true,
+          project_id: 'project-1',
+          version: 6,
+        },
+      };
+    },
+  };
+
+  const result = await undoProjectStateProposal(
+    api,
+    'project-1',
+    'proposal-1',
+    5,
+    '  Yeni odak doğrulanmadığı için geri dön.  '
+  );
+
+  assert.equal(result.status, 'undone');
+  assert.equal(result.canonicalState.version, 6);
+  assert.match(calls[0].path, /\/undo$/);
+  assert.deepEqual(calls[0].body, {
+    confirm: true,
+    expected_version: 5,
+    reason: 'Yeni odak doğrulanmadığı için geri dön.',
+  });
+});
+
+test('project state undo fails closed on identity, version and canonical state mismatch', async () => {
+  const valid = {
+    id: 'proposal-1',
+    project_id: 'project-1',
+    status: 'undone',
+    previous_version: 5,
+    version: 6,
+    canonical_state: { read_only: true, project_id: 'project-1', version: 6 },
+  };
+
+  assert.equal(normalizeProjectStateProposalUndo(
+    { ...valid, project_id: 'project-2' },
+    'project-1',
+    'proposal-1',
+    5
+  ), null);
+  assert.equal(normalizeProjectStateProposalUndo(
+    { ...valid, previous_version: 4 },
+    'project-1',
+    'proposal-1',
+    5
+  ), null);
+  assert.equal(normalizeProjectStateProposalUndo(
+    { ...valid, canonical_state: { ...valid.canonical_state, version: 7 } },
+    'project-1',
+    'proposal-1',
+    5
+  ), null);
+  assert.equal(normalizeProjectStateProposalUndo(
+    { ...valid, status: 'applied' },
+    'project-1',
+    'proposal-1',
+    5
+  ), null);
+});
+
+test('project state undo rejects empty or private-looking reasons before request', async () => {
+  let calls = 0;
+  const api = { post: async () => { calls += 1; } };
+
+  await assert.rejects(
+    undoProjectStateProposal(api, 'project-1', 'proposal-1', 5, '   '),
+    /reason is required/
+  );
+  await assert.rejects(
+    undoProjectStateProposal(api, 'project-1', 'proposal-1', 5, 'Inspect .env before undo'),
+    /private-looking data/
+  );
+  assert.equal(calls, 0);
 });

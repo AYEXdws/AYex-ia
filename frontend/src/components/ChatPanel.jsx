@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUp, MessageSquareText, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { Archive, ArrowUp, MessageSquareText, RotateCcw, Sparkles, Square } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import TypingDots from './TypingDots';
 import { sendChatMessage } from '../lib/chatTransport';
@@ -50,6 +50,10 @@ export default function ChatPanel({
   const canSend = useMemo(
     () => text.trim().length > 0 && !typing && !loadingSession && !sessionError,
     [loadingSession, sessionError, text, typing]
+  );
+  const hasHistoricalAssistant = useMemo(
+    () => messages.some((message) => message.historical === true && message.role === 'assistant'),
+    [messages]
   );
 
   useLayoutEffect(() => {
@@ -288,7 +292,10 @@ export default function ChatPanel({
   }
 
   return (
-    <section className="chat-surface" aria-label="AYEX-IA konuşma alanı">
+    <section
+      className={`chat-surface ${hasHistoricalAssistant ? 'has-history' : ''}`}
+      aria-label="AYEX-IA konuşma alanı"
+    >
       <header className="chat-header">
         <div className="chat-heading">
           <span className="chat-symbol"><MessageSquareText size={18} strokeWidth={1.7} aria-hidden="true" /></span>
@@ -321,6 +328,16 @@ export default function ChatPanel({
           </button>
         ))}
       </div>
+
+      {hasHistoricalAssistant ? (
+        <aside className="historical-context-notice" aria-label="Konuşma geçmişi bilgisi">
+          <Archive size={15} strokeWidth={1.7} aria-hidden="true" />
+          <p>
+            <strong>Bu konuşma geçmişten geliyor.</strong>
+            Eski yanıtlar verildiği anın kaydıdır; güncel durum için yeni bir soru sor.
+          </p>
+        </aside>
+      ) : null}
 
       <div
         ref={scrollRef}

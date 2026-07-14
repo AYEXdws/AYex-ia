@@ -18,6 +18,14 @@ const workspaceViewsSource = readFileSync(
   new URL('../src/components/WorkspaceViews.jsx', import.meta.url),
   'utf8'
 );
+const chatPanelSource = readFileSync(
+  new URL('../src/components/ChatPanel.jsx', import.meta.url),
+  'utf8'
+);
+const messageBubbleSource = readFileSync(
+  new URL('../src/components/MessageBubble.jsx', import.meta.url),
+  'utf8'
+);
 const appSource = readFileSync(
   new URL('../src/App.jsx', import.meta.url),
   'utf8'
@@ -95,4 +103,20 @@ test('product shell has a fail-soft boundary and controlled mobile conversation 
 test('sidebar never presents stale project focus as current truth', () => {
   assert.match(sidebarSource, /project\.freshness === 'stale'/);
   assert.match(sidebarSource, /Proje durumu gözden geçirilmeli/);
+});
+
+test('historical assistant answers are separated from current truth without repeated warnings', () => {
+  assert.match(chatPanelSource, /hasHistoricalAssistant/);
+  assert.equal((chatPanelSource.match(/className="historical-context-notice"/g) || []).length, 1);
+  assert.match(chatPanelSource, /Eski yanıtlar verildiği anın kaydıdır/);
+  assert.match(messageBubbleSource, /Arşiv ·/);
+  assert.doesNotMatch(messageBubbleSource, /Geçmiş yanıt/);
+});
+
+test('project state review exposes reasoned undo without weakening apply and reject', () => {
+  assert.match(workspaceViewsSource, /item\.undoAvailable === true/);
+  assert.match(workspaceViewsSource, /Geri alma nedeni/);
+  assert.match(workspaceViewsSource, /undoProjectStateProposal/);
+  assert.match(workspaceViewsSource, /onApply=\{\(item\) => reviewProposal\(item, 'apply'\)\}/);
+  assert.match(workspaceViewsSource, /onReject=\{\(item\) => reviewProposal\(item, 'reject'\)\}/);
 });

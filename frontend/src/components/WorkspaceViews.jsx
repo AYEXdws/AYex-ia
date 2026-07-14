@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Target,
   XCircle,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import {
   projectStateFreshnessLabel,
   projectStateFreshnessTone,
   rejectProjectStateProposal,
+  undoProjectStateProposal,
 } from '../lib/projectState';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
@@ -326,6 +328,7 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
   const [stateOverride, setStateOverride] = useState({ projectId: '', data: null });
   const [reviewState, setReviewState] = useState({ projectId: '', data: null, loading: false, error: '' });
   const [reviewBusy, setReviewBusy] = useState('');
+  const [undoDraft, setUndoDraft] = useState({ proposalId: '', reason: '' });
 
   useEffect(() => {
     setDraft(EMPTY_PROJECT_STATE_PROPOSAL);
@@ -334,6 +337,7 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
     setNotice('');
     setStateOverride({ projectId: '', data: null });
     setReviewBusy('');
+    setUndoDraft({ proposalId: '', reason: '' });
   }, [project?.id]);
 
   useEffect(() => {
@@ -419,13 +423,25 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
       .map((field) => PROJECT_STATE_FIELD_LABELS[field] || field)
       .join(', ');
     const expectedVersion = reviewState.data?.canonicalVersion;
-    if (decision === 'apply' && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
-      setReviewState((current) => ({ ...current, error: 'Ana kayıt sürümü doğrulanamadı. Teklif uygulanmadı.' }));
+    if ((decision === 'apply' || decision === 'undo') && (!Number.isInteger(expectedVersion) || expectedVersion < 1)) {
+      setReviewState((current) => ({ ...current, error: 'Ana kayıt sürümü doğrulanamadı. İşlem yapılmadı.' }));
+      return;
+    }
+    const undoReason = String(undoDraft.reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (decision === 'undo' && (!item.undoAvailable || undoReason.length < 3)) {
+      setReviewState((current) => ({
+        ...current,
+        error: item.undoAvailable
+          ? 'Geri alma nedeni en az 3 karakter olmalı.'
+          : 'Bu kayıt güvenli geri alma için uygun değil.',
+      }));
       return;
     }
     const confirmed = decision === 'apply'
       ? window.confirm(`${labels} alanları ana proje zeminine v${expectedVersion} üzerinden uygulansın mı? Bu işlem yalnızca bu açık onayla yapılır.`)
-      : window.confirm(`${labels} alanlarını içeren teklif reddedilsin mi? Ana proje zemini değişmeyecek.`);
+      : decision === 'undo'
+        ? window.confirm(`${labels} alanlarındaki bu uygulama v${expectedVersion} üzerinden geri alınsın mı? Ana kayıt yeni bir sürüm olarak güncellenecek.`)
+        : window.confirm(`${labels} alanlarını içeren teklif reddedilsin mi? Ana proje zemini değişmeyecek.`);
     if (!confirmed) return;
 
     setReviewBusy(`${decision}:${item.id}`);
@@ -441,6 +457,17 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
         );
         setStateOverride({ projectId: project.id, data: result.canonicalState });
         setNotice(`Teklif açık onayla uygulandı. Ana kayıt v${result.version}.`);
+      } else if (decision === 'undo') {
+        const result = await undoProjectStateProposal(
+          reviewApi,
+          project.id,
+          item.id,
+          expectedVersion,
+          undoReason
+        );
+        setStateOverride({ projectId: project.id, data: result.canonicalState });
+        setUndoDraft({ proposalId: '', reason: '' });
+        setNotice(`Uygulama açık onayla geri alındı. Ana kayıt v${result.version}.`);
       } else {
         await rejectProjectStateProposal(reviewApi, project.id, item.id);
         setNotice('Teklif açık onayla reddedildi. Ana kayıt değişmedi.');
@@ -549,6 +576,9 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
         busyKey={reviewBusy}
         onApply={(item) => reviewProposal(item, 'apply')}
         onReject={(item) => reviewProposal(item, 'reject')}
+        onUndo={(item) => reviewProposal(item, 'undo')}
+        undoDraft={undoDraft}
+        onUndoDraftChange={setUndoDraft}
       />
 
       {proposing && state ? (
@@ -569,9 +599,27 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
   );
 }
 
-function ProjectStateProposalReview({ review, loading, error, busyKey, onApply, onReject }) {
+function ProjectStateProposalReview({
+  review,
+  loading,
+  error,
+  busyKey,
+  onApply,
+  onReject,
+  onUndo,
+  undoDraft,
+  onUndoDraftChange,
+}) {
   const proposals = Array.isArray(review?.proposals) ? review.proposals : [];
   const pending = proposals.filter((item) => item.status === 'pending_review').slice(0, 10);
+  const reversible = proposals
+    .filter((item) => (
+      item.status === 'applied'
+      && item.undoAvailable === true
+      && item.reviewedAt
+      && item.changedFields.length > 0
+    ))
+    .slice(0, 3);
 
   return (
     <section className="project-proposal project-proposal-review" aria-label="Proje zemini inceleme kuyruğu">
@@ -648,6 +696,82 @@ function ProjectStateProposalReview({ review, loading, error, busyKey, onApply, 
           </article>
         );
       })}
+
+      {reversible.length ? (
+        <div className="project-undo-history">
+          <div className="project-proposal-head">
+            <div>
+              <small>Son uygulamalar</small>
+              <strong>Geri alınabilir kayıtlar</strong>
+              <p>Yalnızca sistemin güvenli olarak işaretlediği son uygulamalar gösterilir.</p>
+            </div>
+          </div>
+          {reversible.map((item) => {
+            const isOpen = undoDraft?.proposalId === item.id;
+            const undoBusy = busyKey === `undo:${item.id}`;
+            const labels = item.changedFields
+              .map((field) => PROJECT_STATE_FIELD_LABELS[field] || field)
+              .join(', ');
+            return (
+              <article key={`undo:${item.id}`} className="project-undo-item">
+                <div className="project-undo-summary">
+                  <span>
+                    <strong>{labels || 'Uygulanan değişiklik'}</strong>
+                    <small>{formatDate(item.reviewedAt)}{item.appliedVersion ? ` · v${item.appliedVersion}` : ''}</small>
+                  </span>
+                  {!isOpen ? (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => onUndoDraftChange?.({ proposalId: item.id, reason: '' })}
+                    >
+                      <RotateCcw size={15} aria-hidden="true" />
+                      Geri al
+                    </button>
+                  ) : null}
+                </div>
+                {isOpen ? (
+                  <div className="project-undo-form">
+                    <label className="form-field">
+                      <span>Geri alma nedeni</span>
+                      <textarea
+                        rows={2}
+                        maxLength={500}
+                        value={undoDraft.reason}
+                        placeholder="Neden geri alınması gerektiğini kısaca yaz."
+                        onChange={(event) => onUndoDraftChange?.({
+                          proposalId: item.id,
+                          reason: event.target.value,
+                        })}
+                      />
+                    </label>
+                    <div className="project-proposal-actions">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => onUndoDraftChange?.({ proposalId: '', reason: '' })}
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={Boolean(busyKey) || String(undoDraft.reason || '').trim().length < 3}
+                        onClick={() => onUndo?.(item)}
+                      >
+                        <RotateCcw size={15} aria-hidden="true" />
+                        {undoBusy ? 'Geri alınıyor' : 'Nedeni doğrula ve geri al'}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
     </section>
   );
 }

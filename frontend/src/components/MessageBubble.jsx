@@ -23,8 +23,11 @@ export default function MessageBubble({ role, text, meta, timestamp, historical 
 function buildVisibleMeta({ meta, timestamp, historical }) {
   const parts = [];
   const formattedTimestamp = formatTimestamp(timestamp);
-  if (historical && formattedTimestamp) parts.push(`Geçmiş yanıt · ${formattedTimestamp}`);
-  else if (formattedTimestamp) parts.push(formattedTimestamp);
+  if (historical) {
+    parts.push(formattedTimestamp ? `Arşiv · ${formattedTimestamp}` : 'Arşiv kaydı');
+    return parts.join(' · ');
+  }
+  if (formattedTimestamp) parts.push(formattedTimestamp);
   if (meta) parts.push(meta);
   return parts.join(' · ');
 }
