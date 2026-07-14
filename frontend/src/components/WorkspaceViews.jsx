@@ -22,68 +22,6 @@ import {
   projectStateFreshnessTone,
 } from '../lib/projectState';
 
-export function DailyCommandStrip({ snapshot, insight, operatorToday, activeProject, onNavigate }) {
-  const focus = firstText(operatorToday?.focus_items)
-    || snapshot?.focus?.today_focus
-    || insight?.primary_focus
-    || activeProject?.current_focus
-    || activeProject?.name
-    || 'Bugünkü odak henüz belirlenmedi.';
-  const risk = snapshot?.focus?.top_risk
-    || insight?.top_risk
-    || firstText(operatorToday?.blockers)
-    || 'Kritik risk sinyali yok.';
-  const next = snapshot?.focus?.next_step
-    || insight?.next_best_step
-    || firstText(operatorToday?.recommended_sequence)
-    || firstText(activeProject?.next_actions)
-    || 'Sıradaki hamle henüz belirlenmedi.';
-  const pending = snapshot?.pending || {};
-  const pendingCount = numberValue(pending.memory)
-    + numberValue(pending.approvals)
-    + numberValue(pending.patch_proposals);
-  const pendingView = numberValue(pending.approvals) || numberValue(pending.patch_proposals)
-    ? 'actions'
-    : numberValue(pending.memory)
-      ? 'memory'
-      : 'system';
-
-  const signals = [
-    { id: 'focus', label: 'Bugünkü odak', value: focus, icon: Target, view: inferWorkspaceView(focus, 'projects') },
-    { id: 'risk', label: 'En büyük risk', value: risk, icon: AlertTriangle, tone: 'risk', view: inferWorkspaceView(risk, 'system') },
-    { id: 'next', label: 'Tek sonraki hamle', value: next, icon: ArrowRight, view: inferWorkspaceView(next, 'projects') },
-    {
-      id: 'pending',
-      label: 'Bekleyen karar',
-      value: pendingCount
-        ? `${numberValue(pending.memory)} hafıza, ${numberValue(pending.approvals)} onay, ${numberValue(pending.patch_proposals)} yama teklifi`
-        : 'Bekleyen kritik karar yok.',
-      icon: Clock3,
-      view: pendingView,
-    },
-  ];
-
-  return (
-    <section className="command-strip" aria-label="Günlük operator özeti">
-      {signals.map(({ id, label, value, icon: Icon, tone, view }) => (
-        <button
-          key={id}
-          type="button"
-          className={`command-signal ${tone ? `is-${tone}` : ''}`}
-          onClick={() => onNavigate?.(view)}
-          title={cleanText(value)}
-        >
-          <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-          <span>
-            <small>{label}</small>
-            <strong>{cleanText(value)}</strong>
-          </span>
-        </button>
-      ))}
-    </section>
-  );
-}
-
 export function ProjectWorkspace({
   projects,
   projectCockpit,
@@ -610,10 +548,6 @@ function mergeProjectSources(projects, cockpitProjects) {
   return [...map.values()].slice(0, 20);
 }
 
-function firstText(value) {
-  return Array.isArray(value) && value.length ? String(value[0] || '').trim() : '';
-}
-
 function stringList(value) {
   return Array.isArray(value)
     ? value.map((item) => String(item || '').trim()).filter(Boolean)
@@ -622,15 +556,6 @@ function stringList(value) {
 
 function safeItems(value) {
   return Array.isArray(value) ? value.slice(0, 5) : [];
-}
-
-function inferWorkspaceView(value, fallback) {
-  const text = String(value || '').toLocaleLowerCase('tr-TR');
-  if (/aksiyon|action|patch|onay|approval|proposal/.test(text)) return 'actions';
-  if (/hafıza|memory/.test(text)) return 'memory';
-  if (/repo|worktree|commit|sistem|system|git|dal\b/.test(text)) return 'system';
-  if (/proje|project|faz|odak/.test(text)) return 'projects';
-  return fallback;
 }
 
 function safeReviewKey(item, index) {

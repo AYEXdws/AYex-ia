@@ -1,21 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleUserRound } from 'lucide-react';
 import AyexBrand from '../components/AyexBrand';
 import { summarizeActionRefresh } from '../components/ActionLifecyclePanel';
 import ChatPanel from '../components/ChatPanel';
+import DailyCommandStrip from '../components/DailyCommandStrip';
 import {
   memoryCommandError,
   summarizeMemoryRefresh,
 } from '../components/MemoryLifecyclePanel';
 import WorkspaceSidebar, { MobileNavigation, WORKSPACE_VIEWS } from '../components/WorkspaceSidebar';
-import {
-  ActionWorkspace,
-  DailyCommandStrip,
-  MemoryWorkspace,
-  ProjectWorkspace,
-  SystemWorkspace,
-} from '../components/WorkspaceViews';
 import { createApiClient } from '../lib/apiClient';
 import { createOperatorSnapshotViewModel } from '../lib/operatorSnapshot';
 import { normalizeProjectState } from '../lib/projectState';
@@ -24,6 +18,10 @@ const API_BASE = import.meta.env.VITE_API_BASE || '';
 const SESSION_STORAGE_KEY = 'ayex_selected_session_id';
 const PROJECT_STORAGE_KEY = 'ayex_selected_project_id';
 const publicApi = createApiClient({ baseUrl: API_BASE });
+const ProjectWorkspace = lazy(() => loadWorkspace('ProjectWorkspace'));
+const MemoryWorkspace = lazy(() => loadWorkspace('MemoryWorkspace'));
+const ActionWorkspace = lazy(() => loadWorkspace('ActionWorkspace'));
+const SystemWorkspace = lazy(() => loadWorkspace('SystemWorkspace'));
 
 export default function SystemPage() {
   const [token, setToken] = useState(localStorage.getItem('ayex_token') || '');
@@ -532,6 +530,7 @@ export default function SystemPage() {
                 </div>
               ) : null}
               {activeView === 'projects' ? (
+                <Suspense fallback={<WorkspaceLoading label="Projeler hazırlanıyor" />}>
                 <ProjectWorkspace
                   projects={projects}
                   projectCockpit={projectCockpit}
@@ -541,8 +540,10 @@ export default function SystemPage() {
                   onCreateProject={handleCreateProject}
                   onCreateStateProposal={handleCreateProjectStateProposal}
                 />
+                </Suspense>
               ) : null}
               {activeView === 'memory' ? (
+                <Suspense fallback={<WorkspaceLoading label="Hafıza hazırlanıyor" />}>
                 <MemoryWorkspace
                   memoryReview={memoryReview}
                   memoryRecords={memoryRecords}
@@ -550,8 +551,10 @@ export default function SystemPage() {
                   commandState={memoryCommandState}
                   onCommand={handleMemoryCommand}
                 />
+                </Suspense>
               ) : null}
               {activeView === 'actions' ? (
+                <Suspense fallback={<WorkspaceLoading label="Aksiyonlar hazırlanıyor" />}>
                 <ActionWorkspace
                   api={api}
                   actionReview={actionReview}
@@ -559,8 +562,10 @@ export default function SystemPage() {
                   selectedSessionId={selectedSessionId}
                   onRefresh={refreshActionLifecycle}
                 />
+                </Suspense>
               ) : null}
               {activeView === 'system' ? (
+                <Suspense fallback={<WorkspaceLoading label="Sistem hazırlanıyor" />}>
                 <SystemWorkspace
                   api={api}
                   status={status}
@@ -571,15 +576,29 @@ export default function SystemPage() {
                   surfaceState={surfaceState}
                   onRefresh={refreshSurface}
                 />
+                </Suspense>
               ) : null}
             </motion.div>
           </AnimatePresence>
         </div>
       </section>
 
-      <MobileNavigation activeView={activeView} onViewChange={setActiveView} />
+      <MobileNavigation activeView={activeView} onViewChange={setActiveView} onLogout={logout} />
     </motion.main>
   );
+}
+
+function WorkspaceLoading({ label }) {
+  return (
+    <div className="workspace-loading" role="status" aria-live="polite">
+      <span aria-hidden="true" />
+      {label}
+    </div>
+  );
+}
+
+function loadWorkspace(name) {
+  return import('../components/WorkspaceViews.jsx').then((module) => ({ default: module[name] }));
 }
 
 function LoginScreen({ auth, setAuth, onSubmit }) {

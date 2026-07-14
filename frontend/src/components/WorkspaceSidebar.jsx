@@ -104,7 +104,7 @@ export default function WorkspaceSidebar({
   );
 }
 
-export function MobileNavigation({ activeView, onViewChange }) {
+export function MobileNavigation({ activeView, onViewChange, onLogout }) {
   return (
     <nav className="mobile-nav" aria-label="Mobil çalışma alanları">
       {WORKSPACE_VIEWS.map(({ id, shortLabel, icon: Icon }) => (
@@ -120,6 +120,16 @@ export function MobileNavigation({ activeView, onViewChange }) {
           <span>{shortLabel}</span>
         </button>
       ))}
+      <button
+        type="button"
+        className="mobile-nav-logout"
+        onClick={onLogout}
+        aria-label="Oturumu kapat"
+        title="Oturumu kapat"
+      >
+        <LogOut size={19} strokeWidth={1.8} aria-hidden="true" />
+        <span>Çıkış</span>
+      </button>
     </nav>
   );
 }
