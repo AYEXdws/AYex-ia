@@ -26,6 +26,14 @@ class ActionPolicyService:
         grant = self.state_store.get_permission_grant(scope)
         if not grant or not grant.get("granted"):
             return {"allowed": False, "requires_approval": False, "scope": scope, "reason": "scope_denied", "grant": grant}
+        if scope == "filesystem.write":
+            return {
+                "allowed": False,
+                "requires_approval": True,
+                "scope": scope,
+                "reason": "use_approval_bound_action_proposal",
+                "grant": grant,
+            }
         requires_approval = bool(grant.get("requires_approval"))
         if requires_approval and not approved:
             return {"allowed": False, "requires_approval": True, "scope": scope, "reason": "approval_required", "grant": grant}

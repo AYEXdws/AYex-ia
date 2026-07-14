@@ -63,6 +63,10 @@ def test_action_routes_block_write_without_approval_and_allow_read(tmp_path):
         ActionExecuteRequest(action_type="filesystem.write", target=str(tmp_path / "out.txt"), content="x", approved=False),
         services=services,
     )
+    still_blocked = execute_action(
+        ActionExecuteRequest(action_type="filesystem.write", target=str(tmp_path / "out.txt"), content="x", approved=True),
+        services=services,
+    )
     allowed = execute_action(
         ActionExecuteRequest(action_type="filesystem.read", target=str(target), approved=False),
         services=services,
@@ -71,6 +75,9 @@ def test_action_routes_block_write_without_approval_and_allow_read(tmp_path):
 
     assert blocked.status == "blocked"
     assert blocked.requires_approval is True
+    assert still_blocked.status == "blocked"
+    assert still_blocked.reason == "use_approval_bound_action_proposal"
+    assert not (tmp_path / "out.txt").exists()
     assert allowed.status == "ok"
     assert "merhaba" in str(allowed.result.get("data", {}).get("text", ""))
     assert any(row.scope == "filesystem.write" and row.requires_approval for row in grants.grants)
