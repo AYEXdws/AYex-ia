@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from backend.src.routes.events import ingest_event
@@ -35,7 +35,7 @@ class _FakeIntel:
             "importance": int(merged.get("importance") or 5),
             "source": str(merged.get("source") or "external_ingest"),
             "tags": list(merged.get("tags") or []),
-            "timestamp": merged.get("timestamp") or datetime.utcnow(),
+            "timestamp": merged.get("timestamp") or datetime.now(timezone.utc),
             "type": str(merged.get("type") or "intel"),
         }
 

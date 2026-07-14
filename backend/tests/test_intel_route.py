@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from backend.src.intel.event_model import IntelEvent
@@ -17,7 +17,7 @@ class _FakeIntel:
                 importance=8,
                 source="coingecko",
                 tags=["kripto", "btc", "piyasa"],
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 final_score=0.82,
                 confidence_score=0.75,
             ),
@@ -28,7 +28,7 @@ class _FakeIntel:
                 importance=6,
                 source="yahoo_finance",
                 tags=["hisse", "borsa", "tech", "asml", "tsla"],
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 final_score=0.63,
                 confidence_score=0.75,
             ),
@@ -39,7 +39,7 @@ class _FakeIntel:
                 importance=8,
                 source="er_api",
                 tags=["makro", "usdtry", "eurtry", "forex"],
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 final_score=0.67,
                 confidence_score=0.75,
             ),
@@ -50,7 +50,7 @@ class _FakeIntel:
                 importance=8,
                 source="bbc_world",
                 tags=["war", "civilian"],
-                timestamp=datetime.utcnow() - timedelta(hours=4),
+                timestamp=datetime.now(timezone.utc) - timedelta(hours=4),
                 final_score=0.72,
                 confidence_score=0.7,
             ),
@@ -61,7 +61,7 @@ class _FakeIntel:
                 importance=8,
                 source="bbc_world",
                 tags=["missile", "nuclear", "global"],
-                timestamp=datetime.utcnow() - timedelta(hours=3),
+                timestamp=datetime.now(timezone.utc) - timedelta(hours=3),
                 final_score=0.79,
                 confidence_score=0.73,
             ),
@@ -72,7 +72,7 @@ class _FakeIntel:
                 importance=9,
                 source="the_hacker_news",
                 tags=["cve", "rce", "critical"],
-                timestamp=datetime.utcnow() - timedelta(hours=18),
+                timestamp=datetime.now(timezone.utc) - timedelta(hours=18),
                 final_score=0.79,
                 confidence_score=0.75,
             ),
@@ -83,7 +83,7 @@ class _FakeIntel:
                 importance=8,
                 source="bleeping_computer",
                 tags=["phishing", "breach", "critical"],
-                timestamp=datetime.utcnow() - timedelta(hours=2),
+                timestamp=datetime.now(timezone.utc) - timedelta(hours=2),
                 final_score=0.74,
                 confidence_score=0.71,
             ),
@@ -118,14 +118,14 @@ class _FakeServices:
                 {
                     "id": "sess-1",
                     "title": "Kripto karari",
-                    "updated_at": datetime.utcnow().isoformat(),
+                    "updated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                 }
             ],
             messages=lambda session_id, limit=80: [
                 {
                     "id": "msg-1",
                     "session_id": session_id,
-                    "ts": datetime.utcnow().isoformat(),
+                    "ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                     "role": "assistant",
                     "text": "Ahmet, su an en mantikli secenek SOL.\n\nNeden: momentum daha guclu.",
                     "metrics": {

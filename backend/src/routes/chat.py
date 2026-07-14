@@ -8,7 +8,7 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -263,7 +263,7 @@ def _build_system_prompt(
     if profile_context:
         parts.append(profile_context)
 
-    parts.append(f"Su anki zaman: {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} UTC (Turkiye: UTC+3)")
+    parts.append(f"Şu anki zaman: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')} UTC (Türkiye: UTC+3)")
     return "\n\n".join([p for p in parts if p.strip()])
 
 

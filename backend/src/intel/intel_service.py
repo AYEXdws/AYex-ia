@@ -42,6 +42,13 @@ _SOURCE_CATEGORY_HINTS = {
     "yahoo_finance": "economy",
     "er_api": "economy",
 }
+
+
+def _utc_now_naive() -> datetime:
+    """Return naive UTC where legacy IntelEvent fields require that shape."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 _GENERIC_TAGS = {"dunya", "haber", "gundem", "news", "world", "update", "breaking"}
 _LOW_SIGNAL_WORLD_MARKERS = (
     "k-pop",
@@ -149,7 +156,7 @@ def _clean_text(value: str) -> str:
 
 
 def _normalize_event_timestamp(value) -> datetime:
-    now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
     if value is None:
         return now_utc.replace(tzinfo=None)
     dt: datetime
@@ -235,7 +242,7 @@ def _tokenize(text: str) -> set[str]:
 
 
 def _freshness_for_timestamp(ts: datetime) -> tuple[float, str, float]:
-    now_utc = datetime.utcnow()
+    now_utc = _utc_now_naive()
     event_ts = ts
     if event_ts.tzinfo is not None:
         event_ts = event_ts.astimezone(timezone.utc).replace(tzinfo=None)
@@ -460,7 +467,7 @@ def _load_archive_events(service: "IntelService", *, lookback_days: int = 21) ->
     archive = getattr(service.store, "archive", None)
     if archive is None:
         return []
-    end_day = datetime.utcnow().date()
+    end_day = datetime.now(timezone.utc).date()
     start_day = end_day - timedelta(days=max(2, int(lookback_days)))
     try:
         rows = list(archive.get_events_by_range(start_day.isoformat(), end_day.isoformat()) or [])
@@ -471,7 +478,7 @@ def _load_archive_events(service: "IntelService", *, lookback_days: int = 21) ->
 
 
 def _events_in_age_window(events: list[IntelEvent], *, min_hours: float, max_hours: float) -> list[IntelEvent]:
-    now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
     rows: list[tuple[datetime, IntelEvent]] = []
     for event in list(events or []):
         if _is_noise_event(event):
@@ -665,7 +672,7 @@ class IntelService:
             summary=summary.strip(),
             category=category.strip() or "other",
             importance=max(1, min(10, int(importance))),
-            timestamp=timestamp or datetime.utcnow(),
+            timestamp=timestamp or _utc_now_naive(),
             source=source.strip() or "internal",
             tags=tags or [],
         )
@@ -909,7 +916,7 @@ class IntelService:
             ordered = sorted(rows, key=_original_importance_score, reverse=True)
             return ordered[:safe_limit]
 
-        now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
+        now_utc = datetime.now(timezone.utc)
         ranked: list[tuple[float, float, float, IntelEvent]] = []
         for event in rows:
             relevance = 0.0
@@ -1006,7 +1013,7 @@ class IntelService:
             "insights": insights,
             "daily_brief": daily_brief,
             "count": len(insights),
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": _utc_now_naive().isoformat(),
         }
 
     def get_historical_comparison(self, query_text: str, category: str = None) -> str:
@@ -1039,7 +1046,7 @@ class IntelService:
 
         lines: list[str] = []
         for event in target[:4]:
-            ts = getattr(event, "timestamp", datetime.utcnow())
+            ts = getattr(event, "timestamp", None) or _utc_now_naive()
             ts_utc = ts.astimezone(timezone.utc) if getattr(ts, "tzinfo", None) is not None else ts
             ts_text = ts_utc.strftime("%Y-%m-%d %H:%M")
             lines.append(f"- [{ts_text}] {event.title}: {str(event.summary or '')[:160]}")
@@ -1634,7 +1641,7 @@ def select_intel_by_timeframe(
 
     archive_events = _load_archive_events(service, lookback_days=21)
     pool = list(archive_events or fallback_events or [])
-    now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
 
     today_label = f"[Bugün - {_format_short_date(now_utc)}]"
     yesterday_label = f"[Dün - {_format_short_date(now_utc - timedelta(days=1))}]"

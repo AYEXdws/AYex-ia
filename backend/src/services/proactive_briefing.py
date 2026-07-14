@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
@@ -28,7 +28,7 @@ def build_proactive_briefing(intel_service: Any, *, user_id: str = "default", li
     previous_window = 0
     categories_last_day: dict[str, int] = {}
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     for event in latest_events:
         title = str(getattr(event, "title", "") or "").strip()
         if title and len(priorities) < 3:
@@ -46,8 +46,10 @@ def build_proactive_briefing(intel_service: Any, *, user_id: str = "default", li
                     break
         if not isinstance(ts, datetime):
             continue
-        if ts.tzinfo is not None:
-            ts = ts.astimezone().replace(tzinfo=None)
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        else:
+            ts = ts.astimezone(timezone.utc)
         age_hours = max(0.0, (now - ts).total_seconds() / 3600.0)
         if age_hours <= 24:
             last_day += 1

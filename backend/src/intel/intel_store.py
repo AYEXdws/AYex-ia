@@ -14,6 +14,11 @@ from backend.src.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _utc_now_naive() -> datetime:
+    """Return naive UTC for compatibility with persisted legacy event timestamps."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class IntelStore:
     def __init__(self, persist_path: str | Path | None = None, archive: IntelArchive | None = None):
         self._events: list[IntelEvent] = []
@@ -111,7 +116,7 @@ class IntelStore:
             horizon_seconds = 3600.0
         else:
             horizon_seconds = 7 * 86400.0
-        now_utc = datetime.utcnow()
+        now_utc = _utc_now_naive()
         recent: list[IntelEvent] = []
         for ev in self._events:
             ev_ts = self._normalize_sort_timestamp(getattr(ev, "timestamp", None))
@@ -151,7 +156,7 @@ class IntelStore:
     def _restore_from_archive_if_empty(self) -> None:
         if self._events:
             return
-        today = datetime.utcnow().date()
+        today = datetime.now(timezone.utc).date()
         candidate_days = [today, today - timedelta(days=1)]
         for day in candidate_days:
             day_str = day.isoformat()
@@ -191,12 +196,12 @@ class IntelStore:
 
     def _event_from_dict(self, item: dict) -> IntelEvent:
         ts_raw = item.get("timestamp")
-        ts = datetime.utcnow()
+        ts = _utc_now_naive()
         if isinstance(ts_raw, str) and ts_raw.strip():
             try:
                 ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
             except ValueError:
-                ts = datetime.utcnow()
+                ts = _utc_now_naive()
         event_kwargs = {
             "title": str(item.get("title") or ""),
             "summary": str(item.get("summary") or ""),

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from backend.src.services.market_decision import build_asset_signal_board, build_market_decision, enforce_decision_reply
+from backend.src.services.market_decision import (
+    _freshness_multiplier,
+    build_asset_signal_board,
+    build_market_decision,
+    enforce_decision_reply,
+)
 from backend.src.services.proactive_briefing import build_proactive_briefing
 
 
@@ -16,7 +21,7 @@ def test_market_decision_prefers_asset_with_cleaner_positive_flow():
                 "tags": ["sol", "market"],
                 "importance": 8,
                 "effective_score": 0.92,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             },
             {
                 "title": "XRP faces lawsuit volatility",
@@ -24,7 +29,7 @@ def test_market_decision_prefers_asset_with_cleaner_positive_flow():
                 "tags": ["xrp"],
                 "importance": 7,
                 "effective_score": 0.71,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             },
         ]
     }
@@ -48,7 +53,7 @@ def test_market_decision_parses_aggregate_crypto_snapshot():
             tags=["kripto", "btc", "piyasa"],
             importance=7,
             final_score=0.67,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -70,7 +75,7 @@ def test_market_decision_parses_stock_snapshot_in_equity_scope():
             tags=["hisse", "borsa", "tech", "asml"],
             importance=6,
             final_score=0.62,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -94,7 +99,7 @@ def test_market_decision_uses_equity_breadth_and_ai_leadership():
             source="yahoo_finance",
             importance=7,
             final_score=0.67,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -121,7 +126,7 @@ def test_market_decision_understands_named_crypto_movers():
             tags=["kripto", "btc", "piyasa"],
             importance=7,
             final_score=0.67,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -142,7 +147,7 @@ def test_build_asset_signal_board_returns_ranked_assets():
             tags=["kripto", "btc", "piyasa"],
             importance=7,
             final_score=0.67,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -166,7 +171,7 @@ def test_market_decision_uses_crypto_regime_bias_for_core_assets():
             tags=["kripto", "btc", "piyasa"],
             importance=8,
             final_score=0.71,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -185,7 +190,7 @@ def test_market_decision_uses_profile_preference_as_light_tiebreaker():
             tags=["kripto", "btc", "piyasa"],
             importance=7,
             final_score=0.67,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     ]
 
@@ -209,7 +214,7 @@ def test_market_decision_penalizes_avoided_assets():
                 "tags": ["tsla", "market"],
                 "importance": 8,
                 "effective_score": 0.9,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             },
             {
                 "title": "ASML sees strong breakout",
@@ -217,7 +222,7 @@ def test_market_decision_penalizes_avoided_assets():
                 "tags": ["asml", "market"],
                 "importance": 8,
                 "effective_score": 0.88,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             },
         ]
     }
@@ -275,7 +280,7 @@ def test_enforce_decision_reply_strips_repeated_headline_from_model_text():
 
 
 def test_proactive_briefing_returns_compare_and_priorities():
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     intel = SimpleNamespace(
         get_latest_events=lambda limit=6: [
             SimpleNamespace(
@@ -301,3 +306,33 @@ def test_proactive_briefing_returns_compare_and_priorities():
 
     assert out["summary"]
     assert out["priorities"]
+
+
+def test_market_freshness_normalizes_offset_timestamp_to_utc():
+    observed = (datetime.now(timezone.utc) - timedelta(hours=10)).astimezone(
+        timezone(timedelta(hours=3))
+    )
+
+    assert _freshness_multiplier(observed.isoformat()) == 1.08
+
+
+def test_proactive_briefing_normalizes_offset_timestamp_to_utc_window():
+    observed = (datetime.now(timezone.utc) - timedelta(hours=25)).astimezone(
+        timezone(timedelta(hours=3))
+    )
+    intel = SimpleNamespace(
+        get_latest_events=lambda limit=6: [
+            SimpleNamespace(
+                title="Offset timestamp event",
+                timestamp=observed,
+                category="tech",
+                tags=[],
+            )
+        ],
+        get_daily_brief=lambda user_id="default": {"daily_brief": "", "insights": []},
+    )
+
+    out = build_proactive_briefing(intel, user_id="ayex", limit=6)
+
+    assert out["count_24h"] == 0
+    assert out["count_prev_24_72h"] == 1

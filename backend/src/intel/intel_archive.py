@@ -7,6 +7,11 @@ from pathlib import Path
 from backend.src.intel.event_model import IntelEvent
 
 
+def _utc_now_naive() -> datetime:
+    """Return naive UTC to preserve the archive's existing timestamp format."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class IntelArchive:
     """
     Stores daily snapshots of intel events.
@@ -49,15 +54,15 @@ class IntelArchive:
         return out
 
     def get_yesterday_events(self) -> list[IntelEvent]:
-        day = datetime.utcnow().date() - timedelta(days=1)
+        day = datetime.now(timezone.utc).date() - timedelta(days=1)
         return self.get_events_by_date(day.isoformat())
 
     def get_today_events(self) -> list[IntelEvent]:
-        day = datetime.utcnow().date()
+        day = datetime.now(timezone.utc).date()
         return self.get_events_by_date(day.isoformat())
 
     def get_latest_by_category(self, category: str, date: str = None) -> dict:
-        target_date = date or datetime.utcnow().date().isoformat()
+        target_date = date or datetime.now(timezone.utc).date().isoformat()
         events = self.get_events_by_date(target_date)
         cat = str(category or "").strip().lower()
         filtered = [ev for ev in events if str(getattr(ev, "category", "") or "").strip().lower() == cat]
@@ -91,7 +96,7 @@ class IntelArchive:
             if ts.tzinfo is not None:
                 return ts.astimezone(timezone.utc).replace(tzinfo=None)
             return ts
-        return datetime.utcnow()
+        return _utc_now_naive()
 
     def _serialize_event(self, event: IntelEvent) -> dict:
         ts = self._to_utc_datetime(getattr(event, "timestamp", None))
@@ -112,12 +117,12 @@ class IntelArchive:
 
     def _deserialize_event(self, row: dict) -> IntelEvent:
         ts_raw = row.get("timestamp")
-        ts = datetime.utcnow()
+        ts = _utc_now_naive()
         if isinstance(ts_raw, str) and ts_raw.strip():
             try:
                 ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
             except ValueError:
-                ts = datetime.utcnow()
+                ts = _utc_now_naive()
         kwargs = {
             "title": str(row.get("title") or ""),
             "summary": str(row.get("summary") or ""),

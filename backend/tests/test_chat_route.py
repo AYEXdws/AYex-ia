@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import backend.src.routes.chat as chat_route
@@ -89,7 +89,7 @@ class _FakeIntel:
                 summary="BTC ve ETH guclu.",
                 category="economy",
                 source="coingecko",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["kripto", "btc"],
             ),
             SimpleNamespace(
@@ -97,7 +97,7 @@ class _FakeIntel:
                 summary="ASML onde.",
                 category="economy",
                 source="yahoo_finance",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["hisse", "asml"],
             ),
             SimpleNamespace(
@@ -105,7 +105,7 @@ class _FakeIntel:
                 summary="Kur baskisi suruyor.",
                 category="economy",
                 source="er_api",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["makro", "usdtry"],
             ),
             SimpleNamespace(
@@ -113,7 +113,7 @@ class _FakeIntel:
                 summary="Jeopolitik risk suruyor.",
                 category="global",
                 source="bbc_world",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["war"],
             ),
             SimpleNamespace(
@@ -121,7 +121,7 @@ class _FakeIntel:
                 summary="Critical RCE yamasi yayinlandi.",
                 category="security",
                 source="the_hacker_news",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["cve", "rce"],
             ),
         ]
@@ -210,7 +210,7 @@ class _FakeServices:
             summary="Fiyat 24 saatte dususte",
             category="economy",
             source="coingecko",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             tags=["btc"],
         )
         self.intel = _FakeIntel()
@@ -826,7 +826,7 @@ def test_format_all_events_respects_prompt_budget():
                 summary="A" * 400,
                 category="economy",
                 source="external_ingest",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 tags=["btc", "macro"],
             )
         )

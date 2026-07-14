@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 
 from backend.src.services.memory_summarizer import MemorySummarizer
@@ -30,3 +31,12 @@ def test_memory_retry_queue_processes_and_stores(tmp_path):
     context = memory.get_memory_context("btc")
     assert context
     assert "KONU" in context.upper() or "BTC" in context.upper()
+
+
+def test_memory_timestamp_parser_normalizes_offset_to_naive_utc(tmp_path):
+    memory = MemorySummarizer(make_settings(tmp_path))
+
+    parsed = memory._parse_ts("2026-01-01T03:00:00+03:00")
+
+    assert parsed == datetime(2026, 1, 1, 0, 0)
+    assert parsed.tzinfo is None

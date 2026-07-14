@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -632,7 +632,8 @@ def _freshness_multiplier(ts_value: Any) -> float:
         ts = datetime.fromisoformat(ts_value.replace("Z", "+00:00"))
     except ValueError:
         return 1.0
-    age_hours = max(0.0, (datetime.utcnow() - ts.replace(tzinfo=None)).total_seconds() / 3600.0)
+    ts_utc = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+    age_hours = max(0.0, (datetime.now(timezone.utc) - ts_utc).total_seconds() / 3600.0)
     if age_hours <= 8:
         return 1.16
     if age_hours <= 24:

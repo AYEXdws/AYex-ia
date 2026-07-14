@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from backend.src.intel.event_model import IntelEvent
 from backend.src.intel.intel_store import IntelStore
@@ -8,7 +8,7 @@ from backend.src.intel.intel_store import IntelStore
 
 def test_intel_store_rejects_same_source_same_title_within_day(tmp_path):
     store = IntelStore(persist_path=tmp_path / "intel_events.json")
-    ts = datetime.utcnow()
+    ts = datetime.now(timezone.utc)
     first = IntelEvent(
         title="We Found Eight Attack Vectors Inside AWS Bedrock. Here's What Attackers Can Do with Them",
         summary="summary one",
@@ -32,7 +32,7 @@ def test_intel_store_rejects_same_source_same_title_within_day(tmp_path):
 
 def test_intel_store_rejects_market_snapshots_with_same_signature(tmp_path):
     store = IntelStore(persist_path=tmp_path / "intel_events.json")
-    ts = datetime.utcnow()
+    ts = datetime.now(timezone.utc)
     first = IntelEvent(
         title="Kripto Piyasasi: BTC $70.77K | +2.90% (24s)",
         summary="btc summary",

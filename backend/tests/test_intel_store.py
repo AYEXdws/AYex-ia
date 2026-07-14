@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from backend.src.intel.event_model import IntelEvent
 from backend.src.intel.intel_archive import IntelArchive
@@ -15,7 +15,7 @@ def test_intel_store_restores_from_archive_and_persists(tmp_path):
         summary="btc hareketi",
         category="economy",
         importance=7,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         source="coingecko",
     )
     archive.archive_event(event)

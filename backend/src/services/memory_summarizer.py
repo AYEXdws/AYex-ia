@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +12,11 @@ from backend.src.config.env import BackendSettings
 from backend.src.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _utc_now_naive() -> datetime:
+    """Return naive UTC for compatibility with existing summary JSON records."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class MemorySummarizer:
@@ -58,7 +63,7 @@ class MemorySummarizer:
         if not transcript.strip():
             return False
         fingerprint = hashlib.sha256(f"{session_id}|{transcript}".encode("utf-8")).hexdigest()[:16]
-        now = datetime.utcnow()
+        now = _utc_now_naive()
         queued = {
             "id": uuid4().hex,
             "session_id": str(session_id or ""),
@@ -84,7 +89,7 @@ class MemorySummarizer:
 
     def process_retry_queue(self, openai_client, max_items: int = 2) -> int:
         safe_max = max(1, min(10, int(max_items or 2)))
-        now = datetime.utcnow()
+        now = _utc_now_naive()
         processed = 0
         to_process: list[dict] = []
 
@@ -145,9 +150,10 @@ class MemorySummarizer:
                     )
                     continue
                 backoff_minutes = min(60, 2 ** max(0, next_attempt - 1))
-                retry_at = datetime.utcnow() + timedelta(minutes=backoff_minutes)
+                now = _utc_now_naive()
+                retry_at = now + timedelta(minutes=backoff_minutes)
                 item["attempts"] = next_attempt
-                item["updated_at"] = datetime.utcnow().isoformat()
+                item["updated_at"] = now.isoformat()
                 item["next_retry_at"] = retry_at.isoformat()
                 item["last_error"] = str(exc)[:260]
                 retriable.append(item)
@@ -200,7 +206,7 @@ class MemorySummarizer:
 
     def get_recent_memories(self, days: int = 7, limit: int = 10) -> list:
         items = self._load()
-        cutoff = datetime.utcnow() - timedelta(days=max(1, days))
+        cutoff = _utc_now_naive() - timedelta(days=max(1, days))
         out: list[dict] = []
         for item in items:
             ts = self._parse_ts(str(item.get("timestamp") or ""))
@@ -245,7 +251,7 @@ class MemorySummarizer:
                 return {}
             keywords = self._extract_keywords(f"{summary}\n{transcript}", limit=6)
             topic = self._detect_topic(summary, keywords)
-            now = datetime.utcnow()
+            now = _utc_now_naive()
             entry = {
                 "id": uuid4().hex,
                 "date": now.date().isoformat(),
@@ -356,7 +362,10 @@ class MemorySummarizer:
         if not v:
             return None
         try:
-            return datetime.fromisoformat(v.replace("Z", "+00:00")).replace(tzinfo=None)
+            parsed = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
         except ValueError:
             return None
 
