@@ -245,10 +245,9 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- başarılı izole local release gate sonucunu browser/owner acceptance ile tamamlamak
-- v1 local candidate'ı gerçek kullanıcı verisiyle owner acceptance testinden geçirmek
-- active project state'i Ahmet'in güncel ana projesiyle doldurmak
-- desktop/mobile browser smoke sonuçlarını gerçek runtime üzerinde tekrar doğrulamak
+- 15 Temmuz canlı acceptance sonucunu kullanarak eski canonical AYEX-IA fazını açık bir Project State teklifiyle düzeltmek
+- bekleyen Project State teklifini içerik sahibi olarak Ahmet'in apply veya reject etmesi; sistemin kendiliğinden karar vermemesi
+- memory/action gerçek mutation recovery senaryolarını owner acceptance ile doğrulamak
 - release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
 
 Near-term priority:
@@ -267,10 +266,10 @@ Later priority:
 ## 11. Next Actions
 
 1. Ahmet gerçek runtime üzerinde login, session restore, aktif proje, memory ve action recovery kabulünü doğrular
-2. Secret/history cleanup kararı release öncesi kesinleştirilir
-3. Local integration branch için release commit/push kararı alınır
-4. Goals, routines ve tasks domain'leri proposal-first tasarlanır
-5. Provider-native streaming ve repo observation cache ayrı performans fazında ele alınır
+2. Bekleyen eski Project State teklifi açıkça uygulanır veya reddedilir; canonical kayıt güncel gerçeklikle yeniden teklif edilir
+3. Secret/history cleanup kararı release öncesi kesinleştirilir
+4. Local integration branch için release commit/push kararı alınır
+5. Goals, routines ve tasks domain'leri proposal-first tasarlanır; provider-native streaming ayrı performans fazında ele alınır
 
 ---
 

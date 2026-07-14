@@ -229,6 +229,17 @@ Role:
 5. Read-only response or explicit proposal is produced
 6. Any mutation passes approval, audit and rollback boundaries
 
+### Project State Review Flow
+1. UI veya chat yalnızca canonical `ProjectState` için bounded bir değişiklik teklifi üretir
+2. `GET /projects/{id}/state-proposals` private referansları ve sensitive-looking değerleri redacted gösterir
+3. Kullanıcı belirli teklifi açıkça apply veya reject eder; otomatik karar yoktur
+4. Apply, beklenen canonical version ile `BEGIN IMMEDIATE` transaction içinde karşılaştırılır
+5. Teklif apply anında yeniden sensitive/private-reference kontrolünden geçer
+6. Canonical state, compatibility projection, proposal status ve audit tek transaction içinde güncellenir
+7. Replay, yanlış proje, stale version ve doğrulanamayan içerik fail-closed davranır
+
+Bu akış auditlidir fakat Project State için ayrı undo endpoint'i henüz yoktur. Bu nedenle apply düşük frekanslı, insan-onaylı bir operatör işlemi olarak kalır.
+
 ### Repo Intelligence Flow
 1. User explicitly starts an observation
 2. Scanner traversal sırasında `.env*`, `.ayex`, generated/private runtime trees ve symlink yolları budar

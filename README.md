@@ -29,7 +29,7 @@ Current release line: `v1.0 local operator candidate`.
 
 - Operator truth: `GET /operator/snapshot`
 - Canonical project state: `GET /projects/{id}/state`
-- Proposal-only project updates: `POST /projects/{id}/state-proposals`
+- Reviewed project updates: proposal create/list plus explicit version-bound apply/reject; chat never applies state silently
 - Normal ve buffered NDJSON chat: `POST /chat`, `POST /chat/stream`
 - Reviewed memory lifecycle: approve, reject, apply, audit, reconciliation ve undo
 - Approval-bound düşük riskli action: yalnızca `document.create` için proposal, exact approval, execute, reconciliation ve undo
@@ -95,6 +95,7 @@ v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde 
 ## Safety Boundary
 
 - Memory writes reviewed state, explicit apply confirmation, audit, reconciliation ve undo ister.
+- Project State writes önce proposal olur; apply açık onay, canonical version eşleşmesi, sensitive/private-reference revalidation ve audit ister.
 - Düşük riskli belge oluşturma persisted proposal, session-bound signed approval ve ayrı execute confirmation ister.
 - The legacy generic filesystem write path is fail-closed.
 - Repo Intelligence traversal sırasında sensitive/generated ağaçları budar, symlink ve kök dışı yolları reddeder; `.env*`, `.ayex`, raw file content, private payload veya diff döndürmez.
@@ -108,6 +109,7 @@ v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde 
 - Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
 - Repo observation bütçe nedeniyle bilinçli olarak `partial` olabilir; eski fingerprint kullanan kayıtlar stale kabul edilir.
 - Action execution genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu destekler.
+- Project State apply auditlidir fakat ayrı bir undo endpoint'i henüz yoktur; yanlış bir onay yeni bir düzeltme teklifiyle giderilir.
 - Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
 
 ## Yerel Release Gate
