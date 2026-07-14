@@ -258,6 +258,10 @@ Apply öncesi canonical state snapshot ve integrity hash saklanır. `POST /proje
 5. Retry aynı operation kimliğiyle idempotent recovery yapar veya fail-closed kalır
 6. Bu düzen iki store'u tek transaction yapmaz; aradaki farkı görünür, denetlenebilir ve recoverable kılar
 
+Memory review route'u runtime `BackendSettings.memory_review_queue_path` ile aynı configured queue'yu kullanır. Tekrar approve/reject çağrıları audit üretmeden `409` ile kapanır. Apply veya undo HTTP 200 dönse bile frontend yalnız `ok=true`, synchronized reconciliation ve `reconciliation_required=false` koşullarında başarı gösterir.
+
+Düşük riskli action listesi ham target, payload, hash veya approval kaydı döndürmeden execution kimliği, reconciliation durumu ve izinli recovery yönünü taşır. Reload veya yeni sekmede frontend bu safe metadata ile retry/undo kimliğini yeniden kurar; backend aynı user, session, signed approval ve deterministic execution binding'i yeniden doğrular. `executing`, `approval_sync_required`, `undo_pending` ve manuel reconciliation durumları tamamlanmış başarı olarak sunulmaz.
+
 ### Chat Transport Truth
 1. `/chat` tam JSON cevap yoludur
 2. `/chat/stream` status ve heartbeat event'lerini erken verebilir

@@ -32,13 +32,16 @@ Apply; pending status, project binding, canonical version, sensitive-looking con
 - Intent negative: kişisel ders odağı sorusu cockpit status cevabına dönüşmedi.
 - Cockpit-aware chat: sistem durumu sorusu canonical odak, risk, pending counts ve tek sonraki adımı döndürdü.
 - Session persistence: canlı test mesajları reload sonrasında hem konuşmada hem session listesinde kaldı.
-- Project review: eski `v0.4` teklifi reddedildi; doğrulanmış v1 operator state'i uygulandı, gerçek runtime'da undo edildi ve yeni teklif olarak yeniden uygulandı. Final canonical kayıt `v4`, pending sayısı `0`.
+- Project review: eski `v0.4` teklifi reddedildi; doğrulanmış v1 operator state'i uygulandı, gerçek runtime'da undo edildi ve yeni teklif olarak yeniden uygulandı. Recovery kabulünden sonra canonical kayıt `v5` oldu ve pending sayısı `0` kaldı.
+- Memory owner acceptance: izole geçici store'da `pending_review → approved_for_persistence → active → rolled_back` zinciri synchronized olarak tamamlandı; kalıcı test artifact bırakılmadı.
+- Action owner acceptance: gerçek runtime UI'da teklif oluşturuldu, oturuma bağlandı, çalıştırıldı, reload sonrası backend execution metadata ile geri alma bağı yeniden bulundu ve belge geri alındı; eşleşen dosya kalmadı.
+- Recovery truth: degraded snapshot sıfırları artık doğrulanmış sonuç gibi gösterilmiyor; incomplete Memory/Action reconciliation başarı olarak etiketlenmiyor.
 - Browser console: doğrulanan akışta error/warn yoktu.
 
 ## Automated Verification
 
-- Backend full suite: `811 passed`, deprecation warning yok.
-- Frontend suite: `56 passed`.
+- Backend full suite: `818 passed`, deprecation warning yok.
+- Frontend suite: `65 passed`.
 - Frontend production build: başarılı; ayrı lazy workspace chunk korunuyor.
 - `git diff --check`: temiz.
 - Sensitive/private Project State create ve apply regresyon testleri: başarılı.
@@ -48,7 +51,7 @@ Apply; pending status, project binding, canonical version, sensitive-looking con
 - Raw memory evidence, action payload, patch diff/content, credential veya `.env/.ayex` içeriği UI'ya taşınmaz.
 - Project State apply kullanıcı onayı ve canonical version olmadan çalışmaz.
 - Repo intelligence patch üretmez veya uygulamaz.
-- Memory/action mutation sınırları bu entegrasyonda genişletilmedi.
+- Memory/action mutation sınırları yalnız mevcut lifecycle recovery'sini güvenli ve reload-safe yapmak için dar biçimde genişletildi; yeni operation türü açılmadı.
 - Hiçbir otomatik commit, push veya deployment yolu açılmadı.
 
 ## Remaining Risks
@@ -57,8 +60,9 @@ Apply; pending status, project binding, canonical version, sensitive-looking con
 2. Project State undo yalnız uygulanan sürüm hâlâ canonical ise çalışır; araya başka mutation girdiyse yeni proposal gerekir.
 3. `/chat/stream` provider-native first-token streaming değildir.
 4. JSONL compatibility ve SQLite canonical store tek fiziksel transaction değildir.
-5. Secret history ve remote release kararı bu entegrasyonun dışında kalır.
+5. Memory queue kararı ile review audit dosyası tek fiziksel transaction değildir; audit I/O failure için operator reconciliation runbook'u henüz yoktur.
+6. Secret history ve remote release kararı bu entegrasyonun dışında kalır.
 
 ## Next Safe Move
 
-Project State recovery kapısı tamamlandı. Sıradaki güvenli iş, memory/action recovery owner acceptance ve secret/history release kararını tamamlamaktır; provider-native streaming bundan sonra ayrı performans fazı olabilir.
+Project State ve Memory/Action recovery kabul kapıları tamamlandı. Sıradaki güvenli iş değişiklikleri atomik commitlere ayırmak, secret/history release kararını kesinleştirmek ve ardından provider-native streaming performans fazına geçmektir. Push bu rapor aşamasında yapılmaz.

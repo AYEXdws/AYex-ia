@@ -245,13 +245,13 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- güncellenmiş AYEX-IA Project State v4 üzerinden memory/action gerçek mutation recovery senaryolarını owner acceptance ile doğrulamak
-- Project State freshness ve exact-version undo sinyallerini operator snapshot içinde izlemeyi sürdürmek
+- AYEX-IA Project State v5 üzerinden doğrulanmış memory/action recovery temelini atomik commitlere ayırmak; push yapmamak
 - release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
+- eski düşük güvenli memory candidate için kullanıcı kararı alınana kadar apply yapmamak
 
 Near-term priority:
 - provider-native streaming veya daha iyi first-token deneyimi
-- memory/action lifecycle için daha açık audit geçmişi ve recovery UX
+- memory/action lifecycle için daha açık audit geçmişi ve manuel reconciliation operator runbook'u
 - repo observation performansını cache/fingerprint ile iyileştirmek
 
 Later priority:
@@ -264,11 +264,11 @@ Later priority:
 
 ## 11. Next Actions
 
-1. Ahmet gerçek runtime üzerinde login, session restore, aktif proje, memory ve action recovery kabulünü doğrular
+1. Entegrasyon değişiklikleri atomik commitlere ayrılır; push ertelenir
 2. Secret/history cleanup kararı release öncesi kesinleştirilir
-3. Local integration branch için release commit/push kararı alınır
-4. Goals, routines ve tasks domain'leri proposal-first tasarlanır
-5. Provider-native streaming ve latency ölçümü ayrı performans fazında ele alınır
+3. Eski memory candidate kullanıcı tarafından approve veya reject edilir; otomatik apply yapılmaz
+4. Provider-native streaming ve latency ölçümü ayrı performans fazında ele alınır
+5. Goals, routines ve tasks domain'leri proposal-first tasarlanır
 
 ---
 

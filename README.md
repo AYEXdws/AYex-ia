@@ -31,8 +31,8 @@ Current release line: `v1.0 local operator candidate`.
 - Canonical project state: `GET /projects/{id}/state`
 - Reviewed project updates: proposal create/list plus explicit version-bound apply/reject; chat never applies state silently
 - Normal ve buffered NDJSON chat: `POST /chat`, `POST /chat/stream`
-- Reviewed memory lifecycle: approve, reject, apply, audit, reconciliation ve undo
-- Approval-bound düşük riskli action: yalnızca `document.create` için proposal, exact approval, execute, reconciliation ve undo
+- Reviewed memory lifecycle: approve, reject, apply, audit, configured queue consistency, reconciliation ve undo
+- Approval-bound düşük riskli action: yalnızca `document.create` için proposal, exact approval, execute, reload-safe recovery, reconciliation ve undo
 - Repo Intelligence: dosya/byte/süre bütçeli gözlem, freshness/fingerprint doğrulaması ve proposal-only mimari yön
 
 Chat context precedence is fixed: current message, recent session, active project, approved memory, profile, then optional repo/intel metadata. Project state and approved memory are canonical; old conversation similarity cannot override them.
@@ -96,7 +96,7 @@ v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde 
 
 - Memory writes reviewed state, explicit apply confirmation, audit, reconciliation ve undo ister.
 - Project State writes önce proposal olur; apply açık onay, canonical version eşleşmesi, sensitive/private-reference revalidation ve audit ister.
-- Düşük riskli belge oluşturma persisted proposal, session-bound signed approval ve ayrı execute confirmation ister.
+- Düşük riskli belge oluşturma persisted proposal, session-bound signed approval ve ayrı execute confirmation ister; retry/undo aynı kullanıcı ve oturum bağını yeniden doğrular.
 - The legacy generic filesystem write path is fail-closed.
 - Repo Intelligence traversal sırasında sensitive/generated ağaçları budar, symlink ve kök dışı yolları reddeder; `.env*`, `.ayex`, raw file content, private payload veya diff döndürmez.
 - Self-change output is proposal-only; patch apply, commit and push are not exposed.
@@ -104,11 +104,11 @@ v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde 
 ## Known Limits
 
 - `/chat/stream` status/heartbeat ve buffered NDJSON parçaları üretir; provider-native token streaming değildir.
-- JSONL compatibility kayıtları ile SQLite canonical state tek fiziksel transaction değildir; memory/action reconciliation durumları bu sınırı görünür ve recoverable tutar.
+- JSONL compatibility kayıtları ile SQLite canonical state tek fiziksel transaction değildir; memory/action reconciliation durumları bu sınırı görünür ve recoverable tutar. Memory karar kaydı ile review audit dosyası da tek fiziksel transaction değildir.
 - Repo sanitization is deterministic allowlist/regex defense, not a complete DLP product.
 - Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
 - Repo observation bütçe nedeniyle bilinçli olarak `partial` olabilir; eski fingerprint kullanan kayıtlar stale kabul edilir.
-- Action execution genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu destekler.
+- Action execution genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu destekler. Recovery kimliği public listede yalnız güvenli execution metadata olarak görünür; payload, path ve approval verisi dönmez.
 - Project State apply, hash doğrulamalı önceki-state snapshot'ı ile geri alınabilir; undo yalnız exact applied version hâlâ canonical ise çalışır.
 - Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
 
