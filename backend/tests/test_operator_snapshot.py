@@ -71,8 +71,10 @@ def test_system_snapshot_has_one_consistent_truth_packet():
     assert out["focus"]["current_focus"] == "Canonical project state"
     assert out["focus"]["project_freshness"] == "stale"
     assert out["focus"]["next_action"] == "Refresh canonical project state."
-    assert out["focus"]["today_focus"] == "Canonical project state"
-    assert out["focus"]["next_step"] == "Refresh canonical project state."
+    assert out["focus"]["today_focus"] == "AYEX-IA projesinin durumunu güncelle ve bugünkü tek hamleyi doğrula."
+    assert "77 gündür güncellenmedi" in out["focus"]["top_risk"]
+    assert "eski kaydı güncel gerçek sayma" in out["focus"]["next_step"]
+    assert "yalnızca tarihsel kayıt" in out["focus"]["project_summary"]
     assert "truth_baseline" not in str(out)
     assert out["pending"] == {
         "memory": 1,
@@ -253,8 +255,9 @@ def test_snapshot_missing_canonical_state_does_not_fall_back_to_operator_script_
     assert out["focus"]["current_phase"] == ""
     assert out["focus"]["current_focus"] == ""
     assert out["focus"]["project_freshness"] == "unknown"
-    assert out["focus"]["today_focus"] == "Canonical snapshot tamamla."
-    assert out["focus"]["next_step"] == "Project State v1'e gec."
+    assert out["focus"]["today_focus"] == "Legacy project projesinin durumunu güncelle ve bugünkü tek hamleyi doğrula."
+    assert "güncelliği doğrulanamadı" in out["focus"]["top_risk"]
+    assert "eski kaydı güncel gerçek sayma" in out["focus"]["next_step"]
     assert "truth_baseline" not in str(out)
 
 

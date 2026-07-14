@@ -12,6 +12,8 @@ from backend.src.services.intent_router import CHAT_MODES, ChatIntentDecision, I
         ("Benim için hedeflerimi nasıl sadeleştirirsin?", "personal"),
         ("AYEX-IA projesinin sıradaki adımını planla", "project_work"),
         ("Cockpit ne diyor, bekleyenler ne?", "operator_status"),
+        ("AYEX-IA şu an ne durumda? Kısa ve net cevap ver.", "operator_status"),
+        ("Şu an nerede duruyoruz?", "operator_status"),
         ("Bekleyen patch'i onayla ve uygula", "action_request"),
         ("Bugünkü piyasa ve canlı veriler ne diyor?", "live_data"),
     ),

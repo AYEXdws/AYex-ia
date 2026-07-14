@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import backend.src.routes.chat as chat_route
 
 
@@ -122,3 +124,74 @@ def test_cockpit_summary_tolerates_missing_optional_snapshot_fields(monkeypatch)
     assert summary.approvals == 0
     assert summary.patch_proposals == 0
     assert "Bekleyen operatör kaydı görünmüyor." in reply
+
+
+def test_self_observation_chat_prefers_latest_safe_observation(monkeypatch):
+    row = {
+        "status": "completed",
+        "summary": "Safe persisted summary",
+        "result": {
+            "freshness_status": "fresh",
+            "total_files_indexed": 123,
+            "central_files_count": 8,
+            "reader_summary_count": 4,
+            "area_counts": {"backend": 70, "frontend": 53},
+            "architecture_label": "operator_os",
+            "strongest_layer": "Güvenli operator özeti.",
+            "weakest_layer": "Güncel proje durumu.",
+            "next_architecture_move": "Proje durumunu güncelle.",
+            "reader_items": [{"path": "backend/src/routes/chat.py"}],
+        },
+    }
+    services = SimpleNamespace(repo_observation=SimpleNamespace(latest=lambda: row))
+    monkeypatch.setattr(chat_route, "build_repo_map", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError()))
+
+    summary = chat_route._build_self_observation_chat_summary(services)
+    reply = chat_route._render_self_observation_chat_reply(summary, compact=True)
+
+    assert summary.ok is True
+    assert "123 dosyayı 2 alanda" in reply
+    assert "Proje durumunu güncelle." in reply
+    assert "Safe persisted summary" not in reply
+
+
+def test_self_observation_chat_marks_stale_observation_without_rescanning():
+    row = {
+        "status": "completed",
+        "result": {
+            "freshness_status": "stale",
+            "total_files_indexed": 100,
+            "area_counts": {"backend": 100},
+        },
+    }
+    services = SimpleNamespace(repo_observation=SimpleNamespace(latest=lambda: row))
+
+    summary = chat_route._build_self_observation_chat_summary(services)
+    reply = chat_route._render_self_observation_chat_reply(summary, compact=True)
+
+    assert summary.ok is False
+    assert "gözlem güncel değil" in reply
+    assert "son değişiklikleri temsil etmiyor" in reply
+    assert "gözlemini yenile" in reply
+
+
+def test_self_observation_chat_accepts_current_bounded_partial_observation():
+    row = {
+        "status": "partial",
+        "result": {
+            "freshness_status": "partial",
+            "total_files_indexed": 100,
+            "area_counts": {"backend": 100},
+            "weakest_layer": "Güncel proje durumu.",
+            "next_architecture_move": "Proje durumunu gözden geçir.",
+        },
+    }
+    services = SimpleNamespace(repo_observation=SimpleNamespace(latest=lambda: row))
+
+    summary = chat_route._build_self_observation_chat_summary(services)
+    reply = chat_route._render_self_observation_chat_reply(summary, compact=True)
+
+    assert summary.ok is True
+    assert "gözlem kısmi" in reply
+    assert "gözlemini yenile" not in reply
+    assert "Proje durumunu gözden geçir." in reply

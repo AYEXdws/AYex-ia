@@ -325,6 +325,21 @@ def test_chat_cockpit_status_query_uses_read_only_cockpit_summary():
     assert services.model.calls == 0
 
 
+def test_chat_live_operator_wording_does_not_fall_through_to_model():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="AYEX-IA şu an ne durumda? Kısa ve net cevap ver.")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_cockpit_status_query(payload.text) is True
+    assert out.metrics["source"] == "cockpit_status"
+    assert out.metrics["read_only"] is True
+    assert "Kritik risk:" in out.reply
+    assert "Bekleyenler:" in out.reply
+    assert "Tek sonraki hamle:" in out.reply
+    assert services.model.calls == 0
+
+
 def test_chat_daily_operator_question_uses_read_only_cockpit_summary():
     services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
     payload = ChatRequest(text="bugün nasıl ilerleyelim")
@@ -335,6 +350,18 @@ def test_chat_daily_operator_question_uses_read_only_cockpit_summary():
     assert out.metrics["intent"] == "cockpit_status"
     assert out.metrics["source"] == "cockpit_status"
     assert "Bugünkü ana odak:" in out.reply
+    assert services.model.calls == 0
+
+
+def test_chat_ready_operator_question_does_not_fall_through_to_model():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="Şu an nerede duruyoruz?")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_cockpit_status_query(payload.text) is True
+    assert out.metrics["source"] == "cockpit_status"
+    assert "Kısa hüküm:" in out.reply
     assert services.model.calls == 0
 
 
@@ -365,8 +392,24 @@ def test_chat_self_observation_query_detects_natural_file_visibility_question():
     assert out.metrics["intent"] == "self_observation"
     assert out.metrics["source"] == "self_observation"
     assert "Kısa hüküm:" in out.reply
-    assert "read-only" in out.reply
+    assert "salt okunur" in out.reply
     assert "kod uygulama yolu" in out.reply
+    assert services.model.calls == 0
+
+
+def test_chat_live_repo_observation_wording_uses_safe_repo_summary():
+    services = _FakeServices(model_text="Bu model cevabi kullanilmamali.")
+    payload = ChatRequest(text="Kendi repo gözlemine göre AYEX-IA'nın mevcut durumunu tek paragrafta anlat.")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_self_observation_query(payload.text) is True
+    assert out.metrics["source"] == "self_observation"
+    assert out.metrics["read_only"] is True
+    assert "Repo özeti:" in out.reply
+    assert "En büyük risk:" in out.reply
+    assert "Sıradaki geliştirme:" in out.reply
+    assert "\n" not in out.reply
     assert services.model.calls == 0
 
 

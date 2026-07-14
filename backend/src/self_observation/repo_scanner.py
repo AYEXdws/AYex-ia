@@ -246,30 +246,36 @@ def build_system_understanding(project_root: str | Path) -> dict[str, Any]:
     implemented = [
         "private FastAPI backend",
         "authenticated cockpit frontend",
-        "chat route",
-        "action approval and patch safety foundation",
-        "memory review queue and decision gate",
-        "operator daily loop",
+        "canonical operator snapshot and daily loop",
+        "canonical project state with freshness metadata and proposal-only updates",
+        "fast local chat, model routing, context precedence, and NDJSON streaming",
+        "reviewed memory lifecycle with apply, audit, and undo gates",
+        "approval-bound low-risk action lifecycle with rollback metadata",
+        "bounded repo observation with reader and architect agents",
     ]
     missing = [
-        "full repo reader agent with model summarization",
-        "architect agent orchestration",
-        "verified self-edit loop",
+        "fresh reviewed canonical project state for the current release",
+        "repo observation freshness inside the canonical operator snapshot",
+        "approval-gated self-change proposal to verified patch execution",
         "task/routine/goal write-capable state",
         "learning back into reviewed memory/project state",
     ]
-    top_risk = "uncommitted local work" if int(repo["git"].get("changed_count") or 0) else "self-improvement loop not yet implemented"
+    top_risk = (
+        "henüz commitlenmemiş yerel değişiklikler"
+        if int(repo["git"].get("changed_count") or 0)
+        else "kayıtlı proje durumu, uygulanmış sürümün gerisinde kalabilir"
+    )
     return {
         "ok": True,
         "read_only": True,
-        "current_identity": "AYEX-IA is a private personal cognitive OS and operator cockpit prototype.",
+        "current_identity": "AYEX-IA, özel ve yerel öncelikli bir kişisel işletim sistemi ile operatör merkezidir.",
         "implemented_capabilities": implemented,
         "designed_not_implemented": missing,
         "repo_shape": areas,
         "code_summary": code["summary"],
         "biggest_risk": top_risk,
-        "next_best_step": "Implement safe reader-agent summaries after deterministic repo scanning is stable.",
-        "confidence": "medium",
+        "next_best_step": "Kayıtlı proje durumunu inceleme zinciriyle güncelle; ardından güncel repo gözlemini operatör özetine bağla.",
+        "confidence": "high",
     }
 
 
@@ -279,29 +285,29 @@ def build_improvement_plan(project_root: str | Path) -> dict[str, Any]:
     priorities = [
         {
             "priority": 1,
-            "title": "Commit or push current self-improvement baseline",
-            "why_now": f"Branch has {changed} changed entries/ahead state signal; stabilize history before deeper agent work.",
+            "title": "Refresh canonical Project State through review",
+            "why_now": "The implemented release is ahead of the stored project phase, so operator answers need a reviewed current state.",
             "risk_level": "warning" if changed else "low",
-            "affected_files": [],
-            "verification_plan": ["git status --short --branch", "targeted backend tests", "frontend build"],
+            "affected_files": ["backend/src/projects", "backend/src/routes/projects.py"],
+            "verification_plan": ["project state proposal tests", "operator snapshot freshness tests"],
             "requires_user_approval": True,
         },
         {
             "priority": 2,
-            "title": "Add reader-agent file summary executor",
-            "why_now": "Deterministic scanner can choose safe files; next step is model-backed summaries with strict contract.",
+            "title": "Connect fresh repo observation to the operator snapshot",
+            "why_now": "Repo observation exists, but the daily operator truth packet does not yet expose its freshness and bounded summary.",
             "risk_level": "medium",
-            "affected_files": ["backend/src/self_observation", "backend/src/routes"],
-            "verification_plan": ["redaction tests", "no .env/.ayex raw read tests"],
+            "affected_files": ["backend/src/operator/snapshot.py", "backend/src/routes/operator_snapshot.py"],
+            "verification_plan": ["snapshot schema tests", "redaction tests", "stale observation tests"],
             "requires_user_approval": True,
         },
         {
             "priority": 3,
-            "title": "Connect self-understanding to chat",
-            "why_now": "Chat should answer repo/system questions from self-observation metadata.",
-            "risk_level": "medium",
-            "affected_files": ["backend/src/routes/chat.py"],
-            "verification_plan": ["chat route tests", "cockpit status tests"],
+            "title": "Lock operator and repo-aware chat quality",
+            "why_now": "Status and repo questions must stay on deterministic safe summaries instead of drifting into a generic model answer.",
+            "risk_level": "low",
+            "affected_files": ["backend/src/routes/chat.py", "backend/src/services/intent_router.py"],
+            "verification_plan": ["chat intent regression tests", "live browser status questions"],
             "requires_user_approval": True,
         },
         {
@@ -326,7 +332,7 @@ def build_improvement_plan(project_root: str | Path) -> dict[str, Any]:
     return {
         "ok": True,
         "read_only": True,
-        "summary": "AYEX-IA self-improvement should move from deterministic observation to reader summaries, architect planning, proposal-only patching, then verified learning.",
+        "summary": "AYEX-IA should first restore current project truth, then connect fresh repo observation to the operator snapshot before approval-gated self-change execution.",
         "priorities": priorities,
     }
 
@@ -392,23 +398,23 @@ def build_architect_review(project_root: str | Path) -> dict[str, Any]:
     area_counts = dict(repo.get("area_counts") or {})
     central_paths = [str(item.get("path") or "") for item in list(repo.get("central_files") or [])[:8] if item.get("path")]
     changed_count = _safe_number((repo.get("git") or {}).get("changed_count"))
-    weakest = "verified self-edit and learning loop"
-    strongest = "read-only cockpit, safety gates, and backend route structure"
+    weakest = "güncel proje durumu ve onaya bağlı kendi kodunu geliştirme zinciri"
+    strongest = "operatör özeti, denetimli hafıza/aksiyon kapıları ve sınırlı repo gözlemi"
     if not area_counts.get("frontend"):
         weakest = "frontend operator surface"
     elif not readers.get("summary_count"):
         weakest = "safe file reading contract execution"
     risk = "warning" if changed_count else "medium"
-    next_move = "Stabilize deterministic reader summaries, then connect proposal-only self-edit to approval-gated patch flow."
+    next_move = "Kayıtlı proje durumunu güncelle; ardından güncel repo gözlem metadatasını operatör özetine bağla."
     if changed_count:
-        next_move = "Stabilize or commit the dirty worktree before enabling any write-capable self-improvement step."
+        next_move = "Yazma yetkili bir geliştirme adımından önce çalışma alanındaki değişiklikleri doğrula ve mantıksal bir commit ile sabitle."
     return {
         "ok": True,
         "read_only": True,
         "architecture_label": "agentic_cockpit_foundation",
         "architecture_summary": (
-            "AYEX-IA currently has a private FastAPI/React operator cockpit with read-only self-observation. "
-            "It can inspect its repo shape and produce deterministic planning signals, but it is not yet an autonomous self-editing agent."
+            "AYEX-IA; özel FastAPI/React operatör merkezi, denetimli hafıza/aksiyon yaşam döngüleri ve sınırlı repo gözlemine sahip. "
+            "Kod tabanını inceleyip güvenli planlama sinyalleri üretebilir; açık teklif ve onay zinciri olmadan kendi kodunu değiştiremez."
         ),
         "strongest_layer": strongest,
         "weakest_layer": weakest,
@@ -416,7 +422,7 @@ def build_architect_review(project_root: str | Path) -> dict[str, Any]:
         "risk_level": risk,
         "constraints": [
             "No raw secret, .env, .ayex payload, diff, or private runtime content may be exposed.",
-            "Reader and architect layers are deterministic v0; no external model orchestration is wired here.",
+            "This immediate summary is deterministic; persisted observation jobs may use bounded reader and architect model calls.",
             "Self-edit must remain proposal-only until user approval and verification gates exist.",
         ],
         "evidence_paths": central_paths,
@@ -918,9 +924,14 @@ def repo_risk_flags(project_root: Path, *, git: dict[str, Any]) -> list[str]:
 
 
 def repo_summary(*, area_counts: Counter, git: dict[str, Any], central_count: int) -> str:
+    git_state = {
+        "clean": "temiz",
+        "dirty": "değişiklik içeriyor",
+        "unknown": "bilinmiyor",
+    }.get(str(git.get("working_tree_state") or "unknown"), "bilinmiyor")
     return (
-        f"AYEX-IA repo indexed with {sum(area_counts.values())} files across {len(area_counts)} areas; "
-        f"{central_count} central/high files identified; git state is {git.get('working_tree_state', 'unknown')}."
+        f"AYEX-IA kod deposu: {sum(area_counts.values())} dosya, {len(area_counts)} alan; "
+        f"{central_count} merkezi veya yüksek önemde dosya; Git çalışma alanı {git_state}."
     )
 
 

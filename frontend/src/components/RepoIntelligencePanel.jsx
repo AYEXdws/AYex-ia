@@ -458,7 +458,7 @@ export function normalizeRepoObservation(value, now = Date.now()) {
     || ['partial', 'degraded', 'budget_exhausted', 'timed_out'].includes(status);
   const readers = normalizeReaderItems(source.reader_items);
   const areas = normalizeAreaCounts(source.area_counts);
-  const risks = normalizeSafeList(source.risk_flags, REPO_RISK_LIMIT, 'Risk ayrıntısı güvenlik sınırı nedeniyle gösterilmiyor.');
+  const risks = normalizeRiskList(source.risk_flags);
   const readOnly = source.read_only === true;
 
   return {
@@ -629,6 +629,19 @@ function normalizeSafeList(value, limit, fallback) {
   return value.slice(0, limit).map((item) => safeDisplayText(item, fallback, 240));
 }
 
+function normalizeRiskList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, REPO_RISK_LIMIT).map((item) => {
+    const text = String(item ?? '').replace(/\s+/g, ' ').trim();
+    if (text === '.env exists but is not read') return 'Yerel ortam dosyası var; içeriği okunmuyor.';
+    if (text === '.ayex exists; raw runtime content is not read') return 'Yerel çalışma verisi var; ham içerik okunmuyor.';
+    const changed = text.match(/^working tree has (\d+) changed entries$/i);
+    if (changed) return `Çalışma alanında ${changed[1]} değişiklik var.`;
+    if (text === 'tmp_patch_test local artifact present') return 'Yerel test çıktısı bulunuyor.';
+    return safeDisplayText(text, 'Risk ayrıntısı güvenlik sınırı nedeniyle gösterilmiyor.', 240);
+  });
+}
+
 function safeObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -656,7 +669,10 @@ function safeOptionalCount(value) {
 function safeTimestamp(value) {
   const text = String(value ?? '').trim();
   if (!text || text.length > 40) return '';
-  const timestamp = Date.parse(text);
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)
+    ? `${text}Z`
+    : text;
+  const timestamp = Date.parse(normalized);
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : '';
 }
 

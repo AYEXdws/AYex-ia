@@ -68,6 +68,34 @@ test('freshness is explicit when available and otherwise derived from bounded ag
   assert.equal(normalizeFreshness('', '2026-07-12T08:00:00.000Z', NOW).state, 'stale');
 });
 
+test('naive backend timestamps are interpreted as UTC', () => {
+  const normalized = normalizeRepoObservation({
+    read_only: true,
+    created_at: '2026-07-14T12:00:00',
+    freshness_status: 'fresh',
+  }, Date.parse('2026-07-14T12:00:30Z'));
+
+  assert.equal(normalized.observedAtLabel, 'Az önce gözlemlendi.');
+});
+
+test('known safe repo risks are shown in Turkish', () => {
+  const normalized = normalizeRepoObservation({
+    read_only: true,
+    freshness_status: 'fresh',
+    risk_flags: [
+      '.env exists but is not read',
+      '.ayex exists; raw runtime content is not read',
+      'working tree has 11 changed entries',
+    ],
+  });
+
+  assert.deepEqual(normalized.risks, [
+    'Yerel ortam dosyası var; içeriği okunmuyor.',
+    'Yerel çalışma verisi var; ham içerik okunmuyor.',
+    'Çalışma alanında 11 değişiklik var.',
+  ]);
+});
+
 test('partial and exhausted observations are never presented as complete', () => {
   const observation = normalizeRepoObservation({
     read_only: true,

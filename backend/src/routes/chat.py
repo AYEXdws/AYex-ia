@@ -43,7 +43,7 @@ from backend.src.self_observation.repo_scanner import (
 )
 from backend.src.services.container import BackendServices
 from backend.src.services.live_feed_status import build_live_inventory, render_live_inventory_reply
-from backend.src.services.intent_router import classify_chat_mode
+from backend.src.services.intent_router import classify_chat_intent, classify_chat_mode
 from backend.src.services.market_decision import (
     build_decision_prompt_block,
     build_market_decision,
@@ -450,10 +450,17 @@ def _is_cockpit_status_query(text: str) -> bool:
     normalized = _normalize_cockpit_intent_text(text)
     if not normalized:
         return False
+    if classify_chat_intent(text).mode == "operator_status":
+        return True
     markers = (
         "ayex ia ne durumda",
+        "ayex ia su an ne durumda",
         "ayex ne durumda",
+        "ayex su an ne durumda",
+        "su an sistem ne durumda",
         "su an neredeyiz",
+        "su an nerede duruyoruz",
+        "nerede duruyoruz",
         "simdi neredeyiz",
         "sistemin durumu ne",
         "sistem durumu ne",
@@ -485,7 +492,10 @@ def _is_cockpit_status_query(text: str) -> bool:
     if any(marker in normalized for marker in markers):
         return True
     tokens = set(normalized.split())
-    has_status_word = any(word in tokens for word in ("durum", "durumu", "neredeyiz", "bekleyen", "bekleyenler"))
+    has_status_word = any(
+        word in tokens
+        for word in ("durum", "durumu", "durumda", "durumdayiz", "durumunu", "neredeyiz", "bekleyen", "bekleyenler")
+    )
     has_system_scope = any(scope in normalized for scope in ("ayex", "sistem", "proje", "project", "cockpit", "operator"))
     has_operator_question = bool(tokens & {"bugun", "bugunku", "once", "siradaki", "sonraki", "hamle", "odak", "risk"})
     has_direction_word = bool(tokens & {"ilerleyelim", "ilerlemeliyiz", "yapmaliyiz", "yapalim", "netlestirelim", "oneriyor"})
@@ -514,6 +524,11 @@ def _is_self_observation_query(text: str) -> bool:
         "dosyalarini gorebiliyor",
         "repo durumun ne",
         "repo durumu ne",
+        "repo gozlemine gore",
+        "repo gozlemine dayanarak",
+        "kendi repo gozlemine",
+        "repo ozetine gore",
+        "repo yapini anlat",
         "dosya haritan ne",
         "hangi dosyalar merkezi",
         "merkezi dosyalar",
@@ -533,7 +548,8 @@ def _is_self_observation_query(text: str) -> bool:
         return True
     tokens = set(normalized.split())
     has_self_scope = bool(tokens & {"kendini", "kendi", "repo", "dosya", "dosyalar", "dosyalarini", "sistem", "proje", "self"})
-    has_observation = bool(tokens & {"oku", "okuyabilsin", "gor", "gorebiliyor", "gorebiliyorsun", "goruyor", "goruyorsun", "harita", "merkezi", "gelistir"})
+    observation_prefixes = ("oku", "gor", "gozlem", "tara", "incele", "harita", "merkez", "gelistir")
+    has_observation = any(token.startswith(observation_prefixes) for token in tokens)
     has_ayex = "ayex" in tokens or "ayexia" in normalized or "ayex ia" in normalized
     if has_ayex and has_self_scope and has_observation:
         return True
@@ -891,7 +907,11 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
     )
 
 
-def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
+def _build_self_observation_chat_summary(services: BackendServices | None = None) -> _SelfObservationChatSummary:
+    persisted = _persisted_self_observation_chat_summary(services)
+    if persisted is not None:
+        return persisted
+
     source_status = {
         "repo_map": False,
         "system_understanding": False,
@@ -988,27 +1008,129 @@ def _build_self_observation_chat_summary() -> _SelfObservationChatSummary:
     )
 
 
-def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary) -> str:
-    prefix = "" if summary.ok else "Self-observation kaynakları şu an kısmen okunamadı, ama mevcut güvenli bağlama göre: "
+def _persisted_self_observation_chat_summary(
+    services: BackendServices | None,
+) -> _SelfObservationChatSummary | None:
+    provider = getattr(services, "repo_observation", None) if services is not None else None
+    if provider is None or not hasattr(provider, "latest"):
+        return None
+    try:
+        row = _safe_mapping(provider.latest())
+    except Exception:
+        return None
+    if not row:
+        return None
+
+    result = _safe_mapping(row.get("result"))
+    freshness = str(result.get("freshness_status") or "unknown").strip().lower()
+    freshness_labels = {
+        "fresh": "güncel",
+        "partial": "kısmi",
+        "stale": "güncel değil",
+        "unknown": "doğrulanamadı",
+    }
+    total_files = _safe_int(result.get("total_files_indexed"))
+    areas = _safe_mapping(result.get("area_counts"))
+    central_count = _safe_int(result.get("central_files_count"))
+    repo_summary = (
+        f"Son güvenli repo gözlemi {total_files} dosyayı {len(areas)} alanda indeksledi; "
+        f"{central_count} merkezi dosya belirlendi ve gözlem {freshness_labels.get(freshness, 'doğrulanamadı')}."
+    )
+
+    reader_items = [
+        _safe_mapping(item)
+        for item in list(result.get("reader_items") or [])[:6]
+    ]
+    central_files = [
+        _safe_snapshot_text(item.get("path"), "", limit=180)
+        for item in reader_items
+        if _safe_snapshot_text(item.get("path"), "", limit=180)
+    ]
+    weakest_layer = _safe_snapshot_text(
+        result.get("weakest_layer"),
+        "Güncel proje durumu ve onaya bağlı geliştirme zinciri.",
+        limit=240,
+    )
+    if freshness == "stale":
+        top_risk = "Repo gözlemi kod tabanındaki son değişiklikleri temsil etmiyor."
+        next_best_step = "Sistem alanından güvenli repo gözlemini yenile; sonra geliştirme kararını güncel özet üzerinden ver."
+    elif freshness == "unknown":
+        top_risk = "Repo gözleminin kapsamı veya güncelliği tam doğrulanamadı."
+        next_best_step = "Repo gözlemini güvenli sınırlar içinde yenile ve eksik kaynakları doğrula."
+    else:
+        top_risk = weakest_layer
+        next_best_step = _safe_snapshot_text(
+            result.get("next_architecture_move"),
+            "Kayıtlı proje durumunu güncelle ve repo gözlemini operatör özetine bağla.",
+            limit=320,
+        )
+
+    source_status = {
+        "repo_map": True,
+        "system_understanding": True,
+        "reader_summaries": bool(result.get("reader_summary_count")),
+        "architect_review": bool(result.get("architecture_label")),
+        "improvement_plan": bool(result.get("next_architecture_move")),
+        "self_edit_proposals": False,
+        "proposal_preview": False,
+        "verified_apply_loop": True,
+    }
+    return _SelfObservationChatSummary(
+        ok=freshness in {"fresh", "partial"},
+        repo_summary=repo_summary,
+        current_identity="AYEX-IA, özel ve yerel öncelikli bir kişisel işletim sistemi ile operatör merkezidir.",
+        central_files=central_files,
+        top_risk=top_risk,
+        next_best_step=next_best_step,
+        architecture_summary=_safe_snapshot_text(
+            result.get("strongest_layer"),
+            "Operatör özeti, güvenlik kapıları ve sınırlı repo gözlemi çalışıyor.",
+            limit=320,
+        ),
+        weakest_layer=weakest_layer,
+        proposal_count=0,
+        proposal_preview_title="Değişiklik teklifi bu yanıtta üretilmedi.",
+        proposal_preview_risk=str(result.get("risk_level") or "unknown")[:24],
+        reader_summary_count=_safe_int(result.get("reader_summary_count")),
+        apply_enabled=False,
+        source_status=source_status,
+    )
+
+
+def _render_self_observation_chat_reply(summary: _SelfObservationChatSummary, *, compact: bool = False) -> str:
+    if summary.ok:
+        prefix = ""
+    elif "gözlem güncel değil" in summary.repo_summary:
+        prefix = "Repo gözlemi güncel değil; kayıtlı güvenli özet üzerinden sınırlı yanıt: "
+    else:
+        prefix = "Repo gözlem kaynakları kısmen okunamadı; mevcut güvenli bağlama göre: "
     source_total = len(summary.source_status)
     source_ok = sum(1 for value in summary.source_status.values() if value)
     central = ", ".join(summary.central_files[:5]) if summary.central_files else "Merkezi dosya listesi şu an okunamadı."
     execution_note = "kapalı" if not summary.apply_enabled else "açık"
-    return "\n\n".join(
-        [
-            f"{prefix}Kısa hüküm: AYEX-IA şu an kendini okuyabilen read-only operator/self-observation prototipi; henüz kendi kodunu otomatik değiştiren agent değil.",
-            f"Repo durumu: {summary.repo_summary}",
-            f"Kimlik: {summary.current_identity}",
-            f"Merkezi dosyalar: {central}",
-            f"Architect okuması: {summary.architecture_summary}",
-            f"En zayıf katman: {summary.weakest_layer}",
-            f"En büyük risk: {summary.top_risk}",
-            f"Sıradaki geliştirme: {summary.next_best_step}",
-            f"Önerilen preview: {summary.proposal_preview_title} · risk {summary.proposal_preview_risk}",
-            f"Bekleyen agentic katman: {summary.reader_summary_count} reader summary, {summary.proposal_count} proposal-only self-edit önerisi; kod uygulama yolu {execution_note}.",
-            f"Kaynak durumu: {source_ok}/{source_total} read-only self-observation kaynağı okundu.",
-        ]
-    )
+    lines = [
+        (
+            f"{prefix}Kısa hüküm: AYEX-IA kendi kod tabanının güvenli haritasını salt okunur olarak okuyabiliyor; "
+            "kendi başına kod değiştirmiyor."
+        ),
+        f"Repo özeti: {summary.repo_summary}",
+        f"Sistem kimliği: {summary.current_identity}",
+        f"Merkezi dosyalar: {central}",
+        f"Mimari durum: {summary.architecture_summary}",
+        f"En zayıf katman: {summary.weakest_layer}",
+        f"En büyük risk: {summary.top_risk}",
+        f"Sıradaki geliştirme: {summary.next_best_step}",
+        f"Güvenlik sınırı: Bu yanıt değişiklik üretmez; kod uygulama yolu {execution_note}.",
+        f"Kaynak durumu: {source_ok}/{source_total} güvenli repo gözlem kaynağı okundu.",
+    ]
+    if compact:
+        return " ".join(lines[index] for index in (0, 1, 6, 7, 8))
+    return "\n\n".join(lines)
+
+
+def _prefers_compact_status_reply(text: str) -> bool:
+    normalized = _normalize_cockpit_intent_text(text)
+    return any(marker in normalized for marker in ("kisa", "tek paragraf", "ozet", "net cevap"))
 
 
 def _build_self_observation_chat_response(
@@ -1020,10 +1142,14 @@ def _build_self_observation_chat_response(
     memory_review_enqueue_metrics: dict[str, Any],
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
+    request_text: str = "",
 ) -> ChatResponse:
-    summary = _build_self_observation_chat_summary()
-    reply = _render_self_observation_chat_reply(summary)
-    repo_files_match = re.search(r"with ([0-9]+) files", summary.repo_summary)
+    summary = _build_self_observation_chat_summary(services)
+    reply = _render_self_observation_chat_reply(
+        summary,
+        compact=_prefers_compact_status_reply(request_text),
+    )
+    repo_files_match = re.search(r"(?:with|:)\s*([0-9]+)\s*(?:files|dosya)", summary.repo_summary)
     repo_files_indexed = _safe_int(repo_files_match.group(1)) if repo_files_match else 0
     assistant_message = services.chat_store.append_message(
         session_id,
@@ -1075,7 +1201,7 @@ def _build_self_observation_chat_response(
     )
 
 
-def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
+def _render_cockpit_chat_reply(summary: _CockpitChatSummary, *, compact: bool = False) -> str:
     snapshot_available = bool(summary.source_status.get("operator_snapshot"))
     prefix = "" if snapshot_available else "Ana operatör özeti şu an okunamadı. Güvenli sınırlı yanıt: "
     lines = [
@@ -1089,7 +1215,8 @@ def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
         lines.insert(2, f"Proje zemini: {summary.project_summary}")
     if summary.freshness_note:
         lines.insert(-1, f"Veri güncelliği: {summary.freshness_note}")
-    return "\n\n".join(line for line in lines if line.strip())
+    separator = " " if compact else "\n\n"
+    return separator.join(line for line in lines if line.strip())
 
 
 def _build_cockpit_chat_response(
@@ -1101,9 +1228,13 @@ def _build_cockpit_chat_response(
     memory_review_enqueue_metrics: dict[str, Any],
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
+    request_text: str = "",
 ) -> ChatResponse:
     summary = _build_cockpit_chat_summary()
-    reply = _render_cockpit_chat_reply(summary)
+    reply = _render_cockpit_chat_reply(
+        summary,
+        compact=_prefers_compact_status_reply(request_text),
+    )
     assistant_message = services.chat_store.append_message(
         session_id,
         role="assistant",
@@ -1895,6 +2026,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             memory_review_enqueue_metrics=memory_review_enqueue_metrics,
             understanding_metrics=understanding_metrics,
             answer_specificity_metrics=answer_specificity_metrics,
+            request_text=text,
         )
     if cockpit_status_query:
         _raise_if_chat_cancelled(request)
@@ -1906,6 +2038,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             memory_review_enqueue_metrics=memory_review_enqueue_metrics,
             understanding_metrics=understanding_metrics,
             answer_specificity_metrics=answer_specificity_metrics,
+            request_text=text,
         )
 
     dedup = None

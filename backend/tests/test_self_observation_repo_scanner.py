@@ -61,8 +61,12 @@ def test_self_observation_outputs_planner_contract_and_understanding(tmp_path):
 
     assert contract["model_role"] == "cheap_reader_agent"
     assert ".env" in contract["forbidden_inputs"]
-    assert understanding["current_identity"]
+    assert "kişisel işletim sistemi" in understanding["current_identity"]
+    assert "bounded repo observation with reader and architect agents" in understanding["implemented_capabilities"]
+    assert "full repo reader agent with model summarization" not in understanding["designed_not_implemented"]
+    assert "kayıtlı proje durumu" in understanding["biggest_risk"]
     assert plan["priorities"]
+    assert plan["priorities"][0]["title"] == "Refresh canonical Project State through review"
     assert all(item["requires_user_approval"] for item in plan["priorities"])
 
 

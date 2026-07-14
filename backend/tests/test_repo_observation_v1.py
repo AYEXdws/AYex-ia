@@ -186,6 +186,37 @@ def test_repo_observation_marks_budget_limited_scan_partial_and_blocks_proposal(
     assert store.counts()["self_change_proposals"] == 0
 
 
+def test_partial_repo_observation_still_detects_later_repo_changes(tmp_path, monkeypatch):
+    _repo(tmp_path)
+    store = SQLiteStateStore(tmp_path / "state.db")
+    service = RepoObservationService(state_store=store, project_root=tmp_path)
+
+    from backend.src.self_observation import service as service_module
+
+    real_build_reader_summaries = service_module.build_reader_summaries
+
+    def partial_reader_summaries(project_root, limit=8):
+        result = real_build_reader_summaries(project_root, limit=limit)
+        result["scan"] = {
+            **dict(result.get("scan") or {}),
+            "partial": True,
+            "partial_reasons": ["bounded_content_limit"],
+        }
+        return result
+
+    monkeypatch.setattr(service_module, "build_reader_summaries", partial_reader_summaries)
+    observed = service.observe(created_by="ahmet")
+    assert observed["result"]["freshness_status"] == "partial"
+
+    (tmp_path / "README.md").write_text("# AYEX-IA\n\nChanged after partial observation.\n", encoding="utf-8")
+    latest = service.latest()
+
+    assert latest is not None
+    assert latest["result"]["freshness_status"] == "stale"
+    assert latest["result"]["freshness_reason"] == "repo_changed_since_observation"
+    assert latest["result"]["fingerprint_matches"] is False
+
+
 def test_repo_observation_missing_state_fails_closed_without_implicit_scan(tmp_path, monkeypatch):
     _repo(tmp_path)
     store = SQLiteStateStore(tmp_path / "state.db")

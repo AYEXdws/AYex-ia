@@ -289,23 +289,9 @@ class RepoObservationService:
         enriched = dict(row)
         result = dict(enriched.get("result") or {})
         observed_partial = bool(result.get("partial")) or str(result.get("freshness_status") or "") == "partial"
-        if observed_partial:
-            result.update(
-                {
-                    "freshness_status": "partial",
-                    "freshness_reason": self._safe_reason(
-                        result.get("freshness_reason"), "observation_was_partial"
-                    ),
-                    "fingerprint_matches": None,
-                    "freshness_checked_at": _utc_now(),
-                }
-            )
-            enriched["result"] = result
-            return enriched
-
         current = self._capture_repo_state()
         current_fingerprint = str(current.get("fingerprint") or "")
-        if not current_fingerprint or current.get("partial_reasons"):
+        if not current_fingerprint:
             result.update(
                 {
                     "freshness_status": "unknown",
@@ -320,6 +306,26 @@ class RepoObservationService:
                     "freshness_status": "stale",
                     "freshness_reason": "repo_changed_since_observation",
                     "fingerprint_matches": False,
+                    "freshness_checked_at": _utc_now(),
+                }
+            )
+        elif observed_partial:
+            result.update(
+                {
+                    "freshness_status": "partial",
+                    "freshness_reason": self._safe_reason(
+                        result.get("freshness_reason"), "observation_was_partial"
+                    ),
+                    "fingerprint_matches": True,
+                    "freshness_checked_at": _utc_now(),
+                }
+            )
+        elif current.get("partial_reasons"):
+            result.update(
+                {
+                    "freshness_status": "unknown",
+                    "freshness_reason": "current_repo_metadata_unavailable",
+                    "fingerprint_matches": None,
                     "freshness_checked_at": _utc_now(),
                 }
             )

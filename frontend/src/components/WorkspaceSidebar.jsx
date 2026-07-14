@@ -150,6 +150,9 @@ function formatSessionDate(value) {
 
 function projectStateLabel(project) {
   if (!project) return 'Bir proje seç';
+  if (project.freshness === 'stale' || project.freshness === 'unknown') {
+    return 'Proje durumu gözden geçirilmeli';
+  }
   const focus = String(project.current_focus || project.status || 'aktif')
     .replace(/Memory Relevance/gi, 'Hafıza Uygunluğu')
     .replace(/live verification/gi, 'canlı doğrulama')

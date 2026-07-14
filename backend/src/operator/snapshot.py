@@ -134,6 +134,23 @@ def build_system_snapshot(
     project_focus = _safe_project_text(active.get("current_focus"), limit=160)
     project_freshness = _project_freshness(active.get("freshness"))
     project_next_action = _safe_project_text(active.get("next_action"), limit=160)
+    project_is_stale = bool(stale_sources)
+    active_project_name = _text(active.get("name"), "Aktif proje")
+    stale_focus = f"{active_project_name} projesinin durumunu güncelle ve bugünkü tek hamleyi doğrula."
+    stale_risk = (
+        f"{active_project_name} projesinin durumu {project_age_days} gündür güncellenmedi; "
+        "kayıtlı faz mevcut durumu temsil etmeyebilir."
+        if project_age_days is not None
+        else f"{active_project_name} projesinin güncelliği doğrulanamadı."
+    )
+    stale_next_step = (
+        f"{active_project_name} için mevcut faz, bugünkü odak ve tek sonraki hamle değişikliğini teklif et; "
+        "onaylanana kadar eski kaydı güncel gerçek sayma."
+    )
+    stale_summary = (
+        f"Aktif proje {active_project_name}. Kayıtlı proje durumu güncel değil; "
+        "eski faz bilgisi yalnızca tarihsel kayıt olarak ele alınmalı."
+    )
 
     return {
         "ok": not unhealthy_required_sources,
@@ -154,15 +171,21 @@ def build_system_snapshot(
             "current_focus": project_focus,
             "project_freshness": project_freshness,
             "next_action": project_next_action,
-            "today_focus": project_focus
+            "today_focus": stale_focus
+            if project_is_stale
+            else project_focus
             or _first(focus_items, _text(active.get("summary"), project_data.get("project_summary"))),
-            "top_risk": _first(blockers, health_reason),
-            "next_step": project_next_action
+            "top_risk": stale_risk if project_is_stale else _first(blockers, health_reason),
+            "next_step": stale_next_step
+            if project_is_stale
+            else project_next_action
             or _first(
                 sequence,
                 _text(project_data.get("recommended_next_step"), operator_data.get("recommended_next_step")),
             ),
-            "project_summary": _text(project_data.get("project_summary"), active.get("summary")),
+            "project_summary": stale_summary
+            if project_is_stale
+            else _text(project_data.get("project_summary"), active.get("summary")),
         },
         "pending": pending,
         "repo": {

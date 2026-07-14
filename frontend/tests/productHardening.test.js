@@ -80,3 +80,8 @@ test('product shell has a fail-soft boundary and mobile logout', () => {
   assert.match(sidebarSource, /aria-label="Oturumu kapat"/);
   assert.match(sidebarSource, /className="mobile-nav-logout"/);
 });
+
+test('sidebar never presents stale project focus as current truth', () => {
+  assert.match(sidebarSource, /project\.freshness === 'stale'/);
+  assert.match(sidebarSource, /Proje durumu gözden geçirilmeli/);
+});
