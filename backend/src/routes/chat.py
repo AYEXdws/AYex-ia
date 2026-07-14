@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +30,7 @@ from backend.src.context_engine.store import ContextStoreError
 from backend.src.routes.deps import get_services
 from backend.src.routes.operator_snapshot import operator_snapshot
 from backend.src.schemas import ChatRequest, ChatResponse
+from backend.src.operator.chat_telemetry import build_latency_routing_signal, record_chat_latency
 from backend.src.self_observation.repo_scanner import (
     build_architect_review,
     build_improvement_plan,
@@ -65,6 +68,29 @@ logger = get_logger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 CHAT_EXTERNAL_INTEL_ENABLED = False
+CHAT_STREAM_HEARTBEAT_SEC = 1.5
+CHAT_STREAM_TIMEOUT_SEC = 90.0
+CHAT_IDEMPOTENCY_EXPLICIT_TTL_SEC = 120.0
+CHAT_IDEMPOTENCY_IMPLICIT_TTL_SEC = 15.0
+CHAT_IDEMPOTENCY_WAIT_SEC = 120.0
+CHAT_IDEMPOTENCY_MAX_ENTRIES = 256
+
+
+class _ChatCancelled(RuntimeError):
+    pass
+
+
+@dataclass
+class _ChatIdempotencyEntry:
+    created_at: float
+    ttl_sec: float
+    completed: threading.Event
+    response: ChatResponse | None = None
+    error: str = ""
+
+
+_CHAT_IDEMPOTENCY_LOCK = threading.RLock()
+_CHAT_IDEMPOTENCY: dict[str, _ChatIdempotencyEntry] = {}
 
 
 _NO_DATA_MARKERS = (
@@ -249,8 +275,10 @@ def _select_model_simple(
     conversation_turn_count: int = 0,
     allow_anthropic: bool = True,
     allow_openai: bool = True,
+    latency_signal: dict[str, Any] | None = None,
 ) -> ModelSelection:
     """Sistematik model secimi (4 model)."""
+    safe_latency = latency_signal if isinstance(latency_signal, dict) else {}
     return select_model(
         text=text,
         chat_model=getattr(settings, "ayex_chat_model", "claude-haiku-4-5-20251001"),
@@ -261,6 +289,10 @@ def _select_model_simple(
         conversation_turn_count=max(0, int(conversation_turn_count or 0)),
         allow_anthropic=allow_anthropic,
         allow_openai=allow_openai,
+        observed_p95_latency_ms=(
+            int(safe_latency.get("p95_latency_ms") or 0) if safe_latency.get("available") else None
+        ),
+        latency_budget_ms=(int(safe_latency.get("budget_ms") or 0) if safe_latency.get("available") else None),
     )
 
 
@@ -1629,9 +1661,151 @@ async def _async_memory_summary(services: BackendServices, session_id: str) -> N
         logger.warning("MEMORY_SUMMARY_FAILED error=%s", str(exc))
 
 
+def _request_cancel_event(request: Request) -> threading.Event:
+    state = getattr(request, "state", None)
+    existing = getattr(state, "_ayex_chat_cancel", None) if state is not None else None
+    if isinstance(existing, threading.Event):
+        return existing
+    event = threading.Event()
+    if state is not None:
+        setattr(state, "_ayex_chat_cancel", event)
+    return event
+
+
+def _raise_if_chat_cancelled(request: Request) -> None:
+    if _request_cancel_event(request).is_set():
+        raise _ChatCancelled("chat request cancelled")
+
+
+def _cancel_chat_request(request: Request) -> None:
+    _request_cancel_event(request).set()
+
+
+def _chat_idempotency_identity(payload: ChatRequest, request: Request) -> tuple[str, float] | None:
+    state = getattr(request, "state", None)
+    user_id = str(getattr(state, "user_id", "ayex") or "ayex")[:80]
+    headers = getattr(request, "headers", None)
+    explicit = ""
+    if headers is not None:
+        try:
+            explicit = str(headers.get("x-idempotency-key") or headers.get("x-request-id") or "").strip()
+        except Exception:
+            explicit = ""
+    if explicit and re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", explicit):
+        digest = hashlib.sha256(f"{user_id}|{explicit}".encode("utf-8")).hexdigest()
+        return f"explicit:{digest}", CHAT_IDEMPOTENCY_EXPLICIT_TTL_SEC
+
+    try:
+        path = str(getattr(getattr(request, "url", None), "path", "") or "")
+    except Exception:
+        path = ""
+    if path not in {"/chat", "/chat/stream"}:
+        return None
+
+    material = "|".join(
+        (
+            user_id,
+            str(payload.session_id or "").strip(),
+            str(payload.project_id or "").strip(),
+            str(payload.workspace or "").strip(),
+            str(payload.model or "").strip(),
+            str(payload.text or "").strip(),
+        )
+    )
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"implicit:{digest}", CHAT_IDEMPOTENCY_IMPLICIT_TTL_SEC
+
+
+def _claim_chat_idempotency(identity: tuple[str, float]) -> tuple[_ChatIdempotencyEntry, bool]:
+    key, ttl_sec = identity
+    now = time.monotonic()
+    with _CHAT_IDEMPOTENCY_LOCK:
+        expired = [
+            item_key
+            for item_key, item in _CHAT_IDEMPOTENCY.items()
+            if item.completed.is_set() and (now - item.created_at) > item.ttl_sec
+        ]
+        for item_key in expired:
+            _CHAT_IDEMPOTENCY.pop(item_key, None)
+        existing = _CHAT_IDEMPOTENCY.get(key)
+        if existing is not None:
+            return existing, False
+        if len(_CHAT_IDEMPOTENCY) >= CHAT_IDEMPOTENCY_MAX_ENTRIES:
+            completed = sorted(
+                (
+                    (item.created_at, item_key)
+                    for item_key, item in _CHAT_IDEMPOTENCY.items()
+                    if item.completed.is_set()
+                )
+            )
+            for _, item_key in completed[: max(1, len(_CHAT_IDEMPOTENCY) - CHAT_IDEMPOTENCY_MAX_ENTRIES + 1)]:
+                _CHAT_IDEMPOTENCY.pop(item_key, None)
+        if len(_CHAT_IDEMPOTENCY) >= CHAT_IDEMPOTENCY_MAX_ENTRIES:
+            return (
+                _ChatIdempotencyEntry(
+                    created_at=now,
+                    ttl_sec=max(1.0, float(ttl_sec)),
+                    completed=threading.Event(),
+                ),
+                True,
+            )
+        entry = _ChatIdempotencyEntry(
+            created_at=now,
+            ttl_sec=max(1.0, float(ttl_sec)),
+            completed=threading.Event(),
+        )
+        _CHAT_IDEMPOTENCY[key] = entry
+        return entry, True
+
+
+def _copy_chat_response(response: ChatResponse, *, idempotent_replay: bool) -> ChatResponse:
+    metrics = dict(response.metrics or {})
+    metrics["idempotent_replay"] = bool(idempotent_replay)
+    return ChatResponse(reply=response.reply, session_id=response.session_id, metrics=metrics)
+
+
+async def _execute_chat_request(
+    payload: ChatRequest,
+    request: Request,
+    services: BackendServices,
+) -> ChatResponse:
+    identity = _chat_idempotency_identity(payload, request)
+    if identity is None:
+        return _chat_sync(payload, request, services)
+
+    entry, owner = _claim_chat_idempotency(identity)
+    if not owner:
+        completed = await asyncio.to_thread(entry.completed.wait, CHAT_IDEMPOTENCY_WAIT_SEC)
+        if not completed:
+            raise TimeoutError("chat request is still processing")
+        if entry.response is not None:
+            return _copy_chat_response(entry.response, idempotent_replay=True)
+        raise RuntimeError("chat request did not complete")
+
+    run_in_thread = bool(getattr(getattr(request, "state", None), "_ayex_stream_transport", False))
+    try:
+        if run_in_thread:
+            response = await asyncio.to_thread(_chat_sync, payload, request, services)
+        else:
+            response = _chat_sync(payload, request, services)
+        entry.response = _copy_chat_response(response, idempotent_replay=False)
+        return _copy_chat_response(entry.response, idempotent_replay=False)
+    except BaseException:
+        entry.error = "chat_failed"
+        raise
+    finally:
+        entry.completed.set()
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, request: Request, services: BackendServices = Depends(get_services)) -> ChatResponse:
-    """Ana chat endpoint. Basit akis: veri topla -> LLM'e gonder -> cevap don."""
+    """Canonical compatibility endpoint with bounded request idempotency."""
+
+    return await _execute_chat_request(payload, request, services)
+
+
+def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices) -> ChatResponse:
+    """Canonical synchronous chat implementation shared by request transports."""
     text = (payload.text or "").strip()
     if not text:
         return ChatResponse(reply="Bos mesaj gonderilemez.", session_id=payload.session_id or "", metrics={"ok": False})
@@ -1672,6 +1846,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     if not cockpit_status_query and not self_observation_query:
         memory_review_enqueue_metrics = _build_memory_review_enqueue_metrics(memory_candidate_batch, services.settings)
 
+    _raise_if_chat_cancelled(request)
     session = services.chat_store.ensure_session(payload.session_id, title_hint=text)
     services.chat_store.append_message(session.id, role="user", text=text, source="user")
     append_state_message(
@@ -1682,6 +1857,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         metadata={"source": "chat", **project_metrics},
     )
     if chat_mode == "action_request":
+        _raise_if_chat_cancelled(request)
         return _build_action_request_chat_response(
             services=services,
             session_id=session.id,
@@ -1695,6 +1871,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         )
     quick_reply = "" if cockpit_status_query or self_observation_query else _quick_local_reply(text)
     if quick_reply:
+        _raise_if_chat_cancelled(request)
         return _build_quick_local_chat_response(
             services=services,
             session_id=session.id,
@@ -1706,8 +1883,10 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             answer_specificity_metrics=answer_specificity_metrics,
         )
     if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
+        _raise_if_chat_cancelled(request)
         return _build_live_data_response(services=services, session_id=session.id)
     if self_observation_query:
+        _raise_if_chat_cancelled(request)
         return _build_self_observation_chat_response(
             services=services,
             session_id=session.id,
@@ -1718,6 +1897,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             answer_specificity_metrics=answer_specificity_metrics,
         )
     if cockpit_status_query:
+        _raise_if_chat_cancelled(request)
         return _build_cockpit_chat_response(
             services=services,
             session_id=session.id,
@@ -1742,6 +1922,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         prev_metrics = dedup.get("metrics") or {}
         prev_ok = bool(prev_metrics.get("ok", True))
 
+        _raise_if_chat_cancelled(request)
         assistant_message = services.chat_store.append_message(
             session.id,
             role="assistant",
@@ -1832,6 +2013,10 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     if tool_evidence.has_data:
         logger.info("CHAT_TOOL_USED tool=%s", tool_evidence.selected_tool or "unknown")
 
+    try:
+        latency_signal = build_latency_routing_signal()
+    except Exception:
+        latency_signal = {}
     model_selection = _select_model_simple(
         text=text,
         event_count=event_count,
@@ -1839,6 +2024,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         conversation_turn_count=(len(history) // 2) + int(getattr(session, "turn_count", 0) or 0),
         allow_anthropic=bool(getattr(services.model, "anthropic_client", None)),
         allow_openai=True,
+        latency_signal=latency_signal,
     )
     logger.info(
         "CHAT_FLOW user=%s text_len=%d events=%d model=%s route=%s confidence=%.2f reason=%s signals=%s chain=%s",
@@ -1953,15 +2139,24 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     source = str(getattr(result, "source", "") or "openai_direct")
     used_model = str(getattr(result, "used_model", "") or used_model_for_reply or model_selection.model)
     response_style = str(getattr(result, "response_style", "") or "normal")
-    explainability = build_explainability_trace(
-        query_ctx=query_ctx,
-        proactive_brief=proactive_brief,
-        decision=decision,
-        route=model_selection.route,
-        model=used_model,
-        tool=tool_evidence.selected_tool,
-    )
+    try:
+        explainability = build_explainability_trace(
+            query_ctx=query_ctx,
+            proactive_brief=proactive_brief,
+            decision=decision,
+            route=model_selection.route,
+            model=used_model,
+            tool=tool_evidence.selected_tool,
+        )
+    except Exception:
+        explainability = {
+            "route": model_selection.route,
+            "model": used_model,
+            "intent": str(getattr(query_ctx, "intent_category", "") or "")[:80],
+            "response_mode": str(getattr(query_ctx, "response_mode", "") or "")[:80],
+        }
 
+    _raise_if_chat_cancelled(request)
     assistant_message = services.chat_store.append_message(
         session.id,
         role="assistant",
@@ -1998,6 +2193,10 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **cognition_metrics,
         },
     )
+    try:
+        record_chat_latency(latency_ms, source)
+    except Exception:
+        pass
     append_state_message(
         services,
         session_id=session.id,
@@ -2095,35 +2294,93 @@ async def chat_stream(
     request: Request,
     services: BackendServices = Depends(get_services),
 ) -> StreamingResponse:
-    """Stream a bounded NDJSON transport while preserving the canonical chat path."""
+    """Emit an honest buffered NDJSON transport with heartbeat and cancellation."""
 
     async def events():
+        transport_request_id = _transport_request_id(payload, request)
         yield _stream_event(
             {
                 "type": "status",
                 "status": "processing",
                 "session_id": str(payload.session_id or ""),
+                "mode": "buffered",
+                "request_id": transport_request_id,
             }
         )
+        if await _request_is_disconnected(request):
+            _cancel_chat_request(request)
+            return
+
+        state = getattr(request, "state", None)
+        if state is not None:
+            setattr(state, "_ayex_stream_transport", True)
+        task = asyncio.create_task(chat(payload, request, services))
+        started = time.monotonic()
         try:
-            response = await chat(payload, request, services)
-            for chunk in _chunk_chat_reply(response.reply):
+            response: ChatResponse | None = None
+            while response is None:
+                elapsed = time.monotonic() - started
+                remaining = max(0.0, CHAT_STREAM_TIMEOUT_SEC - elapsed)
+                if remaining <= 0:
+                    _cancel_chat_request(request)
+                    yield _stream_event(
+                        {
+                            "type": "error",
+                            "status": "timeout",
+                            "session_id": str(payload.session_id or ""),
+                            "error": "AYEX yaniti zaman sinirinda tamamlanamadi.",
+                        }
+                    )
+                    return
+                try:
+                    response = await asyncio.wait_for(
+                        asyncio.shield(task),
+                        timeout=min(max(0.01, CHAT_STREAM_HEARTBEAT_SEC), remaining),
+                    )
+                except asyncio.TimeoutError:
+                    if await _request_is_disconnected(request):
+                        _cancel_chat_request(request)
+                        return
+                    yield _stream_event(
+                        {
+                            "type": "status",
+                            "status": "processing",
+                            "phase": "waiting_for_model",
+                            "heartbeat": True,
+                            "mode": "buffered",
+                            "session_id": str(payload.session_id or ""),
+                            "request_id": transport_request_id,
+                        }
+                    )
+
+            if await _request_is_disconnected(request):
+                return
+            if response.reply:
                 yield _stream_event(
                     {
                         "type": "delta",
-                        "delta": chunk,
+                        "delta": response.reply,
                         "session_id": response.session_id,
                     }
                 )
-                await asyncio.sleep(0)
+            metrics = _safe_stream_metrics(response.metrics)
+            metrics.update(
+                {
+                    "transport_mode": "buffered",
+                    "request_id": transport_request_id,
+                }
+            )
             yield _stream_event(
                 {
                     "type": "done",
                     "status": "complete",
                     "session_id": response.session_id,
-                    "metrics": _safe_stream_metrics(response.metrics),
+                    "metrics": metrics,
                 }
             )
+        except asyncio.CancelledError:
+            _cancel_chat_request(request)
+            raise
         except Exception:
             logger.exception("CHAT_STREAM_FAILED")
             yield _stream_event(
@@ -2134,12 +2391,41 @@ async def chat_stream(
                     "error": "AYEX yaniti su an tamamlanamadi.",
                 }
             )
+        finally:
+            if not task.done():
+                task.add_done_callback(_consume_background_chat_result)
 
     return StreamingResponse(
         events(),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+async def _request_is_disconnected(request: Request) -> bool:
+    checker = getattr(request, "is_disconnected", None)
+    if not callable(checker):
+        return False
+    try:
+        return bool(await checker())
+    except Exception:
+        return False
+
+
+def _consume_background_chat_result(task: asyncio.Task) -> None:
+    try:
+        task.exception()
+    except BaseException:
+        pass
+
+
+def _transport_request_id(payload: ChatRequest, request: Request) -> str:
+    identity = _chat_idempotency_identity(payload, request)
+    if identity is not None:
+        return identity[0].split(":", 1)[-1][:16]
+    request_id = str(getattr(getattr(request, "state", None), "request_id", "") or "")
+    material = request_id or f"{payload.session_id or ''}|{payload.text or ''}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
 def _chunk_chat_reply(reply: str, *, chunk_size: int = 96) -> list[str]:
@@ -2159,6 +2445,7 @@ def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "intent",
         "project_id",
         "route",
+        "idempotent_replay",
     )
     return {key: metrics[key] for key in allowed if key in metrics}
 

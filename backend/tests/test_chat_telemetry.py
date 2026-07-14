@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import json
 
-from backend.src.operator.chat_telemetry import build_chat_performance_summary
+import backend.src.operator.chat_telemetry as chat_telemetry
+from backend.src.operator.chat_telemetry import (
+    build_chat_performance_summary,
+    build_latency_routing_signal,
+    record_chat_latency,
+)
 
 
 def test_chat_performance_summary_uses_metadata_only(tmp_path):
@@ -46,3 +51,59 @@ def test_chat_performance_summary_fails_soft_when_missing(tmp_path):
 
     assert out["sample_count"] == 0
     assert out["status"] == "chat_metadata_unavailable"
+
+
+def test_latency_routing_signal_is_bounded_and_metadata_only(tmp_path):
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    rows = [
+        {"role": "assistant", "text": "private-a", "latency_ms": 1000, "source": "model_direct"},
+        {"role": "assistant", "text": "private-b", "latency_ms": 3500, "source": "model_direct"},
+        {"role": "assistant", "text": "private-c", "latency_ms": 4200, "source": "model_direct"},
+    ]
+    (session_dir / "session.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    out = build_latency_routing_signal(tmp_path)
+
+    assert set(out) == {"available", "sample_count", "p95_latency_ms", "budget_ms", "pressure"}
+    assert out["available"] is True
+    assert out["sample_count"] == 3
+    assert out["pressure"] is True
+    assert "private" not in str(out)
+
+
+def test_latency_routing_signal_requires_enough_samples(tmp_path):
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    (session_dir / "session.jsonl").write_text(
+        json.dumps({"role": "assistant", "latency_ms": 8000, "source": "model_direct"}) + "\n",
+        encoding="utf-8",
+    )
+
+    out = build_latency_routing_signal(tmp_path)
+
+    assert out["available"] is False
+    assert out["p95_latency_ms"] == 0
+    assert out["pressure"] is False
+
+
+def test_runtime_latency_signal_uses_bounded_metadata_without_files():
+    with chat_telemetry._RUNTIME_LATENCY_LOCK:
+        chat_telemetry._RUNTIME_LATENCIES.clear()
+    try:
+        record_chat_latency(900, "model_direct")
+        record_chat_latency(3200, "model_direct")
+        record_chat_latency(4100, "model_direct")
+        record_chat_latency(80, "local_fast")
+
+        out = build_latency_routing_signal()
+
+        assert out["available"] is True
+        assert out["sample_count"] == 3
+        assert out["pressure"] is True
+    finally:
+        with chat_telemetry._RUNTIME_LATENCY_LOCK:
+            chat_telemetry._RUNTIME_LATENCIES.clear()

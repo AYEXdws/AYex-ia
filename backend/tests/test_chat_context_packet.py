@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from backend.src.services.chat_context_packet import CONTEXT_PRECEDENCE, build_chat_context_packet
+from backend.src.services.chat_context_packet import (
+    CONTEXT_PRECEDENCE,
+    CONTEXT_PRECEDENCE_POLICY,
+    build_chat_context_packet,
+)
 
 
 def _services():
@@ -63,6 +67,9 @@ def test_context_packet_has_fixed_precedence_and_deduplicates_current_message():
     assert len(packet.approved_memory) == 1
 
     rendered = packet.render()
+    assert rendered.startswith("[CONTEXT_PRECEDENCE]")
+    assert CONTEXT_PRECEDENCE_POLICY in rendered
+    assert "current_message -> recent_session -> active_project -> approved_memory -> profile -> repo_intel" in rendered
     assert "canonical Project State authoritative" in packet.source_trust_policy
     assert "SOURCE_TRUST" in rendered
     assert rendered.index("CURRENT_MESSAGE") < rendered.index("RECENT_SESSION")
@@ -70,6 +77,7 @@ def test_context_packet_has_fixed_precedence_and_deduplicates_current_message():
     assert rendered.index("ACTIVE_PROJECT") < rendered.index("APPROVED_MEMORY")
     assert rendered.index("APPROVED_MEMORY") < rendered.index("PROFILE")
     assert rendered.index("PROFILE") < rendered.index("REPO_INTEL")
+    assert "must never overwrite conflicting canonical Project State" in rendered
 
 
 def test_context_packet_loads_explicit_project_without_consulting_active_fallback():

@@ -24,6 +24,12 @@ CONTEXT_PRECEDENCE: tuple[ContextSource, ...] = (
     "profile",
     "repo_intel",
 )
+CONTEXT_PRECEDENCE_POLICY = (
+    "Final prompt context order: current_message -> recent_session -> active_project -> "
+    "approved_memory -> profile -> repo_intel. Use recent_session to interpret the current request, "
+    "but use canonical active_project for project facts. Approved memory and legacy recall must never "
+    "overwrite conflicting canonical Project State."
+)
 
 _SENSITIVE_ASSIGNMENT_RE = re.compile(
     r"(?i)\b(api[_-]?key|token|password|secret|credential|authorization)\b\s*[:=]\s*\S+"
@@ -126,6 +132,10 @@ class ChatContextPacket:
     def source_trust_policy(self) -> str:
         return _SOURCE_TRUST_POLICY if self.active_project else ""
 
+    @property
+    def precedence_policy(self) -> str:
+        return CONTEXT_PRECEDENCE_POLICY
+
     def ordered_sections(self) -> tuple[ChatContextSection, ...]:
         recent_text = "\n".join(f"{item.role}: {item.content}" for item in self.recent_session)
         project_text = self.active_project.as_text() if self.active_project else ""
@@ -144,7 +154,7 @@ class ChatContextPacket:
         )
 
     def render(self, *, include_empty: bool = False) -> str:
-        blocks: list[str] = []
+        blocks: list[str] = [f"[CONTEXT_PRECEDENCE]\n{self.precedence_policy}"]
         if self.source_trust_policy:
             blocks.append(f"[SOURCE_TRUST]\n{self.source_trust_policy}")
         for section in self.ordered_sections():

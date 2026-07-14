@@ -9,7 +9,9 @@ from backend.src.services.query_context import (
     build_response_policy,
     classify_message_v0,
     detect_response_mode,
+    response_quality_violations,
 )
+from backend.src.services.intent_router import classify_chat_intent
 
 
 def test_detect_response_mode_marks_live_inventory_queries():
@@ -138,6 +140,19 @@ def test_classify_message_v0_coin_decision_is_not_project_work():
     assert out.mode != "project_work"
 
 
+def test_legacy_message_understanding_is_derived_from_typed_decision():
+    decision = classify_chat_intent("AYEX-IA için sıradaki mantıklı adım ne?")
+    out = classify_message_v0("ignored legacy text", decision=decision)
+
+    assert decision.mode == "project_work"
+    assert decision.intent == "next_step"
+    assert out.domain == decision.domain
+    assert out.intent == decision.intent
+    assert out.mode == "project_work"
+    assert out.confidence == decision.confidence
+    assert out.reasons == decision.reasons
+
+
 def test_build_answer_specificity_policy_for_project_work_intents():
     for intent in ("next_step", "project_status", "explanation"):
         out = build_answer_specificity_policy(
@@ -250,6 +265,58 @@ def test_build_query_context_can_disable_intel_calls():
 
     assert project_decision_phrase_out.response_mode == "analysis"
     assert "net edge" not in project_decision_phrase_out.response_policy.lower()
+
+
+def test_build_query_context_ignores_conflicting_legacy_router_mode():
+    services = SimpleNamespace(
+        profile=SimpleNamespace(load=lambda: {}, prompt_context=lambda: ""),
+        style=SimpleNamespace(detect=lambda text, profile_style="": SimpleNamespace(style="normal")),
+        intents=SimpleNamespace(route=lambda text: SimpleNamespace(category="chat", mode="smalltalk")),
+        chat_store=SimpleNamespace(model_context=lambda session_id, turns: [], recall_context_text=lambda **kwargs: ""),
+        long_memory=SimpleNamespace(
+            build_context=lambda **kwargs: SimpleNamespace(as_text=lambda: "", conversation_hits=[], event_hits=[])
+        ),
+        projects=SimpleNamespace(
+            list=lambda **kwargs: [{"id": "p1", "status": "active"}],
+            get_state=lambda project_id: {
+                "project_id": project_id,
+                "project_name": "AYEX-IA",
+                "status": "active",
+                "current_phase": "Chat Quality v1",
+                "version": 1,
+            },
+        ),
+        state=SimpleNamespace(search_long_term_memory=lambda **kwargs: []),
+        intel=SimpleNamespace(),
+    )
+
+    out = build_query_context(
+        services,
+        text="AYEX-IA hangi aşamada?",
+        session_id="s1",
+        user_id="ahmet",
+        include_intel=False,
+    )
+
+    assert out.chat_mode == "project_work"
+    assert out.intent_decision.intent == "project_status"
+    assert out.intent_decision.decision_path == "deterministic_rule"
+    assert out.context_packet.mode == out.intent_decision.mode
+
+
+def test_response_quality_guard_flags_sterile_copy_and_internal_jargon():
+    assert response_quality_violations("Şu an odak proje state'ini güncel tutmak.") == ()
+
+    violations = response_quality_violations(
+        "Elbette, size yardımcı olabilirim. Intent router confidence score değerini endpoint metadata içinden okudu."
+    )
+
+    assert "sterile:elbette" in violations
+    assert "sterile:size yardimci olabilirim" in violations
+    assert "internal:intent router" in violations
+    assert "internal:confidence score" in violations
+    assert "internal:endpoint" in violations
+    assert "internal:metadata" in violations
 
 
 def test_build_query_context_places_canonical_project_before_legacy_recall():

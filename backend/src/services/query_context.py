@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,14 +11,38 @@ from backend.src.services.chat_context_packet import (
     build_chat_context_packet,
     sanitize_context_text,
 )
-from backend.src.services.intent_router import ChatMode, classify_chat_mode
+from backend.src.services.intent_router import (
+    ChatIntentDecision,
+    ChatMode,
+    classify_chat_intent,
+    resolve_chat_intent,
+)
 from backend.src.services.market_decision import is_market_decision_query
+
+
+STERILE_RESPONSE_PHRASES: tuple[str, ...] = (
+    "elbette",
+    "memnuniyet duyarim",
+    "size yardimci olabilirim",
+    "nasil yardimci olabilirim",
+)
+INTERNAL_RESPONSE_JARGON: tuple[str, ...] = (
+    "intent router",
+    "response mode",
+    "context packet",
+    "source trust",
+    "confidence score",
+    "endpoint",
+    "metadata",
+    "trace",
+)
 
 
 @dataclass(frozen=True)
 class QueryContextBundle:
     intent_category: str
     chat_mode: ChatMode
+    intent_decision: ChatIntentDecision
     response_style: str
     response_mode: str
     profile_data: dict[str, Any]
@@ -104,23 +129,16 @@ def build_query_context(
     response_style = str(getattr(style_decision, "style", "normal") or "normal")
 
     intent_service = getattr(services, "intents", None)
+    intent_result = None
     if intent_service and hasattr(intent_service, "route"):
-        intent_result = getattr(intent_service, "route")(text)
-    else:
-        intent_result = SimpleNamespace(category="chat")
-    intent_category = str(getattr(intent_result, "category", "chat") or "chat")
-    detected_mode, _, _ = classify_chat_mode(text)
-    chat_mode = getattr(intent_result, "mode", detected_mode)
-    if chat_mode not in {
-        "smalltalk",
-        "personal",
-        "project_work",
-        "operator_status",
-        "action_request",
-        "live_data",
-    }:
-        chat_mode = detected_mode
-    message_understanding = classify_message_v0(text)
+        try:
+            intent_result = getattr(intent_service, "route")(text)
+        except Exception:
+            intent_result = None
+    intent_decision = resolve_chat_intent(text, intent_result)
+    intent_category = intent_decision.category
+    chat_mode = intent_decision.mode
+    message_understanding = classify_message_v0(text, decision=intent_decision)
     response_mode = detect_response_mode(
         text,
         intent_category=intent_category,
@@ -251,6 +269,7 @@ def build_query_context(
     return QueryContextBundle(
         intent_category=intent_category,
         chat_mode=chat_mode,
+        intent_decision=intent_decision,
         response_style=response_style,
         response_mode=response_mode,
         profile_data=profile_data,
@@ -297,10 +316,15 @@ def build_explainability_trace(
 ) -> dict[str, Any]:
     proactive_brief = dict(proactive_brief or {})
     decision = dict(decision or {})
+    intent_decision = getattr(query_ctx, "intent_decision", None)
     return {
         "route": route,
         "model": model,
         "intent": query_ctx.intent_category,
+        "chat_intent": str(getattr(intent_decision, "intent", query_ctx.intent_category) or "chat"),
+        "chat_mode": str(getattr(intent_decision, "mode", getattr(query_ctx, "response_mode", "smalltalk"))),
+        "intent_confidence": float(getattr(intent_decision, "confidence", 0.0) or 0.0),
+        "intent_decision_path": str(getattr(intent_decision, "decision_path", "legacy_compat")),
         "response_mode": query_ctx.response_mode,
         "tool": tool,
         "memory": list(query_ctx.memory_preview),
@@ -331,7 +355,9 @@ def build_response_policy(
     conversation_repair = _is_conversation_repair_query(low)
     parts = [
         "Yanit kurali: insani konus. Ahmet'in son mesajina dogrudan cevap ver; once onu duydugunu goster, sonra net yon ver.",
-        "Asistan gibi rol yapma. 'Memnuniyet duyarim', 'size yardimci olabilirim', 'elbette' gibi steril kaliplar kullanma.",
+        "Asistan gibi rol yapma. "
+        + ", ".join(f"'{phrase}'" for phrase in STERILE_RESPONSE_PHRASES)
+        + " gibi steril kaliplar kullanma.",
         "Ic sistem jargonu, trace, kaynak durumu, skor, mode, endpoint, metadata veya hafiza teknigi anlatma; kullanici sormadikca bunlari sakla.",
         "Teknik jargon varsa sadeleştir; 'ne oldu, neden onemli, Ahmet icin sonucu ne' mantigi ile acikla.",
     ]
@@ -422,145 +448,54 @@ def build_response_policy(
     return "\n".join(parts).strip()
 
 
-def classify_message_v0(text: str) -> MessageUnderstanding:
-    low = _normalize(text)
-    reasons: list[str] = []
+def response_quality_violations(text: str) -> tuple[str, ...]:
+    """Flag boilerplate and internal jargon in a user-facing response fixture."""
 
-    project_domain_hits = _hits(
-        low,
-        (
-            "ayex-ia",
-            "ayex ia",
-            "ayex",
-            "proje",
-            "project",
-            "cekirdek",
-            "corecontext",
-            "chat",
-            "/chat",
-            "/action",
-            "memory relevance",
-            "memory relevance fazi",
-            "memory relevance fazini",
-            "hafiza alaka",
-        ),
-    )
-    technical_hits = _hits(low, ("kod", "test", "pytest", "backend", "frontend", "route", "context", "schema", "db", "sqlite", "endpoint"))
-    personal_hits = _hits(low, ("ben", "bana", "beni", "ahmet", "hedefim", "planim", "hayatim"))
+    normalized = _normalize(text)
+    violations: list[str] = []
+    for phrase in STERILE_RESPONSE_PHRASES:
+        if phrase in normalized:
+            violations.append(f"sterile:{phrase}")
+    for term in INTERNAL_RESPONSE_JARGON:
+        if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", normalized):
+            violations.append(f"internal:{term}")
+    return tuple(violations)
 
-    project_status_hits = _hits(
-        low,
-        (
-            "hangi asama",
-            "su an hangi asamada",
-            "ayex-ia su an",
-            "proje durumu",
-            "ne durumdayiz",
-            "neredeyiz",
-            "bugunku ilerleme",
-            "ilerlemeyi ozetle",
-            "teknik olarak ozetle",
-        ),
-    )
-    next_step_hits = _hits(
-        low,
-        (
-            "siradaki adim",
-            "sonraki adim",
-            "ne kaldi",
-            "ne yapmaliyiz",
-            "en mantikli adim",
-            "ne eksik",
-            "eksikler",
-            "fazina gecmeden once",
-            "neyi dogrulamaliyiz",
-            "dogrulamamiz gereken",
-            "gecmeden once",
-            "dogrulamak icin",
-            "kontrol listesi",
-            "teknik kontrol",
-            "madde madde ve teknik",
-            "fazini dogrulamak",
-        ),
-    )
-    last_work_hits = _hits(
-        low,
-        (
-            "son yaptigimiz",
-            "son teknik is",
-            "ne yaptik",
-            "az once ne yaptik",
-        ),
-    )
-    action_hits = _hits(low, ("ekle", "duzelt", "sil", "calistir", "deploy et", "commit", "push"))
-    explanation_hits = _hits(low, ("neden", "acikla", "anlat", "yorumla"))
-    decision_hits = _hits(
-        low,
-        (
-            "hangi coin",
-            "hangi kripto",
-            "hangi token",
-            "hangi hisse",
-            "almaliyim",
-            "almam lazim",
-            "en mantikli",
-            "kisa vade",
-            "kisa vadede",
-        ),
-    )
 
-    project_intent_hits = project_status_hits + next_step_hits + last_work_hits
-    if project_domain_hits or project_intent_hits:
-        domain = "project"
-        reasons.extend(project_domain_hits[:2])
-    elif technical_hits:
-        domain = "technical"
-        reasons.extend(technical_hits[:2])
-    elif personal_hits:
-        domain = "personal"
-        reasons.extend(personal_hits[:2])
-    else:
-        domain = "general"
+def classify_message_v0(
+    text: str,
+    *,
+    decision: ChatIntentDecision | None = None,
+) -> MessageUnderstanding:
+    """Compatibility projection derived from the single typed turn decision."""
 
-    if next_step_hits:
-        intent = "next_step"
-        mode = "project_work" if domain == "project" else "normal_chat"
-        reasons.extend(next_step_hits[:3])
-    elif project_status_hits:
+    typed = decision or classify_chat_intent(text)
+    domain = "general" if typed.domain == "external" else typed.domain
+    if typed.intent == "operator_status":
         intent = "project_status"
-        mode = "project_work"
-        reasons.extend(project_status_hits[:3])
-    elif last_work_hits:
-        intent = "project_status"
-        mode = "project_work"
-        reasons.extend(last_work_hits[:3])
-    elif action_hits:
-        intent = "action_request"
-        mode = "coding_assistant" if domain == "technical" else "normal_chat"
-        reasons.extend(action_hits[:2])
-    elif decision_hits:
-        intent = "decision"
-        mode = "normal_chat"
-        reasons.extend(decision_hits[:2])
-    elif explanation_hits:
-        intent = "explanation"
-        mode = "coding_assistant" if domain == "technical" else "normal_chat"
-        reasons.extend(explanation_hits[:2])
-    else:
+    elif typed.intent in {"personal_context", "live_lookup"}:
         intent = "general_chat"
-        mode = "personal_chat" if domain == "personal" else "normal_chat"
+    elif typed.intent == "project_work":
+        intent = "explanation"
+    else:
+        intent = typed.intent
 
-    confidence = 0.56
-    if mode == "project_work":
-        confidence = 0.9 if project_domain_hits else 0.78
-    elif reasons:
-        confidence = 0.72
+    if typed.mode in {"project_work", "operator_status"}:
+        mode = "project_work"
+    elif typed.mode == "personal":
+        mode = "personal_chat"
+    elif typed.mode == "action_request" and domain == "technical":
+        mode = "coding_assistant"
+    elif intent == "explanation" and domain == "technical":
+        mode = "coding_assistant"
+    else:
+        mode = "normal_chat"
     return MessageUnderstanding(
         domain=domain,
         intent=intent,
         mode=mode,
-        confidence=confidence,
-        reasons=tuple(_dedupe(reasons)),
+        confidence=typed.confidence,
+        reasons=typed.reasons,
     )
 
 

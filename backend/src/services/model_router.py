@@ -190,6 +190,8 @@ def select_model(
     conversation_turn_count: int = 0,
     allow_anthropic: bool = True,
     allow_openai: bool = True,
+    observed_p95_latency_ms: int | None = None,
+    latency_budget_ms: int | None = None,
 ) -> ModelSelection:
     """Select model using weighted, context-aware routing."""
     if force_route:
@@ -207,6 +209,16 @@ def select_model(
     f = _extract_features(normalized)
     scores = {"chat": 0.9, "reasoning": 0.55, "power": 0.35, "fast": 0.2}
     signals: list[str] = []
+
+    observed_latency = _bounded_latency(observed_p95_latency_ms)
+    latency_budget = _bounded_latency(latency_budget_ms)
+    if observed_latency and latency_budget and observed_latency > latency_budget:
+        pressure_ratio = min(3.0, observed_latency / latency_budget)
+        fast_boost = min(1.35, 0.35 + ((pressure_ratio - 1.0) * 0.75))
+        scores["fast"] += fast_boost
+        if not f.reasoning_hits and not f.power_hits and not f.action_intent:
+            scores["chat"] -= min(0.2, fast_boost * 0.15)
+        signals.append("latency_pressure")
 
     if f.casual_hits > 0 and f.token_count <= 6:
         scores["fast"] += 2.2
@@ -547,3 +559,11 @@ def _provider(model: str) -> str:
     if any(k in low for k in ("claude", "haiku", "sonnet", "opus")):
         return "anthropic"
     return "openai"
+
+
+def _bounded_latency(value: int | None) -> int:
+    try:
+        parsed = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(120_000, parsed))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.src.services.intent_router import CHAT_MODES, IntentRouter
+from backend.src.services.intent_router import CHAT_MODES, ChatIntentDecision, IntentRouter, classify_chat_intent
 
 
 @pytest.mark.parametrize(
@@ -38,3 +38,25 @@ def test_legacy_tool_categories_remain_compatible():
     assert router.route("internette yeni standardı ara").category == "search"
     assert router.route("AYEX-IA mimarisini analiz et").category == "agent_task"
     assert router.route("merhaba").category == "chat"
+
+
+def test_router_returns_single_typed_decision_contract():
+    result = IntentRouter().route("AYEX-IA hangi aşamada ve sıradaki adım ne?")
+
+    assert isinstance(result, ChatIntentDecision)
+    assert result.mode == "project_work"
+    assert result.intent == "next_step"
+    assert result.domain == "project"
+    assert result.decision_path == "deterministic_rule"
+    assert result.fallback_required is False
+
+
+def test_ambiguous_input_uses_visible_bounded_fallback_without_model_calls():
+    result = classify_chat_intent("Bunu biraz ele alalım")
+
+    assert result.mode == "smalltalk"
+    assert result.intent == "general_chat"
+    assert result.confidence < 0.6
+    assert result.decision_path == "bounded_fallback"
+    assert result.fallback_required is True
+    assert result.reasons == ("no_strong_rule_match",)

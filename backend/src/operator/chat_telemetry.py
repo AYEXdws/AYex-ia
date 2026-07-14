@@ -4,12 +4,17 @@ from collections import deque
 import json
 import os
 from pathlib import Path
+import threading
 from typing import Any
 
 
 MAX_SESSION_FILES = 20
 MAX_EVENTS = 200
 SLOW_RESPONSE_MS = 2500
+MIN_ROUTING_SAMPLES = 3
+MAX_ROUTING_LATENCY_MS = 120_000
+_RUNTIME_LATENCIES: deque[int] = deque(maxlen=MAX_EVENTS)
+_RUNTIME_LATENCY_LOCK = threading.RLock()
 
 
 def build_chat_performance_summary(chat_dir: str | Path | None = None) -> dict[str, Any]:
@@ -72,6 +77,48 @@ def build_chat_performance_summary(chat_dir: str | Path | None = None) -> dict[s
         "model_response_count": model_count,
         "latest_response_at": latest_response_at,
         "status": "measured",
+    }
+
+
+def build_latency_routing_signal(chat_dir: str | Path | None = None) -> dict[str, Any]:
+    """Return a small metadata-only signal suitable for deterministic routing."""
+
+    if chat_dir is None:
+        with _RUNTIME_LATENCY_LOCK:
+            samples = list(_RUNTIME_LATENCIES)
+        ordered = sorted(samples)
+        p95_latency_ms = _percentile(ordered, 0.95) if ordered else 0
+        return _routing_signal(sample_count=len(ordered), p95_latency_ms=p95_latency_ms)
+
+    summary = build_chat_performance_summary(chat_dir)
+    return _routing_signal(
+        sample_count=int(summary.get("sample_count") or 0),
+        p95_latency_ms=int(summary.get("p95_latency_ms") or 0),
+    )
+
+
+def record_chat_latency(latency_ms: Any, source: str = "") -> None:
+    """Record bounded model latency metadata without retaining chat content."""
+
+    if str(source or "").strip().lower() == "local_fast":
+        return
+    parsed = _positive_int(latency_ms)
+    if parsed is None:
+        return
+    with _RUNTIME_LATENCY_LOCK:
+        _RUNTIME_LATENCIES.append(min(MAX_ROUTING_LATENCY_MS, parsed))
+
+
+def _routing_signal(*, sample_count: int, p95_latency_ms: int) -> dict[str, Any]:
+    bounded_count = max(0, min(MAX_EVENTS, int(sample_count or 0)))
+    bounded_p95 = max(0, min(MAX_ROUTING_LATENCY_MS, int(p95_latency_ms or 0)))
+    available = bounded_count >= MIN_ROUTING_SAMPLES
+    return {
+        "available": bool(available),
+        "sample_count": bounded_count,
+        "p95_latency_ms": bounded_p95 if available else 0,
+        "budget_ms": SLOW_RESPONSE_MS,
+        "pressure": bool(available and bounded_p95 > SLOW_RESPONSE_MS),
     }
 
 
