@@ -71,6 +71,7 @@ def list_memory_records(services: BackendServices = Depends(get_services)) -> Me
             project_id=str(row["project_id"]),
             confidence=round(float(row["confidence"] or 0.0), 3),
             lifecycle_status=str(row["lifecycle_status"]),
+            reconciliation_status=str(row.get("reconciliation_status") or "unknown"),
             applied_version=int(row["applied_version"] or 1),
             redacted_summary=_redacted_summary(str(row["redacted_summary"])),
             created_at=str(row["created_at"]),
@@ -130,18 +131,6 @@ def apply_memory_review_item(
     if item.sensitivity == SensitivityLevel.HIGH:
         raise HTTPException(status_code=409, detail="high_sensitivity_memory_requires_manual_handling")
 
-    transitioned = False
-    if item.review_status == MemoryReviewStatus.APPROVED_FOR_PERSISTENCE:
-        _previous, updated, transition_reason = transition_memory_review_queue_item_status(
-            queue_path,
-            review_item_id=item_id,
-            expected_statuses={MemoryReviewStatus.APPROVED_FOR_PERSISTENCE},
-            new_status=MemoryReviewStatus.APPLIED_TO_MEMORY,
-        )
-        if not updated:
-            raise HTTPException(status_code=409, detail=transition_reason)
-        transitioned = True
-
     actor = str(getattr(getattr(request, "state", None), "user_id", "ayex"))
     try:
         record, reason = services.state.apply_memory_record(
@@ -154,27 +143,32 @@ def apply_memory_review_item(
             actor=actor,
         )
     except Exception as exc:
-        if transitioned:
-            transition_memory_review_queue_item_status(
-                queue_path,
-                review_item_id=item_id,
-                expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
-                new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
-            )
         raise HTTPException(status_code=409, detail="memory_apply_failed") from exc
     if reason == "duplicate_active_memory":
-        if transitioned:
-            transition_memory_review_queue_item_status(
-                queue_path,
-                review_item_id=item_id,
-                expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
-                new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
-            )
         raise HTTPException(status_code=409, detail=reason)
     if not record:
         raise HTTPException(status_code=409, detail=reason or "memory_apply_failed")
 
-    return _memory_lifecycle_response(record, event_type="memory_applied", reason=reason)
+    queue_synchronized, reconciliation_status = _synchronize_queue_status(
+        queue_path,
+        review_item_id=item_id,
+        expected_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
+        target_status=MemoryReviewStatus.APPLIED_TO_MEMORY,
+    )
+    record, reconciliation_status, reconciliation_required = _persist_reconciliation_status(
+        services.state,
+        record,
+        queue_synchronized=queue_synchronized,
+        reconciliation_status=reconciliation_status,
+    )
+    return _memory_lifecycle_response(
+        record,
+        event_type="memory_applied",
+        reason=reason if not reconciliation_required else reconciliation_status,
+        queue_synchronized=queue_synchronized,
+        reconciliation_status=reconciliation_status,
+        reconciliation_required=reconciliation_required,
+    )
 
 
 @router.post("/memory/{memory_id}/undo", response_model=MemoryLifecycleResponse)
@@ -187,22 +181,36 @@ def undo_memory_record(
     if not payload.confirm:
         raise HTTPException(status_code=409, detail="Explicit undo confirmation is required")
     actor = str(getattr(getattr(request, "state", None), "user_id", "ayex"))
-    record, reason = services.state.undo_memory_record(memory_id, actor=actor)
+    try:
+        record, reason = services.state.undo_memory_record(memory_id, actor=actor)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail="memory_undo_failed") from exc
     if not record:
         raise HTTPException(status_code=404 if reason == "memory_record_not_found" else 409, detail=reason)
-    queue_reason = ""
+    queue_synchronized = True
+    reconciliation_status = "synchronized"
     if record["lifecycle_status"] == "rolled_back":
-        _previous, _updated, queue_reason = transition_memory_review_queue_item_status(
+        queue_synchronized, reconciliation_status = _synchronize_queue_status(
             memory_review_queue_path(PROJECT_ROOT),
             review_item_id=record["review_item_id"],
-            expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
-            new_status=MemoryReviewStatus.ROLLED_BACK,
+            expected_status=MemoryReviewStatus.APPLIED_TO_MEMORY,
+            target_status=MemoryReviewStatus.ROLLED_BACK,
             reviewer_note=payload.reason,
         )
-        if queue_reason == "memory_review_item_invalid_transition":
-            queue_reason = ""
-    response_reason = reason or queue_reason
-    return _memory_lifecycle_response(record, event_type="memory_rolled_back", reason=response_reason)
+    record, reconciliation_status, reconciliation_required = _persist_reconciliation_status(
+        services.state,
+        record,
+        queue_synchronized=queue_synchronized,
+        reconciliation_status=reconciliation_status,
+    )
+    return _memory_lifecycle_response(
+        record,
+        event_type="memory_rolled_back",
+        reason=reason if not reconciliation_required else reconciliation_status,
+        queue_synchronized=queue_synchronized,
+        reconciliation_status=reconciliation_status,
+        reconciliation_required=reconciliation_required,
+    )
 
 
 def _decide_memory_review_item(
@@ -282,8 +290,71 @@ def _find_review_item(path: Path, item_id: str):
     return next((item for item in items if item.review_item_id == item_id), None)
 
 
-def _memory_lifecycle_response(record: dict, *, event_type: str, reason: str = "") -> MemoryLifecycleResponse:
+def _synchronize_queue_status(
+    queue_path: Path,
+    *,
+    review_item_id: str,
+    expected_status: MemoryReviewStatus,
+    target_status: MemoryReviewStatus,
+    reviewer_note: str = "",
+) -> tuple[bool, str]:
+    try:
+        _previous, updated, _reason = transition_memory_review_queue_item_status(
+            queue_path,
+            review_item_id=review_item_id,
+            expected_statuses={expected_status},
+            new_status=target_status,
+            reviewer_note=reviewer_note,
+        )
+        if updated and updated.review_status == target_status:
+            return True, "synchronized"
+
+        items, malformed, _exists = read_memory_review_queue_items(queue_path)
+        if not malformed:
+            current = next((item for item in items if item.review_item_id == review_item_id), None)
+            if current and current.review_status == target_status:
+                return True, "synchronized"
+    except Exception:
+        pass
+    return False, "queue_sync_required"
+
+
+def _persist_reconciliation_status(
+    state,
+    record: dict,
+    *,
+    queue_synchronized: bool,
+    reconciliation_status: str,
+) -> tuple[dict, str, bool]:
+    operation_id = str(record.get("operation_id") or "")
+    audit_event_id = str(record.get("audit_event_id") or "")
+    desired_status = "synchronized" if queue_synchronized else "queue_sync_required"
+    try:
+        updated = state.set_memory_reconciliation_status(
+            str(record["id"]),
+            status=desired_status,
+            operation_id=operation_id,
+            audit_event_id=audit_event_id,
+        )
+    except Exception:
+        return record, "state_sync_required", True
+    if not updated:
+        return record, "state_sync_required", True
+    updated.update(operation_id=operation_id, audit_event_id=audit_event_id)
+    return updated, reconciliation_status, not queue_synchronized
+
+
+def _memory_lifecycle_response(
+    record: dict,
+    *,
+    event_type: str,
+    reason: str = "",
+    queue_synchronized: bool = True,
+    reconciliation_status: str = "synchronized",
+    reconciliation_required: bool = False,
+) -> MemoryLifecycleResponse:
     return MemoryLifecycleResponse(
+        ok=not reconciliation_required,
         id=str(record["id"]),
         review_item_id=str(record["review_item_id"]),
         lifecycle_status=str(record["lifecycle_status"]),
@@ -291,6 +362,11 @@ def _memory_lifecycle_response(record: dict, *, event_type: str, reason: str = "
         redacted_summary=_redacted_summary(str(record["redacted_summary"])),
         applied_version=int(record["applied_version"] or 1),
         audit_event_type=event_type,
+        operation_id=str(record.get("operation_id") or ""),
+        audit_event_id=str(record.get("audit_event_id") or ""),
+        queue_synchronized=queue_synchronized,
+        reconciliation_required=reconciliation_required,
+        reconciliation_status=reconciliation_status,
         reason=str(reason or ""),
     )
 

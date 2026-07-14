@@ -882,6 +882,13 @@ class MemoryLifecycleResponse(BaseModel):
     redacted_summary: str = ""
     applied_version: int = 1
     audit_event_type: str
+    operation_id: str = ""
+    audit_event_id: str = ""
+    queue_synchronized: bool = True
+    reconciliation_required: bool = False
+    reconciliation_status: Literal[
+        "synchronized", "queue_sync_required", "state_sync_required"
+    ] = "synchronized"
     reason: str = ""
 
 
@@ -892,6 +899,7 @@ class MemoryRecordItemResponse(BaseModel):
     project_id: str = ""
     confidence: float = 0.0
     lifecycle_status: str
+    reconciliation_status: str = "unknown"
     applied_version: int = 1
     redacted_summary: str = ""
     created_at: str = ""

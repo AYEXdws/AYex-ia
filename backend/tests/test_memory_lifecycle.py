@@ -76,6 +76,10 @@ def test_approved_memory_apply_and_undo_lifecycle(tmp_path, monkeypatch):
 
     assert applied.lifecycle_status == "active"
     assert applied.audit_event_type == "memory_applied"
+    assert applied.operation_id.startswith("memop_apply_")
+    assert applied.audit_event_id.startswith("memaudit_")
+    assert applied.queue_synchronized is True
+    assert applied.reconciliation_required is False
     assert services.state.counts()["memory_records"] == 1
     assert services.state.counts()["memory_record_audit"] == 1
     assert services.state.search_long_term_memory(query="concise technical")
@@ -83,6 +87,7 @@ def test_approved_memory_apply_and_undo_lifecycle(tmp_path, monkeypatch):
     assert records.total == 1
     assert records.items[0].id == applied.id
     assert records.items[0].lifecycle_status == "active"
+    assert records.items[0].reconciliation_status == "synchronized"
     assert not hasattr(records.items[0], "content")
     queue_items, malformed, _exists = read_memory_review_queue_items(queue_path)
     assert malformed == 0
@@ -97,6 +102,9 @@ def test_approved_memory_apply_and_undo_lifecycle(tmp_path, monkeypatch):
 
     assert undone.lifecycle_status == "rolled_back"
     assert undone.applied_version == 2
+    assert undone.operation_id.startswith("memop_undo_")
+    assert undone.audit_event_id.startswith("memaudit_")
+    assert undone.queue_synchronized is True
     assert services.state.search_long_term_memory(query="concise technical") == []
     assert services.state.counts()["memory_record_audit"] == 2
     queue_items, _, _ = read_memory_review_queue_items(queue_path)
@@ -115,7 +123,10 @@ def test_memory_apply_is_idempotent_for_same_review_item(tmp_path, monkeypatch):
 
     assert second.id == first.id
     assert second.reason == "already_applied"
+    assert second.operation_id == first.operation_id
+    assert second.audit_event_id == first.audit_event_id
     assert services.state.counts()["memory_records"] == 1
+    assert services.state.counts()["memory_record_audit"] == 1
 
 
 def test_duplicate_active_memory_is_blocked_and_queue_restored(tmp_path, monkeypatch):
@@ -155,3 +166,74 @@ def test_memory_apply_requires_confirmation_and_blocks_high_sensitivity(tmp_path
     assert confirmation_error.value.status_code == 409
     assert sensitivity_error.value.detail == "high_sensitivity_memory_requires_manual_handling"
     assert services.state.counts()["memory_records"] == 0
+
+
+def test_memory_undo_is_idempotent_and_reuses_audit_identity(tmp_path, monkeypatch):
+    services, _queue_path = _setup(tmp_path, monkeypatch, [_item("review-1")])
+    applied = memory_route.apply_memory_review_item(
+        "review-1", _request(), MemoryApplyRequest(confirm=True), services=services
+    )
+
+    first = memory_route.undo_memory_record(
+        applied.id, _request(), MemoryUndoRequest(confirm=True), services=services
+    )
+    second = memory_route.undo_memory_record(
+        applied.id, _request(), MemoryUndoRequest(confirm=True), services=services
+    )
+
+    assert second.lifecycle_status == "rolled_back"
+    assert second.reason == "already_undone"
+    assert second.operation_id == first.operation_id
+    assert second.audit_event_id == first.audit_event_id
+    assert services.state.counts()["memory_record_audit"] == 2
+
+
+def test_memory_apply_audit_failure_rolls_back_sqlite_transaction(tmp_path, monkeypatch):
+    services, queue_path = _setup(tmp_path, monkeypatch, [_item("review-1")])
+
+    def fail_audit(*args, **kwargs):
+        _ = (args, kwargs)
+        raise RuntimeError("injected_audit_failure")
+
+    monkeypatch.setattr(services.state, "_append_memory_record_audit", fail_audit)
+
+    with pytest.raises(HTTPException) as error:
+        memory_route.apply_memory_review_item(
+            "review-1", _request(), MemoryApplyRequest(confirm=True), services=services
+        )
+
+    assert error.value.detail == "memory_apply_failed"
+    counts = services.state.counts()
+    assert counts["memory_records"] == 0
+    assert counts["memory_record_audit"] == 0
+    assert counts["long_term_memory"] == 0
+    queue_items, malformed, _exists = read_memory_review_queue_items(queue_path)
+    assert malformed == 0
+    assert queue_items[0].review_status == MemoryReviewStatus.APPROVED_FOR_PERSISTENCE
+
+
+def test_memory_undo_audit_failure_rolls_back_sqlite_transaction(tmp_path, monkeypatch):
+    services, queue_path = _setup(tmp_path, monkeypatch, [_item("review-1")])
+    applied = memory_route.apply_memory_review_item(
+        "review-1", _request(), MemoryApplyRequest(confirm=True), services=services
+    )
+
+    def fail_audit(*args, **kwargs):
+        _ = (args, kwargs)
+        raise RuntimeError("injected_audit_failure")
+
+    monkeypatch.setattr(services.state, "_append_memory_record_audit", fail_audit)
+    with pytest.raises(HTTPException) as error:
+        memory_route.undo_memory_record(
+            applied.id, _request(), MemoryUndoRequest(confirm=True), services=services
+        )
+
+    assert error.value.detail == "memory_undo_failed"
+    record = services.state.get_memory_record(applied.id)
+    assert record is not None
+    assert record["lifecycle_status"] == "active"
+    assert record["reconciliation_status"] == "synchronized"
+    assert services.state.counts()["memory_record_audit"] == 1
+    assert services.state.search_long_term_memory(query="concise technical")
+    queue_items, _, _ = read_memory_review_queue_items(queue_path)
+    assert queue_items[0].review_status == MemoryReviewStatus.APPLIED_TO_MEMORY

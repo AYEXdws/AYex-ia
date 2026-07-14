@@ -210,6 +210,7 @@ class SQLiteStateStore:
                         confidence REAL DEFAULT 0.0,
                         review_status TEXT NOT NULL,
                         lifecycle_status TEXT NOT NULL DEFAULT 'active',
+                        reconciliation_status TEXT NOT NULL DEFAULT 'unknown',
                         applied_version INTEGER NOT NULL DEFAULT 1,
                         source_ref TEXT DEFAULT '',
                         content_hash TEXT NOT NULL,
@@ -296,6 +297,7 @@ class SQLiteStateStore:
                     """
                 )
                 self._migrate_project_state_v1(conn)
+                self._migrate_memory_reconciliation_v1(conn)
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0002_memory_records_v1", _utc_now()),
@@ -307,6 +309,10 @@ class SQLiteStateStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0004_repo_intelligence_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0005_memory_reconciliation_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -541,6 +547,7 @@ class SQLiteStateStore:
         content_hash = hashlib.sha256(
             f"{memory_type.strip().lower()}|{project_id.strip().lower()}|{normalized.lower()}".encode("utf-8")
         ).hexdigest()
+        operation_id, audit_event_id = self._memory_lifecycle_ids("apply", review_item_id)
         now = _utc_now()
         with self._lock:
             conn = self._connect()
@@ -550,7 +557,16 @@ class SQLiteStateStore:
                     (review_item_id,),
                 ).fetchone()
                 if existing:
-                    return self._memory_record_row_to_dict(existing), "already_applied"
+                    record = self._memory_record_row_to_dict(existing)
+                    operation_id, audit_event_id = self._existing_memory_lifecycle_ids(
+                        conn,
+                        memory_id=record["id"],
+                        event_type="memory_applied",
+                        fallback_operation_id=operation_id,
+                        fallback_audit_event_id=audit_event_id,
+                    )
+                    record.update(operation_id=operation_id, audit_event_id=audit_event_id)
+                    return record, "already_applied"
                 duplicate = conn.execute(
                     "SELECT * FROM memory_records WHERE content_hash = ? AND lifecycle_status = 'active' LIMIT 1",
                     (content_hash,),
@@ -570,6 +586,7 @@ class SQLiteStateStore:
                     "confidence": max(0.0, min(1.0, float(confidence or 0.0))),
                     "review_status": "applied_to_memory",
                     "lifecycle_status": "active",
+                    "reconciliation_status": "queue_sync_required",
                     "applied_version": 1,
                     "source_ref": source_ref.strip(),
                     "content_hash": content_hash,
@@ -598,9 +615,9 @@ class SQLiteStateStore:
                     """
                     INSERT INTO memory_records(
                         id, long_term_memory_id, review_item_id, memory_type, redacted_summary, project_id,
-                        confidence, review_status, lifecycle_status, applied_version, source_ref,
+                        confidence, review_status, lifecycle_status, reconciliation_status, applied_version, source_ref,
                         content_hash, created_at, updated_at
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         record["id"],
@@ -612,6 +629,7 @@ class SQLiteStateStore:
                         record["confidence"],
                         record["review_status"],
                         record["lifecycle_status"],
+                        record["reconciliation_status"],
                         record["applied_version"],
                         record["source_ref"],
                         record["content_hash"],
@@ -627,9 +645,15 @@ class SQLiteStateStore:
                     after=record,
                     actor=actor,
                     summary="Approved memory candidate applied to canonical memory.",
+                    operation_id=operation_id,
+                    audit_event_id=audit_event_id,
                 )
                 conn.commit()
+                record.update(operation_id=operation_id, audit_event_id=audit_event_id)
                 return record, ""
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -656,6 +680,7 @@ class SQLiteStateStore:
         return [self._memory_record_row_to_dict(row) for row in rows]
 
     def undo_memory_record(self, memory_id: str, *, actor: str = "operator") -> tuple[dict[str, Any] | None, str]:
+        operation_id, audit_event_id = self._memory_lifecycle_ids("undo", memory_id)
         with self._lock:
             conn = self._connect()
             try:
@@ -663,13 +688,24 @@ class SQLiteStateStore:
                 if not row:
                     return None, "memory_record_not_found"
                 before = self._memory_record_row_to_dict(row)
+                if before["lifecycle_status"] == "rolled_back":
+                    operation_id, audit_event_id = self._existing_memory_lifecycle_ids(
+                        conn,
+                        memory_id=before["id"],
+                        event_type="memory_rolled_back",
+                        fallback_operation_id=operation_id,
+                        fallback_audit_event_id=audit_event_id,
+                    )
+                    before.update(operation_id=operation_id, audit_event_id=audit_event_id)
+                    return before, "already_undone"
                 if before["lifecycle_status"] != "active":
                     return before, "memory_record_not_active"
                 now = _utc_now()
                 conn.execute(
                     """
                     UPDATE memory_records
-                    SET lifecycle_status='rolled_back', applied_version=applied_version + 1, updated_at=?
+                    SET lifecycle_status='rolled_back', reconciliation_status='queue_sync_required',
+                        applied_version=applied_version + 1, updated_at=?
                     WHERE id=?
                     """,
                     (now, memory_id),
@@ -684,9 +720,62 @@ class SQLiteStateStore:
                     after=after,
                     actor=actor,
                     summary="Applied memory was rolled back and excluded from retrieval.",
+                    operation_id=operation_id,
+                    audit_event_id=audit_event_id,
                 )
                 conn.commit()
+                after.update(operation_id=operation_id, audit_event_id=audit_event_id)
                 return after, ""
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    def set_memory_reconciliation_status(
+        self,
+        memory_id: str,
+        *,
+        status: str,
+        operation_id: str,
+        audit_event_id: str,
+    ) -> dict[str, Any] | None:
+        bounded_status = str(status or "").strip()
+        if bounded_status not in {"synchronized", "queue_sync_required"}:
+            raise ValueError("invalid_memory_reconciliation_status")
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM memory_records WHERE id = ?", (memory_id,)).fetchone()
+                if not row:
+                    return None
+                audit = conn.execute(
+                    "SELECT metadata_json FROM memory_record_audit WHERE id=? AND memory_id=?",
+                    (audit_event_id, memory_id),
+                ).fetchone()
+                if not audit:
+                    raise ValueError("memory_audit_event_not_found")
+                metadata = dict(_json_load(audit["metadata_json"], {}))
+                metadata.update(
+                    {
+                        "operation_id": operation_id,
+                        "reconciliation_status": bounded_status,
+                    }
+                )
+                conn.execute(
+                    "UPDATE memory_records SET reconciliation_status=?, updated_at=? WHERE id=?",
+                    (bounded_status, _utc_now(), memory_id),
+                )
+                conn.execute(
+                    "UPDATE memory_record_audit SET metadata_json=? WHERE id=? AND memory_id=?",
+                    (_json_dump(metadata), audit_event_id, memory_id),
+                )
+                conn.commit()
+                updated = conn.execute("SELECT * FROM memory_records WHERE id = ?", (memory_id,)).fetchone()
+                return self._memory_record_row_to_dict(updated) if updated else None
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -1219,6 +1308,16 @@ class SQLiteStateStore:
             (migration_version, _utc_now()),
         )
 
+    def _migrate_memory_reconciliation_v1(self, conn: sqlite3.Connection) -> None:
+        columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(memory_records)").fetchall()
+        }
+        if "reconciliation_status" not in columns:
+            conn.execute(
+                "ALTER TABLE memory_records ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'unknown'"
+            )
+
     def _legacy_project_to_state(self, project: dict[str, Any]) -> dict[str, Any]:
         metadata = dict(project.get("metadata") or {})
         created_at = str(project.get("created_at") or _utc_now())
@@ -1335,7 +1434,9 @@ class SQLiteStateStore:
         after: dict[str, Any] | None,
         actor: str,
         summary: str,
-    ) -> None:
+        operation_id: str,
+        audit_event_id: str,
+    ) -> str:
         conn.execute(
             """
             INSERT INTO memory_record_audit(
@@ -1344,7 +1445,7 @@ class SQLiteStateStore:
             ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                uuid4().hex[:12],
+                audit_event_id,
                 record["id"],
                 record["review_item_id"],
                 event_type,
@@ -1352,10 +1453,51 @@ class SQLiteStateStore:
                 self._state_hash(after),
                 str(actor or "operator")[:80],
                 summary,
-                _json_dump({"applied_version": int(record.get("applied_version") or 1)}),
+                _json_dump(
+                    {
+                        "applied_version": int(record.get("applied_version") or 1),
+                        "operation_id": operation_id,
+                        "reconciliation_status": str(
+                            record.get("reconciliation_status") or "queue_sync_required"
+                        ),
+                    }
+                ),
                 _utc_now(),
             ),
         )
+        return audit_event_id
+
+    @staticmethod
+    def _memory_lifecycle_ids(operation: str, stable_key: str) -> tuple[str, str]:
+        operation_hash = hashlib.sha256(str(stable_key or "").encode("utf-8")).hexdigest()[:20]
+        operation_id = f"memop_{operation}_{operation_hash}"
+        audit_hash = hashlib.sha256(operation_id.encode("utf-8")).hexdigest()[:20]
+        return operation_id, f"memaudit_{audit_hash}"
+
+    @staticmethod
+    def _existing_memory_lifecycle_ids(
+        conn: sqlite3.Connection,
+        *,
+        memory_id: str,
+        event_type: str,
+        fallback_operation_id: str,
+        fallback_audit_event_id: str,
+    ) -> tuple[str, str]:
+        row = conn.execute(
+            """
+            SELECT id, metadata_json
+            FROM memory_record_audit
+            WHERE memory_id = ? AND event_type = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """,
+            (memory_id, event_type),
+        ).fetchone()
+        if not row:
+            return fallback_operation_id, fallback_audit_event_id
+        metadata = _json_load(row["metadata_json"], {})
+        operation_id = str(metadata.get("operation_id") or fallback_operation_id)
+        return operation_id, str(row["id"] or fallback_audit_event_id)
 
     @staticmethod
     def _state_hash(value: dict[str, Any] | None) -> str:
@@ -1713,6 +1855,7 @@ class SQLiteStateStore:
             "confidence": float(row["confidence"] or 0.0),
             "review_status": row["review_status"],
             "lifecycle_status": row["lifecycle_status"],
+            "reconciliation_status": row["reconciliation_status"],
             "applied_version": int(row["applied_version"] or 1),
             "source_ref": row["source_ref"],
             "content_hash": row["content_hash"],
