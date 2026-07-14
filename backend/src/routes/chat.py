@@ -1586,7 +1586,9 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         use_profile=True,
         max_intel_events=max(4, int(getattr(services.settings, "intel_prompt_max_events", 6) or 6)),
         include_intel=CHAT_EXTERNAL_INTEL_ENABLED,
+        active_project_id=project_id,
     )
+    cognition_metrics = _cognition_metrics(query_ctx)
     conversation_repair_turn = query_ctx.response_mode == "conversation_repair"
     tool_evidence = collect_tool_evidence(
         services,
@@ -1795,6 +1797,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **answer_specificity_metrics,
             **understanding_metrics,
             **reply_naturalize_metrics,
+            **cognition_metrics,
         },
     )
     append_state_message(
@@ -1883,6 +1886,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **answer_specificity_metrics,
             **understanding_metrics,
             **reply_naturalize_metrics,
+            **cognition_metrics,
         },
     )
 
@@ -1959,6 +1963,18 @@ def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "route",
     )
     return {key: metrics[key] for key in allowed if key in metrics}
+
+
+def _cognition_metrics(query_ctx: Any) -> dict[str, Any]:
+    packet = getattr(query_ctx, "context_packet", None)
+    return {
+        "chat_mode": str(getattr(query_ctx, "chat_mode", getattr(query_ctx, "response_mode", "unknown"))),
+        "chat_context_packet_version": str(getattr(packet, "version", "v0")),
+        "chat_context_precedence": list(getattr(packet, "precedence", ()) or ()),
+        "chat_context_degraded_sources": list(getattr(packet, "degraded_sources", ()) or ()),
+        "canonical_project_context_attached": bool(getattr(packet, "active_project", None)),
+        "approved_memory_count": len(getattr(packet, "approved_memory", ()) or ()),
+    }
 
 
 def _stream_event(payload: dict[str, Any]) -> bytes:
