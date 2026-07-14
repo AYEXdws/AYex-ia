@@ -4,9 +4,9 @@ function Dot({ active, color }) {
   return (
     <motion.span
       className="inline-block h-2.5 w-2.5 rounded-full"
-      style={{ backgroundColor: color, boxShadow: `0 0 14px ${color}` }}
-      animate={{ opacity: active ? [0.4, 1, 0.4] : 0.35 }}
-      transition={{ duration: 1.8, repeat: Infinity }}
+      style={{ backgroundColor: color, boxShadow: 'inset 0 0 0 1px rgba(244, 241, 234, 0.18)' }}
+      animate={{ opacity: active ? [0.58, 0.92, 0.58] : 0.35 }}
+      transition={{ duration: 2.8, repeat: Infinity }}
     />
   );
 }
@@ -39,11 +39,9 @@ export default function StatusPanel({
   projects,
   grants,
   selectedProjectId,
-  onMemoryReviewDecision,
-  onActionApprovalReject,
   onLogout
 }) {
-  const { model = '-', latency = '-', mode = '-', source = '-', ready = false } = status;
+  const { latency = '-', ready = false } = status;
   const decisionHistory = Array.isArray(intelBrief?.decision_history)
     ? intelBrief.decision_history
     : Array.isArray(selfOverview?.recent_decisions)
@@ -62,81 +60,84 @@ export default function StatusPanel({
 
   return (
     <motion.aside
-      className="glass-card h-full w-full p-5 md:p-6"
+      className="glass-card flex h-full min-h-0 w-full flex-col overflow-hidden"
       initial={{ x: 20, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       transition={{ delay: 0.15 }}
     >
-      <div className="mb-6 flex items-center justify-between">
+      <div className="shrink-0 border-b border-[var(--line)] px-4 py-4 md:px-5">
+        <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="section-kicker">Operator</div>
-          <h3 className="panel-title mt-2 text-2xl text-[var(--text)]">Durum</h3>
+          <div className="section-kicker">Kontrol Defteri</div>
+            <h3 className="panel-title mt-1 text-2xl text-[var(--text)]">Sinyaller</h3>
         </div>
         <button
           onClick={onLogout}
-          className="rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
+          className="rounded-lg border border-[var(--line)] px-3 py-2 text-[10px] tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
         >
-          CIKIS
+          ÇIKIŞ
         </button>
+        </div>
       </div>
 
-      <div className="space-y-3">
-        <StatusItem label="Model" value={model} />
-        <StatusItem label="Latency" value={latency === '-' ? '-' : `${latency} ms`} />
-        <StatusItem label="Response" value={mode} />
-        <StatusItem label="Source" value={source} />
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-4 md:px-5">
+      <div className="grid grid-cols-2 gap-2">
+        <StatusItem label="Yanıt" value={buildResponsePaceLabel(latency)} />
+        <StatusItem label="Süre" value={latency === '-' ? '-' : `${latency} ms`} />
+        <StatusItem label="Akış" value={ready ? 'Hazır' : 'Yükleniyor'} />
+        <StatusItem label="Yüzey" value="Operator" />
       </div>
 
-      <section className="mt-8 rounded-[24px] border border-[var(--line)] bg-black/15 p-4">
-        <div className="mb-2 text-[11px] tracking-[0.18em] text-[var(--muted)]">SERVIS</div>
+      <section className="mt-4 rounded-lg border border-[var(--line)] bg-black/15 p-4">
+        <div className="mb-2 text-[11px] tracking-[0.18em] text-[var(--muted)]">CANLI DURUM</div>
         <div className="flex items-center gap-2 text-sm text-[var(--text)]">
-          <Dot active={ready} color={ready ? '#b48a61' : '#6c736f'} />
-          {ready ? 'Hazir' : 'Baslatiliyor'}
+          <Dot active={ready} color={ready ? '#4fa7a2' : '#6c736f'} />
+          {ready ? 'Hazır' : 'Başlatılıyor'}
         </div>
         <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-          Bu panel artik feed urunu degil. Profil, proje, karar ve action omurgasinin durumunu tasir.
+          Profil, proje, karar ve aksiyon omurgasının kısa kontrol özeti.
         </p>
       </section>
 
       <Panel title="AYEX INSIGHT">
-        <EndpointState loaded={Boolean(insightOverview)} ok={overview.ok} readOnly={overview.read_only} />
+        <EndpointState loaded={Boolean(insightOverview)} ok={overview.ok} readOnly={overview.read_only} label="Insight" />
         <TodayLoopPanel operatorToday={operatorToday} />
         <InsightOverviewPanel insightOverview={overview} />
       </Panel>
 
       <Panel title="OPERATOR COCKPIT">
-        <EndpointState loaded={Boolean(operatorStatus)} ok={operator.ok} readOnly={operator.read_only} />
+        <EndpointState loaded={Boolean(operatorStatus)} ok={operator.ok} readOnly={operator.read_only} label="Operator" />
         <OperatorMeaningCard operator={operator} />
         <MetricGrid
           items={[
             ['Branch', operator.branch || '-'],
-            ['Changed entries', operator.changed_entries ?? '-'],
-            ['Backend files', operator.backend_files ?? '-'],
-            ['Frontend files', operator.frontend_files ?? '-'],
-            ['Docs count', operator.docs_count ?? '-'],
-            ['Test count', operator.test_count ?? '-'],
-            ['Memory pending', operator.memory_review_pending_count ?? '-'],
-            ['Approvals', operator.action_approval_count ?? '-'],
-            ['Patch proposals', operator.patch_proposal_count ?? '-'],
-            ['Health', operator.system_health_verdict || 'unknown'],
+            ['Değişen kayıt', operator.changed_entries ?? '-'],
+            ['Backend', operator.backend_files ?? '-'],
+            ['Frontend', operator.frontend_files ?? '-'],
+            ['Doküman', operator.docs_count ?? '-'],
+            ['Test', operator.test_count ?? '-'],
+            ['Hafıza bekleyen', operator.memory_review_pending_count ?? '-'],
+            ['Onay bekleyen', operator.action_approval_count ?? '-'],
+            ['Kod teklifi', operator.patch_proposal_count ?? '-'],
+            ['Sağlık', humanizeTechnicalValue(operator.system_health_verdict || 'bilinmiyor')],
           ]}
         />
-        <div className="mt-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
-          Memory Review: {review.total_pending ?? operator.memory_review_pending_count ?? 0} pending candidate read-only gorunumde.
+        <div className="mt-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Hafıza: {review.total_pending ?? operator.memory_review_pending_count ?? 0} aday sadece izleniyor; ham içerik gösterilmiyor.
         </div>
-        <div className="mt-2 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
-          Action Review: {actionsReview.approvals_count ?? operator.action_approval_count ?? 0} approval, {actionsReview.patch_proposals_count ?? operator.patch_proposal_count ?? 0} patch proposal izleniyor.
+        <div className="mt-2 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Aksiyon: {actionsReview.approvals_count ?? operator.action_approval_count ?? 0} onay, {actionsReview.patch_proposals_count ?? operator.patch_proposal_count ?? 0} kod teklifi izleniyor.
         </div>
-        <div className="mt-2 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
-          Project Cockpit: {cockpitProjects.total_projects ?? projects?.length ?? 0} proje read-only gorunumde.
+        <div className="mt-2 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
+          Proje: {cockpitProjects.total_projects ?? projects?.length ?? 0} kayıt güvenli özet halinde izleniyor.
         </div>
         <ReasonList
-          title="Action state"
+          title="Güvenlik izleri"
           items={[
-            `Audit events: ${operator.action_audit_count ?? '-'}`,
-            `Patch apply events: ${operator.patch_apply_event_count ?? '-'}`,
-            `Patch recovery events: ${operator.patch_recovery_event_count ?? '-'}`,
-            `AYEX metadata files: ${operator.ayex_metadata_count ?? '-'}`,
+            `Denetim kaydı: ${operator.action_audit_count ?? '-'}`,
+            `Kod değişikliği olayı: ${operator.patch_apply_event_count ?? '-'}`,
+            `Geri dönüş kaydı: ${operator.patch_recovery_event_count ?? '-'}`,
+            `AYEX metadata: ${operator.ayex_metadata_count ?? '-'}`,
           ]}
         />
       </Panel>
@@ -149,14 +150,18 @@ export default function StatusPanel({
         <MemoryReviewPanel
           memoryReview={memoryReview}
           operatorPending={operator.memory_review_pending_count}
-          onDecision={onMemoryReviewDecision}
         />
       </Panel>
 
       <Panel title="ACTION REVIEW">
-        <ActionReviewPanel actionReview={actionReview} operator={operator} onApprovalReject={onActionApprovalReject} />
+        <ActionReviewPanel actionReview={actionReview} operator={operator} />
       </Panel>
 
+      <details className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--panel-strong)]/50">
+        <summary className="cursor-pointer px-4 py-3 text-[11px] uppercase tracking-[0.18em] text-[var(--muted)]">
+          Sistem arşivi
+        </summary>
+        <div className="border-t border-[var(--line)] px-3 pb-3">
       <Panel title="PROFIL">
         <DecisionCard
           label={profile?.assistant_name || 'AYEX'}
@@ -261,23 +266,17 @@ export default function StatusPanel({
           ].filter(Boolean)}
         />
       </Panel>
+        </div>
+      </details>
 
-      <Panel title="SON CEVAP IZLERI">
-        <p className="text-sm leading-6 text-[var(--muted)]">
-          {insight?.decision || insight?.briefing || 'Yeni bir cevap geldiginde neden bu yone gittigini burada goreceksin.'}
-        </p>
-        {insight?.memory?.length ? <ReasonList title="Hafiza" items={insight.memory} /> : null}
-        {insight?.intel?.length ? <ReasonList title="Context" items={insight.intel} /> : null}
-        {insight?.reasons?.length ? <ReasonList title="Gerekce" items={insight.reasons} /> : null}
-        {insight?.risks?.length ? <ReasonList title="Risk" items={insight.risks} /> : null}
-      </Panel>
+      </div>
     </motion.aside>
   );
 }
 
 function Panel({ title, children }) {
   return (
-    <div className="mt-4 rounded-[24px] border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
+    <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--panel-strong)]/70 p-4">
       <div className="mb-3 text-[11px] tracking-[0.18em] text-[var(--muted)]">{title}</div>
       {children}
     </div>
@@ -286,7 +285,7 @@ function Panel({ title, children }) {
 
 function StatusItem({ label, value }) {
   return (
-    <div className="rounded-[22px] border border-[var(--line)] bg-white/[0.03] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.03] px-3 py-3">
       <div className="text-[11px] uppercase tracking-[0.13em] text-[var(--muted)]">{label}</div>
       <div className="mt-1 break-words text-[15px] font-medium text-[var(--text)]">{value}</div>
     </div>
@@ -300,7 +299,7 @@ function ReasonList({ title, items }) {
       <div className="mb-2 text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">{title}</div>
       <div className="space-y-2">
         {items.slice(0, 4).map((item, index) => (
-          <div key={`${title}-${index}`} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--text)]">
+            <div key={`${title}-${index}`} className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--text)]">
             {item}
           </div>
         ))}
@@ -314,7 +313,7 @@ function MetricGrid({ items }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       {rows.map(([label, value]) => (
-        <div key={label} className="min-w-0 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2.5">
+        <div key={label} className="min-w-0 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2.5">
           <div className="truncate text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">{label}</div>
           <div className="mt-1 break-words text-sm font-semibold text-[var(--text)]">{String(value)}</div>
         </div>
@@ -325,27 +324,35 @@ function MetricGrid({ items }) {
 
 function OperatorMeaningCard({ operator }) {
   return (
-    <div className="mb-4 space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="mb-4 space-y-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <MeaningRow label="Sistem Durumu" value={operator.health_label || 'Bilinmiyor'} />
       <MeaningRow label="Neden Önemli?" value={operator.health_reason || 'Operator status henuz anlamlandirilamadi.'} />
-      <MeaningRow label="Sıradaki Mantıklı Adım" value={operator.recommended_next_step || 'Once read-only status kaynaklarini dogrula.'} />
-      <MeaningRow label="Bekleyenler" value={operator.pending_summary || 'Bekleyen operator kaydi bilinmiyor.'} />
+      <MeaningRow label="Sıradaki Mantıklı Adım" value={operator.recommended_next_step || 'Önce güvenli durum kaynaklarını doğrula.'} />
+      <MeaningRow label="Bekleyenler" value={humanizeTechnicalValue(operator.pending_summary || 'Bekleyen operator kaydı bilinmiyor.')} />
     </div>
   );
 }
 
-function EndpointState({ loaded, ok, readOnly }) {
-  const label = !loaded
-    ? 'Endpoint bekleniyor'
+function EndpointState({ loaded, ok, readOnly, label = 'Yüzey' }) {
+  const stateLabel = !loaded
+    ? `${label} hazırlanıyor`
     : ok === false
-      ? 'Endpoint fail-soft'
-      : 'Endpoint ok';
-  const boundary = readOnly ? 'read-only' : loaded ? 'read-only bilgisi yok' : 'read-only dogrulamasi bekleniyor';
+      ? `${label} yedek modda`
+      : `${label} hazır`;
+  const boundary = readOnly ? 'sadece izleme' : loaded ? 'sınır belirsiz' : 'güvenli sınır bekleniyor';
   return (
-    <div className="mb-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-xs leading-5 text-[var(--muted)]">
-      {label} · {boundary}
+    <div className="mb-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-xs leading-5 text-[var(--muted)]">
+      {stateLabel} · {boundary}
     </div>
   );
+}
+
+function buildResponsePaceLabel(latency) {
+  const numeric = Number(latency);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 'Beklemede';
+  if (numeric < 900) return 'Hızlı';
+  if (numeric < 2600) return 'Normal';
+  return 'Derin';
 }
 
 function InsightOverviewPanel({ insightOverview }) {
@@ -360,19 +367,19 @@ function InsightOverviewPanel({ insightOverview }) {
           insightOverview?.avoid_now ? `Simdilik kacin: ${insightOverview.avoid_now}` : '',
         ].filter(Boolean)}
       />
-      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-        <MeaningRow label="System state" value={insightOverview?.system_state || 'Insight henuz yuklenmedi.'} />
+      <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <MeaningRow label="Sistem" value={humanizeTechnicalValue(insightOverview?.system_state || 'Insight henüz yüklenmedi.')} />
         <div className="mt-3">
-          <MeaningRow label="Primary focus" value={insightOverview?.primary_focus || 'Aktif odak bilinmiyor.'} />
+          <MeaningRow label="Ana odak" value={humanizeTechnicalValue(insightOverview?.primary_focus || 'Aktif odak bilinmiyor.')} />
         </div>
         <div className="mt-3">
-          <MeaningRow label="Top risk" value={insightOverview?.top_risk || 'Risk ozeti yok.'} />
+          <MeaningRow label="En büyük risk" value={humanizeTechnicalValue(insightOverview?.top_risk || 'Risk özeti yok.')} />
         </div>
         <div className="mt-3">
-          <MeaningRow label="Next best step" value={insightOverview?.next_best_step || 'Siradaki adim henuz hesaplanmadi.'} />
+          <MeaningRow label="Sıradaki hamle" value={humanizeTechnicalValue(insightOverview?.next_best_step || 'Sıradaki adım henüz hesaplanmadı.')} />
         </div>
         <div className="mt-3">
-          <MeaningRow label="Pending attention" value={insightOverview?.pending_attention || 'Bekleyen dikkat kaydi yok.'} />
+          <MeaningRow label="Bekleyen dikkat" value={humanizeTechnicalValue(insightOverview?.pending_attention || 'Bekleyen dikkat kaydı yok.')} />
         </div>
       </div>
       {cards.length ? (
@@ -393,7 +400,7 @@ function TodayLoopPanel({ operatorToday }) {
     return <EmptyCard text="Daily operator loop henuz yuklenmedi." />;
   }
   return (
-    <div className="mb-3 space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="mb-3 space-y-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <MeaningRow label={operatorToday.title || 'Daily operator loop'} value={operatorToday.summary || 'Bugunku operator ozeti yok.'} />
       <ReasonList title="Bugunku odak" items={operatorToday.focus_items || []} />
       <ReasonList title="Engeller" items={operatorToday.blockers || ['Gorunur engel yok.']} />
@@ -404,7 +411,7 @@ function TodayLoopPanel({ operatorToday }) {
 
 function InsightCard({ card }) {
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium text-[var(--text)]">{card.title || 'Insight'}</div>
@@ -424,29 +431,29 @@ function InsightCard({ card }) {
   );
 }
 
-function MemoryReviewPanel({ memoryReview, operatorPending, onDecision }) {
+function MemoryReviewPanel({ memoryReview, operatorPending }) {
   const items = Array.isArray(memoryReview?.items) ? memoryReview.items.slice(0, 5) : [];
   const pending = memoryReview?.total_pending ?? operatorPending ?? 0;
   const loaded = Boolean(memoryReview);
   const emptyText = !loaded
-    ? 'Memory Review endpoint henuz yuklenmedi; cockpit sayisi varsa sadece operator ozeti kullaniliyor.'
+    ? 'Hafıza izleme yüzeyi henüz yüklenmedi; varsa sadece operator özeti kullanılıyor.'
     : pending > 0
-      ? 'Pending count var ama guvenli item preview su an donmedi.'
-      : 'Bekleyen memory adayi yok.';
+      ? 'Bekleyen aday var ama güvenli özet henüz dönmedi.'
+      : 'Bekleyen hafıza adayı yok.';
   return (
     <div className="space-y-3">
-      <EndpointState loaded={loaded} ok={memoryReview?.ok} readOnly={memoryReview?.read_only} />
-      <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Pending count</div>
+      <EndpointState loaded={loaded} ok={memoryReview?.ok} readOnly={memoryReview?.read_only} label="Hafıza" />
+      <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Bekleyen hafıza</div>
         <div className="mt-2 text-2xl font-semibold text-[var(--text)]">{pending}</div>
         <div className="mt-1 text-sm leading-6 text-[var(--muted)]">
-          Adaylar sadece okunur; evidence, ham mesaj metni ve apply/approve/reject aksiyonlari gosterilmez.
+          Adaylar sadece izlenir; ham mesaj, kanıt metni ve kalıcı yazım bu ekranda gösterilmez.
         </div>
       </div>
       {items.length ? (
         <div className="space-y-2">
           {items.map((item) => (
-            <MemoryReviewItem key={item.id} item={item} onDecision={onDecision} />
+            <MemoryReviewItem key={item.id} item={item} />
           ))}
         </div>
       ) : (
@@ -456,17 +463,16 @@ function MemoryReviewPanel({ memoryReview, operatorPending, onDecision }) {
   );
 }
 
-function MemoryReviewItem({ item, onDecision }) {
-  const canDecide = item.status === 'pending_review' && typeof onDecision === 'function';
+function MemoryReviewItem({ item }) {
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium text-[var(--text)]">
-            {item.suggested_memory_type || 'memory_candidate'}
+            {humanizeMemoryType(item.suggested_memory_type)}
           </div>
           <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-            {item.status || 'pending_review'} · {item.source_type || 'unknown'}
+            {humanizeTechnicalValue(item.status || 'inceleme bekliyor')} · {humanizeTechnicalValue(item.source_type || 'kaynak bilinmiyor')}
           </div>
         </div>
         <div className="shrink-0 rounded-full border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--accent-strong)]">
@@ -474,72 +480,49 @@ function MemoryReviewItem({ item, onDecision }) {
         </div>
       </div>
       <div className="mt-3 text-sm leading-6 text-[var(--text)]">
-        {item.redacted_summary || 'Redacted summary yok.'}
+        {humanizeTechnicalValue(item.redacted_summary || 'Güvenli özet yok.')}
       </div>
       <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
-        {item.reason || 'review_required_candidate'}
+        {humanizeTechnicalValue(item.reason || 'İnceleme gerekiyor.')}
       </div>
-      {canDecide ? (
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onDecision(item.id, 'approve')}
-            className="rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--accent-strong)] transition-colors hover:border-[var(--line-strong)]"
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            onClick={() => onDecision(item.id, 'reject')}
-            className="rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
-          >
-            Reject
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }
 
-function ActionReviewPanel({ actionReview, operator, onApprovalReject }) {
+function ActionReviewPanel({ actionReview, operator }) {
   const approvals = Array.isArray(actionReview?.approvals) ? actionReview.approvals.slice(0, 5) : [];
   const proposals = Array.isArray(actionReview?.patch_proposals) ? actionReview.patch_proposals.slice(0, 5) : [];
   const audits = Array.isArray(actionReview?.recent_audit_events) ? actionReview.recent_audit_events.slice(0, 5) : [];
   return (
     <div className="space-y-3">
-      <EndpointState loaded={Boolean(actionReview)} ok={actionReview?.ok} readOnly={actionReview?.read_only} />
+      <EndpointState loaded={Boolean(actionReview)} ok={actionReview?.ok} readOnly={actionReview?.read_only} label="Aksiyon" />
       <MetricGrid
         items={[
-          ['Approval count', actionReview?.approvals_count ?? operator?.action_approval_count ?? 0],
-          ['Patch proposals', actionReview?.patch_proposals_count ?? operator?.patch_proposal_count ?? 0],
-          ['Recent audit', actionReview?.audit_events_count ?? operator?.action_audit_count ?? 0],
-          ['Patch apply', actionReview?.patch_apply_events_count ?? operator?.patch_apply_event_count ?? 0],
-          ['Patch recovery', actionReview?.patch_recovery_events_count ?? operator?.patch_recovery_event_count ?? 0],
+          ['Onay bekleyen', actionReview?.approvals_count ?? operator?.action_approval_count ?? 0],
+          ['Kod teklifi', actionReview?.patch_proposals_count ?? operator?.patch_proposal_count ?? 0],
+          ['Denetim kaydı', actionReview?.audit_events_count ?? operator?.action_audit_count ?? 0],
+          ['Kod olayı', actionReview?.patch_apply_events_count ?? operator?.patch_apply_event_count ?? 0],
+          ['Geri dönüş', actionReview?.patch_recovery_events_count ?? operator?.patch_recovery_event_count ?? 0],
         ]}
       />
       <ReviewGroup
-        title="Approvals"
+        title="Onay Bekleyenler"
         items={approvals}
-        emptyText="Bekleyen veya yakin tarihli approval gorunmuyor."
-        onApprovalReject={onApprovalReject}
+        emptyText="Bekleyen veya yakın tarihli onay görünmüyor."
       />
-      <ReviewGroup title="Patch proposals" items={proposals} emptyText="Patch proposal gorunmuyor." />
-      <ReviewGroup title="Recent audit" items={audits} emptyText="Action audit eventi gorunmuyor." />
+      <ReviewGroup title="Kod Teklifleri" items={proposals} emptyText="Kod değişikliği teklifi görünmüyor." />
+      <ReviewGroup title="Denetim İzleri" items={audits} emptyText="Yakın tarihli aksiyon denetimi görünmüyor." />
     </div>
   );
 }
 
-function ReviewGroup({ title, items, emptyText, onApprovalReject }) {
+function ReviewGroup({ title, items, emptyText }) {
   return (
     <div className="space-y-2">
       <div className="text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">{title}</div>
       {items.length ? (
         items.map((item, index) => (
-          <ActionReviewItem
-            key={`${title}-${item.id || item.created_at || index}`}
-            item={item}
-            onApprovalReject={onApprovalReject}
-          />
+          <ActionReviewItem key={`${title}-${item.id || item.created_at || index}`} item={item} />
         ))
       ) : (
         <EmptyCard text={emptyText} />
@@ -548,16 +531,15 @@ function ReviewGroup({ title, items, emptyText, onApprovalReject }) {
   );
 }
 
-function ActionReviewItem({ item, onApprovalReject }) {
-  const title = item.action_type || item.suggested_memory_type || item.event_type || item.status || 'review_item';
-  const status = item.status || 'unknown';
-  const risk = item.risk_level || 'unknown';
-  const summary = item.redacted_summary || 'Redacted summary yok.';
-  const reason = item.reason || item.created_at || '';
-  const files = Number.isFinite(item.files_count) ? `${item.files_count} file` : '';
-  const canReject = status === 'pending' && item.id && typeof onApprovalReject === 'function';
+function ActionReviewItem({ item }) {
+  const title = humanizeTechnicalValue(item.action_type || item.suggested_memory_type || item.event_type || item.status || 'inceleme kaydı');
+  const status = humanizeTechnicalValue(item.status || 'bilinmiyor');
+  const risk = humanizeTechnicalValue(item.risk_level || 'bilinmiyor');
+  const summary = humanizeTechnicalValue(item.redacted_summary || 'Güvenli özet yok.');
+  const reason = humanizeTechnicalValue(item.reason || item.created_at || '');
+  const files = Number.isFinite(item.files_count) ? `${item.files_count} dosya` : '';
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium text-[var(--text)]">{title}</div>
@@ -568,15 +550,6 @@ function ActionReviewItem({ item, onApprovalReject }) {
       </div>
       <div className="mt-3 text-sm leading-6 text-[var(--text)]">{summary}</div>
       {reason ? <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{reason}</div> : null}
-      {canReject ? (
-        <button
-          type="button"
-          onClick={() => onApprovalReject(item.id)}
-          className="mt-3 w-full rounded-xl border border-[var(--line)] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[var(--muted)] transition-colors hover:border-[var(--line-strong)]"
-        >
-          Reject approval
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -601,17 +574,17 @@ function ProjectCockpitPanel({ projectCockpit, fallbackProjects }) {
   const signal = buildProjectSignal(active, projectCockpit);
   return (
     <div className="space-y-3">
-      <EndpointState loaded={Boolean(projectCockpit)} ok={projectCockpit?.ok} readOnly={projectCockpit?.read_only} />
+      <EndpointState loaded={Boolean(projectCockpit)} ok={projectCockpit?.ok} readOnly={projectCockpit?.read_only} label="Proje" />
       <MetricGrid
         items={[
-          ['Total projects', projectCockpit?.total_projects ?? projects.length],
-          ['Active project', active?.name || projects[0]?.name || '-'],
-          ['Risk level', projectCockpit?.risk_level || 'unknown'],
+          ['Toplam proje', projectCockpit?.total_projects ?? projects.length],
+          ['Aktif proje', active?.name || projects[0]?.name || '-'],
+          ['Risk seviyesi', humanizeTechnicalValue(projectCockpit?.risk_level || 'bilinmiyor')],
         ]}
       />
       <DecisionCard
-        label="Project summary"
-        summary={projectCockpit?.project_summary || 'Project cockpit henuz yuklenmedi.'}
+        label="Proje özeti"
+        summary={humanizeTechnicalValue(projectCockpit?.project_summary || 'Project cockpit henüz yüklenmedi.')}
         reasons={[
           projectCockpit?.recommended_next_step ? `Sonraki adim: ${projectCockpit.recommended_next_step}` : '',
           active?.status ? `Aktif durum: ${active.status}` : '',
@@ -677,7 +650,7 @@ function ProjectCockpitItem({ project }) {
         ? `${risks} risk izlenmeli.`
         : 'Gorunur proje baskisi dusuk.';
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium text-[var(--text)]">{project.name || 'Adsiz proje'}</div>
@@ -723,7 +696,7 @@ function PersonalDomainsPanel({ personalDomains }) {
     <div className="mt-4 space-y-2">
       <div className="text-[11px] uppercase tracking-[0.15em] text-[var(--accent-strong)]">Personal domains</div>
       {domains.map((domain) => (
-        <div key={domain.id || domain.title} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <div key={domain.id || domain.title} className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="break-words text-sm font-medium text-[var(--text)]">{domain.title || domain.id}</div>
@@ -780,7 +753,7 @@ function SelfObservationPanel({
           ['Confidence', selfSystemUnderstanding?.confidence || 'unknown'],
           ['Reader summaries', selfReaderSummaries?.summary_count ?? '-'],
           ['Self proposals', selfEditProposals?.proposals?.length ?? '-'],
-          ['Apply enabled', selfVerifiedApplyLoop?.apply_enabled ? 'yes' : 'no'],
+          ['Code execution', selfVerifiedApplyLoop?.apply_enabled ? 'enabled' : 'blocked'],
           ['Learning preview', selfLearningCandidates?.candidates?.length ?? '-'],
           ['Proposal preview', selfProposalPreview?.status || '-'],
         ]}
@@ -803,11 +776,11 @@ function SelfObservationPanel({
         ].filter(Boolean)}
       />
       <DecisionCard
-        label="Verified apply gate"
+        label="Verified code gate"
         summary={
           selfVerifiedApplyLoop?.apply_enabled
-            ? 'Apply yolu acik gorunuyor.'
-            : 'Apply yolu kapali; sistem proposal-only ve approval-gated kalmali.'
+            ? 'Kod uygulama yolu acik gorunuyor.'
+            : 'Kod uygulama yolu kapali; sistem proposal-only ve approval-gated kalmali.'
         }
         reasons={[
           selfVerifiedApplyLoop?.current_gate ? `Gate: ${selfVerifiedApplyLoop.current_gate}` : '',
@@ -826,7 +799,7 @@ function SelfObservationPanel({
       />
       <ReasonList
         title="Self-edit proposals"
-        items={proposals.map((item) => `${item.title} · ${item.risk_level || 'unknown'} · apply ${item.apply_allowed ? 'allowed' : 'blocked'}`)}
+        items={proposals.map((item) => `${item.title} · ${item.risk_level || 'unknown'} · code ${item.apply_allowed ? 'allowed' : 'blocked'}`)}
       />
       <ReasonList
         title="Learning preview"
@@ -852,12 +825,12 @@ function ProposalPreviewPanel({ proposalPreview }) {
   const blockers = Array.isArray(proposalPreview.blocked_by) ? proposalPreview.blocked_by.slice(0, 4) : [];
   const verification = Array.isArray(proposalPreview.verification_plan) ? proposalPreview.verification_plan.slice(0, 4) : [];
   return (
-    <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="space-y-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <MeaningRow label="Next proposal" value={proposalPreview.title || 'Proposal preview'} />
       <div className="grid grid-cols-2 gap-2">
         <MiniMetric label="Risk" value={proposalPreview.risk_level || 'unknown'} />
         <MiniMetric label="Write" value={proposalPreview.write_enabled ? 'enabled' : 'blocked'} />
-        <MiniMetric label="Apply" value={proposalPreview.apply_enabled ? 'enabled' : 'blocked'} />
+        <MiniMetric label="Code gate" value={proposalPreview.apply_enabled ? 'enabled' : 'blocked'} />
         <MiniMetric label="Patch proposal" value={proposalPreview.patch_proposal_enabled ? 'enabled' : 'blocked'} />
       </div>
       <div className="text-sm leading-6 text-[var(--text)]">
@@ -879,7 +852,7 @@ function NextFivePhasesPanel({ nextFivePhases }) {
     return <EmptyCard text="Next five phases henuz yuklenmedi." />;
   }
   return (
-    <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="space-y-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <MeaningRow label={nextFivePhases.title || 'Next five phases'} value={nextFivePhases.summary || 'Faz ozeti yok.'} />
       <div className="space-y-2">
         {phases.map((phase, index) => (
@@ -897,7 +870,7 @@ function PhaseRow({ phase, index }) {
   const status = phase.verdict || phase.status || phase.risk_level || 'planned';
   const summary = phase.summary || phase.recommended_next_step || 'Ozet yok.';
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-black/10 px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-black/10 px-3 py-3">
       <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">
         Phase {index + 1} · {phase.phase || 'unnamed'} · {status}
       </div>
@@ -951,7 +924,7 @@ function PublicInsightPreviewPanel({ publicInsightPreview }) {
         ].filter(Boolean)}
       />
       {cards.map((card) => (
-        <div key={card.id || card.title} className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+        <div key={card.id || card.title} className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
           <div className="text-sm font-medium text-[var(--text)]">{card.title || 'Insight'}</div>
           <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
             {card.status || 'draft'} · publish {card.publish_ready ? 'ready' : 'blocked'}
@@ -976,7 +949,7 @@ function MeaningRow({ label, value }) {
 function DecisionCard({ label, summary, reasons }) {
   const rows = Array.isArray(reasons) ? reasons.filter(Boolean).slice(0, 4) : [];
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">{label}</div>
       <div className="mt-2 text-sm leading-6 text-[var(--text)]">{summary || 'Veri yok.'}</div>
       {rows.length ? (
@@ -994,10 +967,59 @@ function DecisionCard({ label, summary, reasons }) {
 
 function EmptyCard({ text }) {
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
-      {text}
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm text-[var(--muted)]">
+      {humanizeTechnicalValue(text)}
     </div>
   );
+}
+
+function humanizeMemoryType(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return 'Hafıza adayı';
+  if (raw.includes('profile')) return 'Profil hafızası';
+  if (raw.includes('project')) return 'Proje hafızası';
+  if (raw.includes('decision')) return 'Karar hafızası';
+  if (raw.includes('preference')) return 'Tercih hafızası';
+  if (raw.includes('behavior')) return 'Davranış örüntüsü';
+  return humanizeTechnicalValue(value);
+}
+
+function humanizeTechnicalValue(value) {
+  return String(value || '')
+    .replace(/patch proposals/gi, 'kod teklifleri')
+    .replace(/patch proposal/gi, 'kod teklifi')
+    .replace(/memory candidates/gi, 'hafıza adayları')
+    .replace(/memory candidate/gi, 'hafıza adayı')
+    .replace(/memory_candidate/gi, 'hafıza adayı')
+    .replace(/pending count/gi, 'bekleyen sayı')
+    .replace(/pending review/gi, 'inceleme bekliyor')
+    .replace(/pending_review/gi, 'inceleme bekliyor')
+    .replace(/review required candidate/gi, 'inceleme gerekiyor')
+    .replace(/review_required_candidate/gi, 'inceleme gerekiyor')
+    .replace(/user message/gi, 'kullanıcı mesajı')
+    .replace(/user_message/gi, 'kullanıcı mesajı')
+    .replace(/redacted summary/gi, 'güvenli özet')
+    .replace(/action safety/gi, 'aksiyon güvenliği')
+    .replace(/risk level/gi, 'risk seviyesi')
+    .replace(/unknown/gi, 'bilinmiyor')
+    .replace(/approvals/gi, 'onaylar')
+    .replace(/approval/gi, 'onay')
+    .replace(/patch execution/gi, 'kod değişikliği olayı')
+    .replace(/patch recovery/gi, 'geri dönüş kaydı')
+    .replace(/audit event/gi, 'denetim kaydı')
+    .replace(/audit events/gi, 'denetim kayıtları')
+    .replace(/read-only/gi, 'sadece izleme')
+    .replace(/read only/gi, 'sadece izleme')
+    .replace(/endpoint/gi, 'yüzey')
+    .replace(/fail-soft/gi, 'yedek mod')
+    .replace(/\bproposal\b/gi, 'teklif')
+    .replace(/\bcandidate\b/gi, 'aday')
+    .replace(/\bexecution\b/gi, 'çalışma')
+    .replace(/\bapply\b/gi, 'çalıştırma')
+    .replace(/\brestore\b/gi, 'geri dönüş')
+    .replace(/_/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 function DecisionHistoryRow({ row }) {
@@ -1009,7 +1031,7 @@ function DecisionHistoryRow({ row }) {
   const status = row?.outcome_status || row?.status || 'unknown';
   const outcomeNote = row?.outcome_note || '';
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white/[0.02] px-3 py-3">
+    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-center justify-between gap-3">
         <div className="text-sm font-medium text-[var(--text)]">{title}</div>
         <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">{session}</div>

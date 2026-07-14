@@ -7,7 +7,7 @@ export default function SignatureLogo() {
       height="80"
       viewBox="0 0 260 80"
       fill="none"
-      className="drop-shadow-[0_0_18px_rgba(0,240,255,.35)]"
+      className="opacity-90"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.8 }}
@@ -23,8 +23,8 @@ export default function SignatureLogo() {
       />
       <defs>
         <linearGradient id="ayexGrad" x1="8" y1="40" x2="252" y2="40" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#00F0FF" />
-          <stop offset="1" stopColor="#8B5CF6" />
+          <stop stopColor="#4FA7A2" />
+          <stop offset="1" stopColor="#B72B34" />
         </linearGradient>
       </defs>
     </motion.svg>

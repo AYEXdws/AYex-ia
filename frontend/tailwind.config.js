@@ -5,12 +5,15 @@ export default {
     extend: {
       colors: {
         ayex: {
-          ink: '#111315',
-          panel: '#181d22',
-          line: '#2a3138',
-          mist: '#d8d2c8',
-          clay: '#b48a61',
-          moss: '#70806d'
+          black: '#06090b',
+          ink: '#0a1113',
+          panel: '#081113',
+          line: '#2f6867',
+          mist: '#f4f1ea',
+          turquoise: '#4fa7a2',
+          red: '#b72b34',
+          gold: '#d6b36a',
+          moss: '#7e9d83'
         }
       },
       boxShadow: {
@@ -21,9 +24,9 @@ export default {
         glass: '18px'
       },
       fontFamily: {
-        sans: ['Manrope', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI'],
-        display: ['Fraunces', 'Georgia', 'serif'],
-        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace']
+        sans: ['"Avenir Next"', '"Helvetica Neue"', 'Arial', 'ui-sans-serif', 'system-ui'],
+        display: ['"Iowan Old Style"', '"Palatino Linotype"', '"Book Antiqua"', 'Georgia', 'serif'],
+        mono: ['"SF Mono"', 'Menlo', 'Monaco', 'Consolas', 'monospace']
       }
     }
   },

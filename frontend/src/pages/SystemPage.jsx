@@ -6,6 +6,8 @@ import SessionRail from '../components/SessionRail';
 import StatusPanel from '../components/StatusPanel';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
+const SESSION_STORAGE_KEY = 'ayex_selected_session_id';
+const PROJECT_STORAGE_KEY = 'ayex_selected_project_id';
 
 export default function SystemPage() {
   const [token, setToken] = useState(localStorage.getItem('ayex_token') || '');
@@ -43,8 +45,8 @@ export default function SystemPage() {
   const [operatorToday, setOperatorToday] = useState(null);
   const [intelBrief, setIntelBrief] = useState(null);
   const [insight, setInsight] = useState(null);
-  const [selectedSessionId, setSelectedSessionId] = useState('');
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [selectedSessionId, setSelectedSessionId] = useState(localStorage.getItem(SESSION_STORAGE_KEY) || '');
+  const [selectedProjectId, setSelectedProjectId] = useState(localStorage.getItem(PROJECT_STORAGE_KEY) || '');
 
   async function login(e) {
     e.preventDefault();
@@ -101,6 +103,8 @@ export default function SystemPage() {
     setInsight(null);
     setSelectedSessionId('');
     setSelectedProjectId('');
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem(PROJECT_STORAGE_KEY);
   }
 
   const fetchAuthed = useCallback(
@@ -112,9 +116,16 @@ export default function SystemPage() {
           ...(options.headers || {})
         }
       });
-      const data = await res.json();
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json() : {};
       if (!res.ok) {
-        throw new Error(data?.detail || 'Request failed');
+        if (res.status === 401 || res.status === 403) {
+          localStorage.removeItem('ayex_token');
+          setToken('');
+        }
+        const error = new Error(data?.detail || 'Request failed');
+        error.status = res.status;
+        throw error;
       }
       return data;
     },
@@ -129,21 +140,6 @@ export default function SystemPage() {
         projectData,
         profileData,
         selfData,
-        domainData,
-        voiceData,
-        publicPreviewData,
-        repoMapData,
-        systemUnderstandingData,
-        improvementPlanData,
-        readerSummariesData,
-        architectReviewData,
-        selfEditProposalsData,
-        verifiedApplyLoopData,
-        learningCandidatesData,
-        nextFivePhasesData,
-        proposalPreviewData,
-        grantData,
-        intelData,
         operatorData,
         memoryReviewData,
         actionReviewData,
@@ -155,21 +151,6 @@ export default function SystemPage() {
         fetchAuthed('/projects?limit=16'),
         fetchAuthed('/profile'),
         fetchAuthed('/self/overview'),
-        fetchAuthed('/self/domains').catch(() => null),
-        fetchAuthed('/voice/status').catch(() => null),
-        fetchAuthed('/public/insights/preview').catch(() => null),
-        fetchAuthed('/self/repo-map').catch(() => null),
-        fetchAuthed('/self/system-understanding').catch(() => null),
-        fetchAuthed('/self/improvement-plan').catch(() => null),
-        fetchAuthed('/self/reader-summaries').catch(() => null),
-        fetchAuthed('/self/architect-review').catch(() => null),
-        fetchAuthed('/self/self-edit-proposals').catch(() => null),
-        fetchAuthed('/self/verified-apply-loop').catch(() => null),
-        fetchAuthed('/self/learning-candidates').catch(() => null),
-        fetchAuthed('/self/next-five-phases').catch(() => null),
-        fetchAuthed('/self/proposal-preview').catch(() => null),
-        fetchAuthed('/actions/grants'),
-        fetchAuthed('/intel'),
         fetchAuthed('/operator/status').catch(() => null),
         fetchAuthed('/memory/review').catch(() => null),
         fetchAuthed('/actions/review').catch(() => null),
@@ -184,49 +165,123 @@ export default function SystemPage() {
       setProjects(nextProjects);
       setProfile(profileData?.profile || null);
       setSelfOverview(selfData || null);
-      setPersonalDomains(domainData || null);
-      setVoiceStatus(voiceData || null);
-      setPublicInsightPreview(publicPreviewData || null);
-      setSelfRepoMap(repoMapData || null);
-      setSelfSystemUnderstanding(systemUnderstandingData || null);
-      setSelfImprovementPlan(improvementPlanData || null);
-      setSelfReaderSummaries(readerSummariesData || null);
-      setSelfArchitectReview(architectReviewData || null);
-      setSelfEditProposals(selfEditProposalsData || null);
-      setSelfVerifiedApplyLoop(verifiedApplyLoopData || null);
-      setSelfLearningCandidates(learningCandidatesData || null);
-      setSelfNextFivePhases(nextFivePhasesData || null);
-      setSelfProposalPreview(proposalPreviewData || null);
       setOperatorStatus(operatorData || null);
       setMemoryReview(memoryReviewData || null);
       setActionReview(actionReviewData || null);
       setProjectCockpit(projectCockpitData || null);
       setInsightOverview(insightOverviewData || null);
       setOperatorToday(operatorTodayData || null);
-      setGrants(Array.isArray(grantData?.grants) ? grantData.grants : []);
-      setIntelBrief(intelData || null);
       setSelectedSessionId((current) => {
+        const stored = localStorage.getItem(SESSION_STORAGE_KEY) || '';
         if (current && nextSessions.some((item) => item.id === current)) return current;
+        if (stored && nextSessions.some((item) => item.id === stored)) return stored;
         return nextSessions[0]?.id || '';
       });
       setSelectedProjectId((current) => {
+        const stored = localStorage.getItem(PROJECT_STORAGE_KEY) || '';
         if (current && nextProjects.some((item) => item.id === current)) return current;
+        if (stored && nextProjects.some((item) => item.id === stored)) return stored;
         return nextProjects[0]?.id || '';
       });
     } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        return;
+      }
       setStatus((prev) => ({ ...prev, ready: true, source: 'surface_error' }));
+    }
+  }, [fetchAuthed, token]);
+
+  const loadHeavySurface = useCallback(async () => {
+    if (!token) return;
+    const [
+      domainData,
+      voiceData,
+      publicPreviewData,
+      repoMapData,
+      systemUnderstandingData,
+      improvementPlanData,
+      readerSummariesData,
+      architectReviewData,
+      selfEditProposalsData,
+      verifiedApplyLoopData,
+      learningCandidatesData,
+      nextFivePhasesData,
+      proposalPreviewData,
+      grantData,
+      intelData,
+    ] = await Promise.all([
+      fetchAuthed('/self/domains').catch(() => null),
+      fetchAuthed('/voice/status').catch(() => null),
+      fetchAuthed('/public/insights/preview').catch(() => null),
+      fetchAuthed('/self/repo-map').catch(() => null),
+      fetchAuthed('/self/system-understanding').catch(() => null),
+      fetchAuthed('/self/improvement-plan').catch(() => null),
+      fetchAuthed('/self/reader-summaries').catch(() => null),
+      fetchAuthed('/self/architect-review').catch(() => null),
+      fetchAuthed('/self/self-edit-proposals').catch(() => null),
+      fetchAuthed('/self/verified-apply-loop').catch(() => null),
+      fetchAuthed('/self/learning-candidates').catch(() => null),
+      fetchAuthed('/self/next-five-phases').catch(() => null),
+      fetchAuthed('/self/proposal-preview').catch(() => null),
+      fetchAuthed('/actions/grants').catch(() => ({ grants: [] })),
+      fetchAuthed('/intel').catch(() => null),
+    ]);
+
+    setPersonalDomains(domainData || null);
+    setVoiceStatus(voiceData || null);
+    setPublicInsightPreview(publicPreviewData || null);
+    setSelfRepoMap(repoMapData || null);
+    setSelfSystemUnderstanding(systemUnderstandingData || null);
+    setSelfImprovementPlan(improvementPlanData || null);
+    setSelfReaderSummaries(readerSummariesData || null);
+    setSelfArchitectReview(architectReviewData || null);
+    setSelfEditProposals(selfEditProposalsData || null);
+    setSelfVerifiedApplyLoop(verifiedApplyLoopData || null);
+    setSelfLearningCandidates(learningCandidatesData || null);
+    setSelfNextFivePhases(nextFivePhasesData || null);
+    setSelfProposalPreview(proposalPreviewData || null);
+    setGrants(Array.isArray(grantData?.grants) ? grantData.grants : []);
+    setIntelBrief(intelData || null);
+  }, [fetchAuthed, token]);
+
+  const refreshSessionList = useCallback(async () => {
+    if (!token) return;
+    try {
+      const sessionData = await fetchAuthed('/sessions?limit=24');
+      const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : [];
+      setSessions(nextSessions);
+      setSelectedSessionId((current) => {
+        if (current && nextSessions.some((item) => item.id === current)) return current;
+        return nextSessions[0]?.id || current || '';
+      });
+    } catch (err) {
+      setStatus((prev) => ({ ...prev, source: `session_refresh_error:${err.message}` }));
     }
   }, [fetchAuthed, token]);
 
   useEffect(() => {
     loadSurface();
-  }, [loadSurface]);
+    const timer = window.setTimeout(loadHeavySurface, 500);
+    return () => window.clearTimeout(timer);
+  }, [loadHeavySurface, loadSurface]);
 
   useEffect(() => {
     if (!token) return undefined;
     const timer = window.setInterval(loadSurface, 90000);
     return () => window.clearInterval(timer);
   }, [loadSurface, token]);
+
+  useEffect(() => {
+    if (selectedSessionId) {
+      localStorage.setItem(SESSION_STORAGE_KEY, selectedSessionId);
+    }
+  }, [selectedSessionId]);
+
+  useEffect(() => {
+    if (selectedProjectId) {
+      localStorage.setItem(PROJECT_STORAGE_KEY, selectedProjectId);
+    }
+  }, [selectedProjectId]);
 
   async function handleCreateProject() {
     const name = window.prompt('Proje adi');
@@ -253,46 +308,32 @@ export default function SystemPage() {
     }
   }
 
-  const handleMemoryReviewDecision = useCallback(
-    async (itemId, decision) => {
-      if (!itemId || !decision) return;
-      try {
-        await fetchAuthed(`/memory/review/${encodeURIComponent(itemId)}/${decision}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reviewer_note: '' })
-        });
-        await loadSurface();
-      } catch (err) {
-        setStatus((prev) => ({ ...prev, source: `memory_review_error:${err.message}` }));
-      }
-    },
-    [fetchAuthed, loadSurface]
-  );
-
-  const handleActionApprovalReject = useCallback(
-    async (approvalId) => {
-      if (!approvalId) return;
-      try {
-        await fetchAuthed(`/actions/review/approvals/${encodeURIComponent(approvalId)}/reject`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reason: 'operator_rejected_from_cockpit' })
-        });
-        await loadSurface();
-      } catch (err) {
-        setStatus((prev) => ({ ...prev, source: `action_review_error:${err.message}` }));
-      }
-    },
-    [fetchAuthed, loadSurface]
-  );
+  async function handleUpdateProjectGround(projectId, updates) {
+    if (!projectId) return;
+    const cleaned = {
+      current_focus: String(updates?.current_focus || '').trim(),
+      next_actions: Array.isArray(updates?.next_actions) ? updates.next_actions.filter(Boolean) : [],
+      blocked_by: Array.isArray(updates?.blocked_by) ? updates.blocked_by.filter(Boolean) : [],
+    };
+    const updated = await fetchAuthed(`/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cleaned),
+    });
+    setProjects((current) =>
+      current.map((project) => (project.id === projectId ? { ...project, ...updated } : project))
+    );
+    await loadSurface();
+  }
 
   const activeProject = projects.find((item) => item.id === selectedProjectId) || projects[0] || null;
-  const latestDecision = Array.isArray(selfOverview?.recent_decisions) ? selfOverview.recent_decisions[0] : null;
+  const topRisk = insightOverview?.top_risk || operatorStatus?.health_reason || 'Risk sinyali henüz yüklenmedi.';
+  const nextStep = insightOverview?.next_best_step || operatorStatus?.recommended_next_step || 'Sıradaki adım henüz hesaplanmadı.';
+  const pendingLine = insightOverview?.pending_attention || operatorStatus?.pending_summary || 'Bekleyenler henüz yüklenmedi.';
 
   return (
     <motion.main
-      className="relative h-full w-full"
+      className="relative h-full min-h-0 w-full overflow-hidden"
       initial={{ opacity: 0, scale: 0.98 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0 }}
@@ -300,27 +341,13 @@ export default function SystemPage() {
     >
       <BackgroundFX variant="desk" />
 
-      <div className="relative z-10 mx-auto flex h-full w-full max-w-[1500px] flex-col gap-4 p-4 md:p-6">
-        <header className="glass-card flex flex-col gap-4 px-5 py-5 md:flex-row md:items-end md:justify-between md:px-7">
-          <div className="max-w-2xl">
-            <div className="section-kicker">AYEX / Operator</div>
-            <h1 className="panel-title mt-2 text-3xl text-[var(--text)] md:text-[2.4rem]">Personal Cognitive OS</h1>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-[var(--muted)]">
-              Bu yuzey artik feed urunu degil. AYEX burada hafiza, karar, proje ve izinli action katmanlarini tek
-              operator akisi olarak toplar.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 md:justify-end">
-            <div className="nav-pill nav-pill-active">PRIVATE</div>
-          </div>
-        </header>
-
+      <div className="operator-shell mx-auto max-w-[1540px]">
         {!token ? (
           <section className="glass-card mx-auto mt-8 w-full max-w-md p-6 md:p-7">
-            <div className="section-kicker">Giris</div>
-            <h2 className="panel-title mb-3 mt-2 text-2xl text-[var(--text)]">AYEX erisimi</h2>
+            <div className="section-kicker">AYEX-IA PC OS</div>
+            <h2 className="panel-title mb-3 mt-2 text-2xl text-[var(--text)]">Sistem girişi</h2>
             <p className="mb-5 text-sm leading-6 text-[var(--muted)]">
-              Bu alan tek kullanicili private workspace. Giris sonrasi operator workspace dogrudan acilir.
+              Kişisel işletim alanı. Girişten sonra komuta yüzeyi doğrudan açılır.
             </p>
             <form onSubmit={login} className="space-y-3">
               <input
@@ -340,33 +367,37 @@ export default function SystemPage() {
               <button
                 type="submit"
                 disabled={auth.loading}
-                className="soft-button h-12 w-full rounded-2xl text-xs tracking-[0.16em]"
+                className="soft-button h-12 w-full rounded-lg text-xs tracking-[0.16em]"
               >
-                {auth.loading ? 'KONTROL EDILIYOR' : 'WORKSPACE AC'}
+                {auth.loading ? 'KONTROL EDİLİYOR' : 'SİSTEMİ AÇ'}
               </button>
             </form>
           </section>
         ) : (
           <>
-            <section className="grid gap-4 md:grid-cols-3">
-              <FocusCell
-                label="Aktif Proje"
-                value={activeProject?.name || 'Yok'}
-                detail={activeProject?.current_focus || activeProject?.goal || 'Henüz aktif odak tanımlanmadı.'}
-              />
-              <FocusCell
-                label="Son Karar"
-                value={latestDecision?.decision_type || 'Yok'}
-                detail={latestDecision?.verdict || 'Karar geçmişi henüz birikmedi.'}
-              />
-              <FocusCell
-                label="Sistem"
-                value={`${selfOverview?.counts?.projects || 0} proje`}
-                detail={selfOverview?.summary || 'Self overview henüz yüklenmedi.'}
-              />
-            </section>
+            <header className="operator-topbar">
+              <div className="operator-title">
+                <motion.div
+                  className="brand-seal"
+                  aria-hidden="true"
+                  animate={{ opacity: [0.86, 1, 0.86], scale: [0.992, 1, 0.992] }}
+                  transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                />
+                <div className="brand-copy">
+                  <div className="section-kicker">Kişisel Operasyon Sistemi</div>
+                  <h1>AYEX-IA</h1>
+                  <div className="brand-subtitle">PC OS · kontrol sende</div>
+                </div>
+              </div>
+              <div className="operator-signal-grid">
+                <TopSignal label="Odak" value={activeProject?.name || 'Seçilmedi'} />
+                <TopSignal label="Risk" value={topRisk} />
+                <TopSignal label="Hamle" value={nextStep} />
+                <TopSignal label="Bekleyen" value={pendingLine} />
+              </div>
+            </header>
 
-            <section className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-[320px_minmax(0,1fr)_360px]">
+            <section className="operator-workspace">
               <SessionRail
                 sessions={sessions}
                 projects={projects}
@@ -376,15 +407,20 @@ export default function SystemPage() {
                 onSelectProject={setSelectedProjectId}
                 onNewSession={() => setSelectedSessionId('')}
                 onNewProject={handleCreateProject}
+                onUpdateProject={handleUpdateProjectGround}
               />
               <ChatPanel
                 token={token}
                 selectedSessionId={selectedSessionId}
                 selectedProjectId={activeProject?.id || selectedProjectId}
                 selectedProjectName={activeProject?.name || ''}
+                activeProject={activeProject}
+                operatorToday={operatorToday}
+                insightOverview={insightOverview}
+                projectCockpit={projectCockpit}
                 onSessionChange={setSelectedSessionId}
                 onStatus={setStatus}
-                onRefreshSurface={loadSurface}
+                onRefreshSurface={refreshSessionList}
                 onInsight={setInsight}
               />
               <StatusPanel
@@ -415,8 +451,6 @@ export default function SystemPage() {
                 projects={projects}
                 grants={grants}
                 selectedProjectId={selectedProjectId}
-                onMemoryReviewDecision={handleMemoryReviewDecision}
-                onActionApprovalReject={handleActionApprovalReject}
                 onLogout={logout}
               />
             </section>
@@ -427,12 +461,41 @@ export default function SystemPage() {
   );
 }
 
-function FocusCell({ label, value, detail }) {
+function TopSignal({ label, value }) {
+  const displayValue = cleanOperatorSignal(value);
   return (
-    <div className="glass-card px-4 py-4">
-      <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">{label}</div>
-      <div className="mt-2 text-lg font-semibold text-[var(--text)]">{value}</div>
-      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">{detail}</div>
+    <div className="top-signal" title={displayValue}>
+      <span>{label}</span>
+      <strong>{displayValue || '-'}</strong>
     </div>
   );
+}
+
+function cleanOperatorSignal(value) {
+  return String(value || '')
+    .replace(/patch proposals/gi, 'kod teklifleri')
+    .replace(/patch proposal/gi, 'kod teklifi')
+    .replace(/memory candidates/gi, 'hafıza adayları')
+    .replace(/memory candidate/gi, 'hafıza adayı')
+    .replace(/approval records/gi, 'onay kayıtları')
+    .replace(/approvals/gi, 'onaylar')
+    .replace(/approval/gi, 'onay')
+    .replace(/action safety/gi, 'aksiyon güvenliği')
+    .replace(/read-only/gi, 'sadece izleme')
+    .replace(/read only/gi, 'sadece izleme')
+    .replace(/apply\/restore/gi, 'yan etkili çalışma')
+    .replace(/approve\/reject/gi, 'review kararı')
+    .replace(/approve\/apply/gi, 'kalıcı yazım')
+    .replace(/\bexecution\b/gi, 'çalışma')
+    .replace(/\bapply\b/gi, 'çalıştırma')
+    .replace(/\brestore\b/gi, 'geri dönüş')
+    .replace(/\bapprove\b/gi, 'onay')
+    .replace(/\breject\b/gi, 'ret')
+    .replace(/\bproposal\b/gi, 'teklif')
+    .replace(/\bcandidate\b/gi, 'aday')
+    .replace(/\bozetlerini\b/gi, 'özetlerini')
+    .replace(/\bakisini\b/gi, 'akışını')
+    .replace(/\bbirak\b/gi, 'bırak')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }

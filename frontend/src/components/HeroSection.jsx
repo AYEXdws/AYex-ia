@@ -14,30 +14,30 @@ export default function HeroSection({ onEnter }) {
       <BackgroundFX />
       <div className="relative z-10 mx-auto flex max-w-4xl flex-col items-center text-center">
         <motion.p
-          className="mb-5 rounded-full border border-cyan-300/30 bg-white/5 px-4 py-1 text-xs tracking-[0.35em] text-cyan-200"
+          className="mb-5 rounded-full border border-[var(--line)] bg-white/[0.03] px-4 py-1 text-xs tracking-[0.2em] text-[var(--accent-strong)]"
           initial={{ y: 18, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.2 }}
         >
-          PRIVATE INTELLIGENCE SYSTEM
+          KİŞİSEL OPERASYON SİSTEMİ
         </motion.p>
 
         <motion.h1
-          className="text-6xl font-black tracking-tight md:text-8xl"
+          className="font-display text-6xl text-[var(--text)] md:text-7xl"
           initial={{ y: 22, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.32, duration: 0.7 }}
         >
-          <span className="bg-gradient-to-r from-cyan-300 to-violet-300 bg-clip-text text-transparent">AYEX IA</span>
+          <span>AYEX-IA</span>
         </motion.h1>
 
         <motion.p
-          className="mt-4 max-w-xl text-base text-slate-300 md:text-xl"
+          className="mt-4 max-w-xl text-base leading-8 text-[var(--muted)] md:text-lg"
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.45 }}
         >
-          Your private intelligent system
+          Kontrol duygusu, karar netliği ve kişisel operasyon hafızası.
         </motion.p>
 
         <motion.div
@@ -51,13 +51,13 @@ export default function HeroSection({ onEnter }) {
 
         <motion.button
           onClick={onEnter}
-          className="group mt-12 rounded-2xl border border-cyan-300/50 bg-white/5 px-8 py-3 text-sm font-semibold tracking-[0.16em] text-cyan-100 transition-all duration-300 hover:scale-[1.03] hover:border-cyan-200 hover:bg-cyan-400/10 hover:shadow-neon"
+          className="soft-button mt-12 rounded-lg px-8 py-3 text-sm font-semibold tracking-[0.16em]"
           initial={{ opacity: 0, y: 22 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.72 }}
           whileTap={{ scale: 0.98 }}
         >
-          ENTER SYSTEM
+          SİSTEMİ AÇ
         </motion.button>
       </div>
     </motion.section>
