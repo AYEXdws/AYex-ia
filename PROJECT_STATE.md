@@ -162,6 +162,11 @@ Sistem, çekirdekten dış halkalara doğru büyütülecek.
 - Backend API: `backend/src/index.py`
 - Frontend: `frontend/src/*`
 - Compatibility wrapper: `src/ayex_api/server.py`
+- Canonical operator packet: `GET /operator/snapshot`
+- Session continuity: chat JSONL + SQLite fallback
+- Project, decision, permission and action state: SQLite + audited local metadata
+- Memory candidate review: approve/reject mevcut; durable apply/undo v1 çalışmasıdır
+- Self-observation: deterministic, read-only repo scanner; model-backed reader henüz bağlı değildir
 
 ### Important Top-Level Folders
 - `backend/src` → API, routes, services, middleware, intel-style logic
@@ -170,11 +175,10 @@ Sistem, çekirdekten dış halkalara doğru büyütülecek.
 - `src/ayex_api` → compatibility surface
 
 ### Deployment Flow
-- Codex writes/edits code
-- Codex commit + push
-- Ahmet connects to server
-- Ahmet runs `./deploy.sh`
-- latest version deploy edilir
+- Üç ajan ayrı worktree/branch alanında çalışır
+- State & Trust Lead sözleşmeyi dondurur ve entegrasyonu yapar
+- Backend full suite, frontend build ve browser smoke kapıları geçilir
+- Push ve deployment yalnızca Ahmet'in açık kararıyla yapılır
 
 ---
 
@@ -224,29 +228,29 @@ Sistem şu alanlarda rol alabilmeli:
 
 ## 9. Current Problems
 
-- proje tanımı geçmişte fazla dar yapılmış
-- sistem zaman zaman project manager / executor gibi fazla dar okunabiliyor
-- bağlam merkezi tek dosyada tutulmuyor
-- AI handoff zayıf
-- fiziksel katman / dijital katman / kamusal katman ayrımı yeterince net değil
-- teknik state parçalı halde
-- n8n / yayın / kişisel asistan / fiziksel cihaz vizyonu tek omurgada birleştirilmemiş
+- operator, insight, project ve action kaynakları tek canonical packet üstünden çalışmaya yeni geçiyor
+- aktif project state güncelliği zayıf; mevcut kayıt canlı geliştirme fazının gerisinde
+- session, long memory, project memory ve review queue farklı persistence yollarında
+- chat bağlamı eski doküman ingestion'ı ile canlı state arasında tutarsızlaşabiliyor
+- frontend kritik operator yüzeyi ile geliştirici/self-observation detaylarını fazla yakın taşıyor
+- durable memory apply/undo lifecycle tamamlanmadı
+- model-backed Reader/Architect ve verified self-edit loop henüz proposal sözleşmesi seviyesinde
 
 ---
 
 ## 10. Current Priority
 
 Immediate priority:
-- core identity'yi personal IA operating core olarak netleştirmek
-- projenin kimlik ve sistem belgelerini doğru yazmak
-- projenin katmanlarını net ayırmak
-- bilgi omurgasını kurmak
-- yapının dağılmasını önlemek
+- `SystemSnapshot` sözleşmesini tek operator gerçeği yapmak
+- pending sayaçları ve freshness'i kaynaklar arasında tutarlı tutmak
+- Project State v1 veri modelini ve migration'ını kurmak
+- chat context precedence'i canlı project state lehine sabitlemek
+- frontend ilk yükünü tek operator snapshot çevresinde sadeleştirmek
 
 Near-term priority:
-- repo sorumluluklarını netleştirmek
-- çekirdek çalışma mantığını düzenlemek
-- public output ve personal core ayrımını tanımlamak
+- approved memory için apply/audit/undo zinciri
+- düşük riskli approval-bound action yüzeyi
+- model-backed repo reader ve architect proposal katmanı
 
 Later priority:
 - n8n orchestration
@@ -258,12 +262,13 @@ Later priority:
 
 ## 11. Next Actions
 
-1. Core/system docs tamamlanacak
-2. repo structure ve responsibility map yazılacak
-3. architecture daha teknik düzeyde katmanlandırılacak
-4. public output flow tanımlanacak
-5. physical-to-core communication mantığı netleştirilecek
-6. sonrasında orchestration / n8n katmanı tekrar kurulacak
+1. v0.3 Truth Baseline entegre edilecek
+2. canonical Project State v1 migration'ı uygulanacak
+3. Chat Quality v1 ve streaming kurulacak
+4. Memory v1 lifecycle tamamlanacak
+5. Safe Actions v1 ürün yüzeyine bağlanacak
+6. Repo Intelligence read-only proposal seviyesine çıkarılacak
+7. full-suite, browser, privacy ve performance hardening sonrası v1 yayın kararı alınacak
 
 ---
 
@@ -279,4 +284,4 @@ This is the early structural phase of a layered system that aims to become:
 The main danger is not lack of ambition.
 The main danger is uncontrolled sprawl.
 
-The current task is to give the project a spine.
+The current task is to make the existing spine truthful, current, and usable every day.

@@ -164,17 +164,19 @@ Path: `backend/src/index.py`
 
 Role:
 - API entrypoint
-- coordination surface
-- routing and service connection
-- possible bridge to deeper system functions
+- authenticated routing and service connection
+- `/operator/snapshot` üzerinden canonical safe operator packet
+- SQLite project/session/decision/permission state
+- reviewed memory ve approval-bound action boundaries
 
 ### Frontend
 Path: `frontend/src/*`
 
 Role:
 - user-facing interaction surface
-- login
-- chat and control views
+- login, session continuity and active project selection
+- daily operator briefing and chat command surface
+- developer/self-observation details loaded as deferred secondary state
 
 ### Compatibility Layer
 Path: `src/ayex_api/server.py`
@@ -209,11 +211,24 @@ Role:
 
 ### Personal Flow
 1. User speaks/writes
-2. Interaction layer receives input
-3. Context/identity layer frames meaning
-4. Cognitive core analyzes
-5. Tools are used if needed
-6. Response or action is produced
+2. Interaction layer receives input and active project identity
+3. Canonical snapshot and context packet select current state
+4. Cognitive core analyzes with fixed source precedence
+5. Read-only response or explicit proposal is produced
+6. Any mutation passes approval, audit and rollback boundaries
+
+### Operator Truth Flow
+1. Project, memory, action and repo sources expose safe metadata
+2. `SystemSnapshot` normalizes counts, health, focus and freshness
+3. Frontend and chat consume the same packet
+4. Compatibility endpoints remain available but cannot invent a different truth
+
+### Multi-Agent Development Flow
+1. State & Trust Lead freezes contracts and migrations
+2. Cognition Agent consumes contracts in chat/context modules
+3. Product Agent consumes public API contracts in frontend modules
+4. Handoffs include base commit, tests, risks and API impact
+5. Integration runs full backend, frontend, browser and privacy gates
 
 ### Public Flow
 1. External data arrives
