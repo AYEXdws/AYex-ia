@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import threading
 import unicodedata
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 
 from backend.src.context_engine.bootstrap import load_default_seed_context_bundle
 from backend.src.context_engine.candidates import extract_memory_candidates_from_user_text, summarize_memory_candidate_batch
@@ -1883,3 +1885,81 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
             **reply_naturalize_metrics,
         },
     )
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    payload: ChatRequest,
+    request: Request,
+    services: BackendServices = Depends(get_services),
+) -> StreamingResponse:
+    """Stream a bounded NDJSON transport while preserving the canonical chat path."""
+
+    async def events():
+        yield _stream_event(
+            {
+                "type": "status",
+                "status": "processing",
+                "session_id": str(payload.session_id or ""),
+            }
+        )
+        try:
+            response = await chat(payload, request, services)
+            for chunk in _chunk_chat_reply(response.reply):
+                yield _stream_event(
+                    {
+                        "type": "delta",
+                        "delta": chunk,
+                        "session_id": response.session_id,
+                    }
+                )
+                await asyncio.sleep(0)
+            yield _stream_event(
+                {
+                    "type": "done",
+                    "status": "complete",
+                    "session_id": response.session_id,
+                    "metrics": _safe_stream_metrics(response.metrics),
+                }
+            )
+        except Exception:
+            logger.exception("CHAT_STREAM_FAILED")
+            yield _stream_event(
+                {
+                    "type": "error",
+                    "status": "failed",
+                    "session_id": str(payload.session_id or ""),
+                    "error": "AYEX yaniti su an tamamlanamadi.",
+                }
+            )
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def _chunk_chat_reply(reply: str, *, chunk_size: int = 96) -> list[str]:
+    text = str(reply or "")
+    size = max(16, min(256, int(chunk_size or 96)))
+    return [text[index : index + size] for index in range(0, len(text), size)] or [""]
+
+
+def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+    allowed = (
+        "message_id",
+        "model",
+        "used_model",
+        "latency_ms",
+        "source",
+        "response_mode",
+        "intent",
+        "project_id",
+        "route",
+    )
+    return {key: metrics[key] for key in allowed if key in metrics}
+
+
+def _stream_event(payload: dict[str, Any]) -> bytes:
+    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")

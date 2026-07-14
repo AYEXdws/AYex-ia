@@ -19,6 +19,15 @@ class ChatResponse(BaseModel):
     metrics: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ChatStreamEvent(BaseModel):
+    type: str
+    status: Optional[str] = None
+    delta: Optional[str] = None
+    session_id: str = ""
+    metrics: Dict[str, Any] = Field(default_factory=dict)
+    error: Optional[str] = None
+
+
 class TTSRequest(BaseModel):
     text: str
     voice: Optional[str] = None
@@ -649,14 +658,27 @@ class SystemSnapshotFreshnessResponse(BaseModel):
     degraded_sources: list[str] = Field(default_factory=list)
 
 
+class SystemSnapshotPerformanceResponse(BaseModel):
+    sample_count: int = 0
+    average_latency_ms: int = 0
+    p50_latency_ms: int = 0
+    p95_latency_ms: int = 0
+    slow_response_count: int = 0
+    local_response_count: int = 0
+    model_response_count: int = 0
+    latest_response_at: str = ""
+    status: str = "unavailable"
+
+
 class SystemSnapshotResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
-    version: str = "v0.3"
+    version: str = "v0.5"
     health: SystemSnapshotHealthResponse = Field(default_factory=SystemSnapshotHealthResponse)
     focus: SystemSnapshotFocusResponse = Field(default_factory=SystemSnapshotFocusResponse)
     pending: SystemSnapshotPendingResponse = Field(default_factory=SystemSnapshotPendingResponse)
     repo: SystemSnapshotRepoResponse = Field(default_factory=SystemSnapshotRepoResponse)
+    performance: SystemSnapshotPerformanceResponse = Field(default_factory=SystemSnapshotPerformanceResponse)
     freshness: SystemSnapshotFreshnessResponse = Field(default_factory=SystemSnapshotFreshnessResponse)
 
 

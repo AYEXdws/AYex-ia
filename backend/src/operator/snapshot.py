@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SNAPSHOT_VERSION = "v0.3"
+SNAPSHOT_VERSION = "v0.5"
 PROJECT_STALE_AFTER_DAYS = 30
 
 
@@ -15,6 +15,7 @@ def build_system_snapshot(
     projects: Any = None,
     memory: Any = None,
     actions: Any = None,
+    performance: Any = None,
     degraded_sources: list[str] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -26,6 +27,7 @@ def build_system_snapshot(
     project_data = _mapping(projects)
     memory_data = _mapping(memory)
     action_data = _mapping(actions)
+    performance_data = _mapping(performance)
     active = _mapping(project_data.get("active_project"))
 
     project_updated_at = _text(active.get("updated_at"))
@@ -82,6 +84,17 @@ def build_system_snapshot(
             "branch": _text(operator_data.get("branch")),
             "changed_entries": _number(operator_data.get("changed_entries")),
             "working_tree_state": _text(git.get("working_tree_state"), "unknown"),
+        },
+        "performance": {
+            "sample_count": _number(performance_data.get("sample_count")),
+            "average_latency_ms": _number(performance_data.get("average_latency_ms")),
+            "p50_latency_ms": _number(performance_data.get("p50_latency_ms")),
+            "p95_latency_ms": _number(performance_data.get("p95_latency_ms")),
+            "slow_response_count": _number(performance_data.get("slow_response_count")),
+            "local_response_count": _number(performance_data.get("local_response_count")),
+            "model_response_count": _number(performance_data.get("model_response_count")),
+            "latest_response_at": _text(performance_data.get("latest_response_at")),
+            "status": _text(performance_data.get("status"), "unavailable"),
         },
         "freshness": {
             "generated_at": generated_at.isoformat().replace("+00:00", "Z"),

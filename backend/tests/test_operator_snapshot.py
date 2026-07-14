@@ -56,7 +56,7 @@ def test_system_snapshot_has_one_consistent_truth_packet():
         now=datetime(2026, 7, 14, tzinfo=timezone.utc),
     )
 
-    assert out["version"] == "v0.3"
+    assert out["version"] == "v0.5"
     assert out["focus"]["active_project_name"] == "AYEX-IA"
     assert out["focus"]["today_focus"] == "Canonical snapshot tamamla."
     assert out["pending"] == {
@@ -92,6 +92,6 @@ def test_live_snapshot_endpoint_function_returns_safe_metadata_only():
     out = snapshot_route.operator_snapshot()
 
     assert out.read_only is True
-    assert out.version == "v0.3"
+    assert out.version == "v0.5"
     assert out.pending.approvals >= 0
     assert not hasattr(out, "raw_payload")
