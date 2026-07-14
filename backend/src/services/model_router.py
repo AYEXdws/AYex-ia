@@ -13,6 +13,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from backend.src.services.intent_router import ChatIntentDecision
+
 logger = logging.getLogger(__name__)
 
 REASONING_KEYWORDS = (
@@ -192,6 +194,7 @@ def select_model(
     allow_openai: bool = True,
     observed_p95_latency_ms: int | None = None,
     latency_budget_ms: int | None = None,
+    intent_decision: ChatIntentDecision | None = None,
 ) -> ModelSelection:
     """Select model using weighted, context-aware routing."""
     if force_route:
@@ -291,8 +294,16 @@ def select_model(
         scores["reasoning"] += 0.5
         signals.append("long_session_followup")
 
-    route = max(scores, key=scores.get)
-    confidence = _confidence_from_scores(scores)
+    eligible_routes = tuple(scores)
+    if intent_decision is not None:
+        signals.append(f"typed_{intent_decision.mode}")
+        if intent_decision.mode in {"project_work", "operator_status", "action_request"}:
+            eligible_routes = tuple(route for route in eligible_routes if route != "power")
+            signals.append("power_preflight_suppressed")
+
+    route_scores = {name: scores[name] for name in eligible_routes}
+    route = max(route_scores, key=route_scores.get)
+    confidence = _confidence_from_scores(route_scores)
     reason = _reason_from_signals(signals, route)
     preferred = _route_to_model(
         route=route,

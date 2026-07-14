@@ -74,6 +74,7 @@ _LIVE_MARKERS = (
     "ethereum",
     "eth",
     "coin",
+    "hangi coini",
     "kripto",
     "hisse",
     "dolar kuru",
@@ -186,6 +187,7 @@ _TECHNICAL_MARKERS = (
 _EXPLANATION_MARKERS = ("neden", "niye", "acikla", "anlat", "yorumla")
 _DECISION_MARKERS = (
     "hangi coin",
+    "hangi coini",
     "hangi kripto",
     "hangi token",
     "hangi hisse",
@@ -203,6 +205,31 @@ _GREETING_MARKERS = (
     "nasilsin",
     "tesekkur",
     "sohbet edelim",
+)
+_PERSONAL_DIRECTION_MARKERS = (
+    "ne yapmaliyim",
+    "ne yapayim",
+    "nasil ilerlemeliyim",
+    "neye odaklanmaliyim",
+    "hangi adimi atmaliyim",
+    "nasil karar vermeliyim",
+)
+_PERSONAL_DAILY_CONTEXT_MARKERS = (
+    "ders",
+    "okul",
+    "sinav",
+    "yks",
+    "uyku",
+    "uykusuz",
+    "yorgun",
+    "stres",
+    "arkadas",
+    "iliski",
+    "aile",
+    "spor",
+    "saglik",
+    "gunluk",
+    "kendim",
 )
 
 
@@ -253,6 +280,7 @@ def classify_chat_intent(text: str) -> ChatIntentDecision:
     technical_marked = _has_any(normalized, _TECHNICAL_MARKERS)
     next_step_marked = _has_any(normalized, _NEXT_STEP_MARKERS)
     project_status_marked = _has_any(normalized, _PROJECT_STATUS_MARKERS)
+    personal_direction = is_operator_intent_negative(normalized)
 
     if _has_any(normalized, _ACTION_MARKERS) or re.search(r"\bsil\b", normalized):
         domain: ChatDomain = "project" if project_marked else "technical" if technical_marked else "general"
@@ -284,6 +312,16 @@ def classify_chat_intent(text: str) -> ChatIntentDecision:
             domain="project",
             confidence=0.95,
             reasons=("operator_state",),
+        )
+
+    if personal_direction:
+        return _decision(
+            normalized=normalized,
+            mode="personal",
+            intent="personal_context",
+            domain="personal",
+            confidence=0.9 if _has_any(normalized, _PERSONAL_DAILY_CONTEXT_MARKERS) else 0.82,
+            reasons=("personal_daily_direction",),
         )
 
     if project_marked or project_status_marked or next_step_marked:
@@ -365,6 +403,15 @@ def classify_chat_mode(text: str) -> tuple[ChatMode, float, tuple[str, ...]]:
 
     decision = classify_chat_intent(text)
     return decision.mode, decision.confidence, decision.reasons
+
+
+def is_operator_intent_negative(text: str) -> bool:
+    """Return true for self-directed daily guidance without project/operator scope."""
+
+    normalized = _normalize_text(text)
+    if not normalized or _has_any(normalized, _PROJECT_MARKERS) or _has_any(normalized, _OPERATOR_MARKERS):
+        return False
+    return _has_any(normalized, _PERSONAL_DIRECTION_MARKERS)
 
 
 def _decision(

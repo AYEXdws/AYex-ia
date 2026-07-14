@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+
+from backend.src.services.intent_router import classify_chat_intent
 from backend.src.services.model_router import select_model
 
 
@@ -53,3 +56,31 @@ def test_router_ignores_invalid_latency_values():
     )
 
     assert selected == baseline
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "AYEX-IA yatırım stratejisini analiz et",
+        "Operator durumu için risk stratejisi çıkar",
+        "Bu strateji dosyasını güncelle ve uygula",
+    ),
+)
+def test_typed_project_operator_and_action_intents_suppress_power_route(text):
+    intent = classify_chat_intent(text)
+    selected = _select(text, intent_decision=intent)
+
+    assert intent.mode in {"project_work", "operator_status", "action_request"}
+    assert selected.route != "power"
+    assert "power_preflight_suppressed" in selected.signals
+
+
+def test_typed_external_investment_decision_can_still_use_power_route():
+    text = "Hangi coini almalıyım, risk analizi yap"
+    intent = classify_chat_intent(text)
+    selected = _select(text, intent_decision=intent)
+
+    assert intent.mode == "live_data"
+    assert intent.intent == "decision"
+    assert selected.route == "power"
+    assert "power_preflight_suppressed" not in selected.signals

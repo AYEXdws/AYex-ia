@@ -261,7 +261,7 @@ def build_query_context(
         profile_data=profile_data,
         intel_context=intel_context,
         include_intel=include_intel,
-        suppress_market_decision=not include_intel and message_understanding.mode == "project_work",
+        suppress_market_decision=intent_decision.mode in {"project_work", "operator_status", "action_request"},
     )
     if context_packet.source_trust_policy:
         response_policy = "\n".join((response_policy, context_packet.source_trust_policy))

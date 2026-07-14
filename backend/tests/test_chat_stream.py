@@ -236,3 +236,35 @@ def test_chat_request_id_is_single_execution_and_replay(monkeypatch):
     assert first.reply == replay.reply == "Tek kalici yanit"
     assert first.metrics["idempotent_replay"] is False
     assert replay.metrics["idempotent_replay"] is True
+
+
+def test_normal_chat_offloads_sync_work_and_keeps_total_turn_latency(monkeypatch):
+    sync_finished = threading.Event()
+
+    def slow_sync(payload, request, services):
+        _ = (payload, request, services)
+        time.sleep(0.04)
+        sync_finished.set()
+        return ChatResponse(
+            reply="Threaded yanıt",
+            session_id="session-threaded",
+            metrics={"latency_ms": 17, "model": "test-model", "source": "model_direct"},
+        )
+
+    monkeypatch.setattr(chat_route, "_chat_sync", slow_sync)
+
+    async def event_loop_probe():
+        await asyncio.sleep(0.005)
+        return not sync_finished.is_set()
+
+    async def run():
+        return await asyncio.gather(
+            chat_route.chat(ChatRequest(text="Offload kontrolü"), _request(path="/chat"), services=object()),
+            event_loop_probe(),
+        )
+
+    (response, event_loop_progressed) = asyncio.run(run())
+
+    assert event_loop_progressed is True
+    assert response.metrics["model_latency_ms"] == 17
+    assert response.metrics["turn_latency_ms"] >= 30

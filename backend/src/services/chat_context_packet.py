@@ -163,6 +163,28 @@ class ChatContextPacket:
             blocks.append(f"[{section.rank} {section.source.upper()}]\n{section.text or '[unavailable]'}")
         return "\n\n".join(blocks)
 
+    def render_provider_prompt(
+        self,
+        *,
+        turn_guidance: str = "",
+        supporting_context: str = "",
+        decision_context: str = "",
+        tool_evidence: str = "",
+    ) -> str:
+        """Render one self-contained provider prompt with the current message exactly once."""
+
+        blocks = [self.render()]
+        for label, value, limit in (
+            ("TURN_GUIDANCE", turn_guidance, 5200),
+            ("SUPPORTING_CONTEXT", supporting_context, 5200),
+            ("DECISION_CONTEXT", decision_context, 2400),
+            ("TOOL_EVIDENCE", tool_evidence, 3200),
+        ):
+            clean = _clean_block(value, limit=limit)
+            if clean:
+                blocks.append(f"[{label}]\n{clean}")
+        return "\n\n".join(blocks)
+
     def canonical_memory_text(self) -> str:
         blocks: list[str] = []
         if self.active_project:
@@ -329,6 +351,12 @@ def _clean_text(value: Any, *, limit: int) -> str:
     text = " ".join(str(value or "").split())
     text = _SENSITIVE_ASSIGNMENT_RE.sub("[sensitive-looking value detected]", text)
     text = _PRIVATE_PATH_RE.sub("[private_path]", text)
+    return text[: max(1, limit)]
+
+
+def _clean_block(value: Any, *, limit: int) -> str:
+    lines = [_clean_text(line, limit=limit) for line in str(value or "").splitlines()]
+    text = "\n".join(line for line in lines if line).strip()
     return text[: max(1, limit)]
 
 

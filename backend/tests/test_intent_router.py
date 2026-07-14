@@ -62,3 +62,28 @@ def test_ambiguous_input_uses_visible_bounded_fallback_without_model_calls():
     assert result.decision_path == "bounded_fallback"
     assert result.fallback_required is True
     assert result.reasons == ("no_strong_rule_match",)
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "Bugün çok yoruldum, ne yapmalıyım?",
+        "YKS için bugün neye odaklanmalıyım?",
+        "Arkadaşımla tartıştım, nasıl ilerlemeliyim?",
+        "Bu akşam ne yapayım?",
+    ),
+)
+def test_personal_daily_direction_is_not_operator_or_project_intent(text):
+    result = classify_chat_intent(text)
+
+    assert result.mode == "personal"
+    assert result.intent == "personal_context"
+    assert result.domain == "personal"
+    assert result.reasons == ("personal_daily_direction",)
+
+
+def test_project_scope_still_outranks_personal_direction_phrase():
+    result = classify_chat_intent("AYEX-IA projesinde şimdi ne yapmalıyım?")
+
+    assert result.mode == "project_work"
+    assert result.domain == "project"

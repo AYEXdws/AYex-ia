@@ -303,9 +303,9 @@ def test_chat_project_status_query_uses_context_engine_packet():
     assert out.metrics["context_retrieval_intent"] == "project_status"
     assert out.metrics["context_selected_item_count"] > 0
     assert "project" in out.metrics["context_selected_domains"]
-    memory_context = services.model.last_kwargs.get("memory_context", "")
-    assert "AYEX CONTEXT PACKET" in memory_context
-    assert "AYEX-IA" in memory_context
+    provider_prompt = services.model.last_args[0]
+    assert "AYEX CONTEXT PACKET" in provider_prompt
+    assert "AYEX-IA" in provider_prompt
     assert out.metrics["project_ingestion_used"] is True
     assert out.metrics["project_ingestion_ok"] is True
 
@@ -351,6 +351,34 @@ def test_chat_daily_operator_question_uses_read_only_cockpit_summary():
     assert out.metrics["source"] == "cockpit_status"
     assert "Bugünkü ana odak:" in out.reply
     assert services.model.calls == 0
+
+
+def test_chat_personal_daily_direction_does_not_use_cockpit_summary():
+    services = _FakeServices(model_text="Önce dinlen, sonra tek küçük adıma dön.")
+    payload = ChatRequest(text="Bugün çok yoruldum, neye odaklanmalıyım?")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    assert _is_cockpit_status_query(payload.text) is False
+    assert out.metrics["source"] == "openai_direct"
+    assert out.metrics["message_domain"] == "personal"
+    assert out.metrics["message_mode"] == "personal_chat"
+    assert services.model.calls == 1
+
+
+def test_chat_sends_canonical_packet_to_provider_without_parallel_context_channels():
+    services = _FakeServices(model_text="Canonical packet provider çağrısına ulaştı.")
+    payload = ChatRequest(text="Canonical provider sırası neden önemli?")
+
+    out = asyncio.run(chat(payload, _FakeRequest(), services=services))
+
+    provider_prompt = services.model.last_args[0]
+    assert out.reply
+    assert provider_prompt.startswith("[CONTEXT_PRECEDENCE]")
+    assert provider_prompt.count(payload.text) == 1
+    assert services.model.last_kwargs["history"] == []
+    assert services.model.last_kwargs["profile_context"] == ""
+    assert services.model.last_kwargs["memory_context"] == ""
 
 
 def test_chat_ready_operator_question_does_not_fall_through_to_model():
@@ -446,9 +474,9 @@ def test_chat_self_understanding_query_marks_candidate_patterns_safely():
     assert out.metrics["context_packet_used"] is True
     assert out.metrics["context_retrieval_intent"] == "self_understanding"
     assert out.metrics["context_candidate_pattern_count"] >= 1
-    memory_context = services.model.last_kwargs.get("memory_context", "")
-    assert "candidate_pattern_warning" in memory_context
-    assert "hypotheses for review" in memory_context
+    provider_prompt = services.model.last_args[0]
+    assert "candidate_pattern_warning" in provider_prompt
+    assert "hypotheses for review" in provider_prompt
 
 
 def test_chat_quick_local_reply_skips_model_for_trivial_greeting():
@@ -1393,5 +1421,23 @@ def test_chat_power_pre_reasoning_runs_before_final_attempt(monkeypatch):
     assert pre_call["kwargs"]["route_name"] == "chat_power_pre_reasoning"
     assert final_call["kwargs"]["model"] == "power-model"
     assert final_call["kwargs"]["route_name"] == "chat_power_attempt1"
-    assert "On analiz notlari" in final_call["args"][0]
+    assert "POWER_PRE_ANALYSIS" in final_call["args"][0]
     assert services.order.index("model:chat_power_pre_reasoning") < services.order.index("model:chat_power_attempt1")
+
+
+def test_chat_project_intent_blocks_power_pre_reasoning_even_if_route_is_power(monkeypatch):
+    services = _CheckpointServices(model_replies=["project strategy reply"])
+    query_ctx = _patch_chat_checkpoint(monkeypatch, model_route="power", fallback_chain=("power-model",))
+    text = "AYEX-IA yatırım stratejisini analiz et"
+    query_ctx.intent_decision = chat_route.classify_chat_intent(text)
+    monkeypatch.setattr(
+        chat_route,
+        "build_market_decision",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("project intent must not build market decision")),
+    )
+
+    out = asyncio.run(chat_route.chat(ChatRequest(text=text), _FakeRequest(), services=services))
+
+    assert out.reply == "project strategy reply"
+    assert len(services.model.calls) == 1
+    assert services.model.calls[0]["kwargs"]["route_name"] == "chat_power_attempt1"

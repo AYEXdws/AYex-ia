@@ -258,7 +258,7 @@ class ChatStore:
             lines.append(
                 f"[{idx}] {item['title']} ({item['role']}): {item['text']}"
             )
-        return "Gecmis sohbetlerden ilgili notlar:\\n" + "\\n".join(lines)
+        return "Gecmis sohbetlerden ilgili notlar:\n" + "\n".join(lines)
 
     def delete_session(self, session_id: str) -> bool:
         removed = False

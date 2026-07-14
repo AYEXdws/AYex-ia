@@ -7,6 +7,7 @@ from backend.src.services.chat_context_packet import (
     CONTEXT_PRECEDENCE_POLICY,
     build_chat_context_packet,
 )
+from backend.src.services.chat_store import ChatStore
 
 
 def _services():
@@ -198,3 +199,40 @@ def test_context_packet_fails_soft_per_local_source():
     assert packet.degraded_sources == ("recent_session", "active_project", "approved_memory")
     assert "CURRENT_MESSAGE" in packet.render()
     assert "PROFILE" in packet.render()
+
+
+def test_provider_prompt_preserves_precedence_and_contains_current_message_once():
+    current_message = "AYEX-IA ne durumda?"
+    packet = build_chat_context_packet(
+        _services(),
+        current_message=current_message,
+        session_id="s1",
+        user_id="ahmet",
+        mode="operator_status",
+        profile_context="Ahmet kısa cevap ister.",
+        repo_intel_context="Repo özeti.",
+    )
+
+    prompt = packet.render_provider_prompt(
+        turn_guidance="Doğrudan cevap ver.",
+        supporting_context="Ek doğrulanmış bağlam.",
+    )
+
+    assert prompt.count(current_message) == 1
+    assert prompt.index("CURRENT_MESSAGE") < prompt.index("RECENT_SESSION")
+    assert prompt.index("RECENT_SESSION") < prompt.index("ACTIVE_PROJECT")
+    assert prompt.index("ACTIVE_PROJECT") < prompt.index("APPROVED_MEMORY")
+    assert prompt.index("APPROVED_MEMORY") < prompt.index("PROFILE")
+    assert prompt.index("PROFILE") < prompt.index("REPO_INTEL")
+    assert prompt.index("REPO_INTEL") < prompt.index("TURN_GUIDANCE")
+
+
+def test_cross_session_recall_uses_real_newlines(tmp_path):
+    store = ChatStore(SimpleNamespace(chat_dir=str(tmp_path / "chats")))
+    session = store.create_session("Önceki sohbet")
+    store.append_message(session.id, role="user", text="alpha proje planı", source="user")
+
+    rendered = store.recall_context_text("alpha proje")
+
+    assert "\\n" not in rendered
+    assert rendered.startswith("Gecmis sohbetlerden ilgili notlar:\n[1]")

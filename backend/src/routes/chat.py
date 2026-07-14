@@ -43,7 +43,7 @@ from backend.src.self_observation.repo_scanner import (
 )
 from backend.src.services.container import BackendServices
 from backend.src.services.live_feed_status import build_live_inventory, render_live_inventory_reply
-from backend.src.services.intent_router import classify_chat_intent, classify_chat_mode
+from backend.src.services.intent_router import ChatIntentDecision, classify_chat_intent, is_operator_intent_negative
 from backend.src.services.market_decision import (
     build_decision_prompt_block,
     build_market_decision,
@@ -276,6 +276,7 @@ def _select_model_simple(
     allow_anthropic: bool = True,
     allow_openai: bool = True,
     latency_signal: dict[str, Any] | None = None,
+    intent_decision: ChatIntentDecision | None = None,
 ) -> ModelSelection:
     """Sistematik model secimi (4 model)."""
     safe_latency = latency_signal if isinstance(latency_signal, dict) else {}
@@ -293,6 +294,7 @@ def _select_model_simple(
             int(safe_latency.get("p95_latency_ms") or 0) if safe_latency.get("available") else None
         ),
         latency_budget_ms=(int(safe_latency.get("budget_ms") or 0) if safe_latency.get("available") else None),
+        intent_decision=intent_decision,
     )
 
 
@@ -318,6 +320,7 @@ class _CockpitChatSummary:
     memory_pending: int
     approvals: int
     patch_proposals: int
+    low_risk_action_proposals: int
     freshness_note: str
     source_status: dict[str, bool]
 
@@ -352,13 +355,14 @@ def _run_chat_model_execution(
     combined_profile_context: str,
     combined_memory_context: str,
     response_style: str,
+    power_preflight_allowed: bool = True,
 ) -> _ChatExecutionResult:
     result = None
     reply = ""
     used_model_for_reply = explicit_model or model_selection.model
     # Power sorularda iki model birlikte calisir:
     # Sonnet analiz cikarir, Power model son karari verir.
-    if model_selection.route == "power" and not explicit_model:
+    if model_selection.route == "power" and not explicit_model and power_preflight_allowed:
         reasoning_model = str(getattr(services.settings, "ayex_reasoning_model", "") or "").strip()
         if reasoning_model and reasoning_model != model_selection.model:
             try:
@@ -374,7 +378,7 @@ def _run_chat_model_execution(
                 )
                 pre_text = str(getattr(pre_result, "text", "") or "").strip()
                 if pre_text:
-                    model_input = f"{text}\n\nOn analiz notlari:\n{pre_text[:1800]}"
+                    model_input = f"{model_input}\n\n[POWER_PRE_ANALYSIS]\n{pre_text[:1800]}"
                     logger.info(
                         "CHAT_MODEL_COLLAB pre_model=%s pre_tokens=%s",
                         reasoning_model,
@@ -449,6 +453,8 @@ def _normalize_cockpit_intent_text(text: str) -> str:
 def _is_cockpit_status_query(text: str) -> bool:
     normalized = _normalize_cockpit_intent_text(text)
     if not normalized:
+        return False
+    if is_operator_intent_negative(text):
         return False
     if classify_chat_intent(text).mode == "operator_status":
         return True
@@ -810,6 +816,7 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
             memory_pending=0,
             approvals=0,
             patch_proposals=0,
+            low_risk_action_proposals=0,
             freshness_note="Ana operatör özeti şu an kullanılamıyor.",
             source_status=source_status,
         )
@@ -830,6 +837,7 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
             memory_pending=0,
             approvals=0,
             patch_proposals=0,
+            low_risk_action_proposals=0,
             freshness_note="Güvenli durum özeti sözleşmesi doğrulanamadı.",
             source_status=source_status,
         )
@@ -843,6 +851,7 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
     memory_pending = _safe_int(pending_data.get("memory"))
     approvals = _safe_int(pending_data.get("approvals"))
     patch_proposals = _safe_int(pending_data.get("patch_proposals"))
+    low_risk_action_proposals = _safe_int(pending_data.get("low_risk_action_proposals"))
     health_label = _safe_snapshot_text(health.get("label"), "Bilinmiyor", limit=80)
     health_reason = _safe_snapshot_text(
         health.get("reason"),
@@ -892,8 +901,9 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
             limit=240,
         ),
         pending_attention=(
-            f"{memory_pending} hafıza adayı, {approvals} onay ve {patch_proposals} yama teklifi bekliyor."
-            if memory_pending or approvals or patch_proposals
+            f"{memory_pending} hafıza adayı, {approvals} onay, {patch_proposals} yama teklifi ve "
+            f"{low_risk_action_proposals} düşük riskli aksiyon teklifi bekliyor."
+            if memory_pending or approvals or patch_proposals or low_risk_action_proposals
             else "Bekleyen operatör kaydı görünmüyor."
         ),
         project_summary=project_summary,
@@ -902,6 +912,7 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
         memory_pending=memory_pending,
         approvals=approvals,
         patch_proposals=patch_proposals,
+        low_risk_action_proposals=low_risk_action_proposals,
         freshness_note=freshness_note,
         source_status=source_status,
     )
@@ -1247,6 +1258,10 @@ def _build_cockpit_chat_response(
             "intent": "cockpit_status",
             "response_mode": "cockpit_status",
             "read_only": True,
+            "memory_pending": summary.memory_pending,
+            "approvals": summary.approvals,
+            "patch_proposals": summary.patch_proposals,
+            "low_risk_action_proposals": summary.low_risk_action_proposals,
             **project_metrics,
         },
     )
@@ -1275,6 +1290,7 @@ def _build_cockpit_chat_response(
             "memory_pending": summary.memory_pending,
             "approvals": summary.approvals,
             "patch_proposals": summary.patch_proposals,
+            "low_risk_action_proposals": summary.low_risk_action_proposals,
             **project_metrics,
             **memory_candidate_metrics,
             **memory_review_enqueue_metrics,
@@ -1895,6 +1911,33 @@ def _copy_chat_response(response: ChatResponse, *, idempotent_replay: bool) -> C
     return ChatResponse(reply=response.reply, session_id=response.session_id, metrics=metrics)
 
 
+def _attach_turn_latency(
+    response: ChatResponse,
+    *,
+    services: BackendServices,
+    started_at: float,
+) -> ChatResponse:
+    turn_latency_ms = max(0, int((time.perf_counter() - started_at) * 1000))
+    metrics = dict(response.metrics or {})
+    if "latency_ms" in metrics and (metrics.get("model") or metrics.get("used_model")):
+        metrics.setdefault("model_latency_ms", _safe_int(metrics.get("latency_ms")))
+    metrics["turn_latency_ms"] = turn_latency_ms
+
+    message_id = str(metrics.get("message_id") or "").strip()
+    updater = getattr(getattr(services, "chat_store", None), "update_message_metrics", None)
+    if message_id and response.session_id and callable(updater):
+        try:
+            updater(response.session_id, message_id, {"turn_latency_ms": turn_latency_ms})
+        except Exception:
+            pass
+    if metrics.get("model") or metrics.get("used_model"):
+        try:
+            record_chat_latency(turn_latency_ms, str(metrics.get("source") or "chat_turn"))
+        except Exception:
+            pass
+    return ChatResponse(reply=response.reply, session_id=response.session_id, metrics=metrics)
+
+
 async def _execute_chat_request(
     payload: ChatRequest,
     request: Request,
@@ -1902,7 +1945,9 @@ async def _execute_chat_request(
 ) -> ChatResponse:
     identity = _chat_idempotency_identity(payload, request)
     if identity is None:
-        return _chat_sync(payload, request, services)
+        started_at = time.perf_counter()
+        response = await asyncio.to_thread(_chat_sync, payload, request, services)
+        return await asyncio.to_thread(_attach_turn_latency, response, services=services, started_at=started_at)
 
     entry, owner = _claim_chat_idempotency(identity)
     if not owner:
@@ -1913,12 +1958,10 @@ async def _execute_chat_request(
             return _copy_chat_response(entry.response, idempotent_replay=True)
         raise RuntimeError("chat request did not complete")
 
-    run_in_thread = bool(getattr(getattr(request, "state", None), "_ayex_stream_transport", False))
+    started_at = time.perf_counter()
     try:
-        if run_in_thread:
-            response = await asyncio.to_thread(_chat_sync, payload, request, services)
-        else:
-            response = _chat_sync(payload, request, services)
+        response = await asyncio.to_thread(_chat_sync, payload, request, services)
+        response = await asyncio.to_thread(_attach_turn_latency, response, services=services, started_at=started_at)
         entry.response = _copy_chat_response(response, idempotent_replay=False)
         return _copy_chat_response(entry.response, idempotent_replay=False)
     except BaseException:
@@ -1946,7 +1989,8 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     project_id = str(payload.project_id or "").strip()
     project_metrics = {"project_id": project_id, "project_context_attached": bool(project_id)}
     ai_source = "model_direct"
-    message_understanding = classify_message_v0(text)
+    initial_intent_decision = classify_chat_intent(text)
+    message_understanding = classify_message_v0(text, decision=initial_intent_decision)
     understanding_metrics = _message_understanding_metrics(message_understanding)
     answer_specificity_policy = build_answer_specificity_policy(message_understanding)
     answer_specificity_metrics = {"answer_specificity": "project_v0"} if answer_specificity_policy else {}
@@ -1954,7 +1998,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
     self_observation_query = _is_self_observation_query(text)
     cockpit_status_query = _is_cockpit_status_query(text)
-    chat_mode = classify_chat_mode(text)[0]
+    chat_mode = initial_intent_decision.mode
     project_work_turn = message_understanding.mode == "project_work"
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
 
@@ -2093,6 +2137,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         include_intel=CHAT_EXTERNAL_INTEL_ENABLED,
         active_project_id=project_id,
     )
+    typed_intent_decision = getattr(query_ctx, "intent_decision", None)
     cognition_metrics = _cognition_metrics(query_ctx)
     conversation_repair_turn = query_ctx.response_mode == "conversation_repair"
     tool_evidence = collect_tool_evidence(
@@ -2107,7 +2152,13 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         except Exception:
             latest_events = []
     proactive_brief = build_proactive_briefing(services.intel, user_id=user_id, limit=6) if CHAT_EXTERNAL_INTEL_ENABLED else {}
-    if project_work_turn:
+    market_decision_eligible = not project_work_turn
+    if isinstance(typed_intent_decision, ChatIntentDecision):
+        market_decision_eligible = (
+            typed_intent_decision.domain == "external"
+            and typed_intent_decision.intent == "decision"
+        ) or query_ctx.intent_category == "market"
+    if not market_decision_eligible:
         market_decision = {"active": False}
     else:
         market_decision = build_market_decision(
@@ -2158,6 +2209,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         allow_anthropic=bool(getattr(services.model, "anthropic_client", None)),
         allow_openai=True,
         latency_signal=latency_signal,
+        intent_decision=typed_intent_decision if isinstance(typed_intent_decision, ChatIntentDecision) else None,
     )
     logger.info(
         "CHAT_FLOW user=%s text_len=%d events=%d model=%s route=%s confidence=%.2f reason=%s signals=%s chain=%s",
@@ -2243,18 +2295,56 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             if str(part or "").strip()
         ]
     )
+    provider_history = history
+    provider_profile_context = combined_profile_context
+    provider_memory_context = combined_memory_context
+    provider_prompt_renderer = getattr(context_packet, "render_provider_prompt", None)
+    if callable(provider_prompt_renderer):
+        canonical_turn_guidance = "\n\n".join(
+            part
+            for part in (
+                f"Yanit politikasi:\n{query_ctx.response_policy}",
+                f"Cevap ozgullugu:\n{answer_specificity_policy}" if answer_specificity_policy else "",
+                f"Calisma modu: {query_ctx.response_mode}",
+            )
+            if str(part or "").strip()
+        )
+        recalled_context = str(getattr(memory_relevance, "recalled_memory_context", "") or "").strip()
+        canonical_supporting_context = "\n\n".join(
+            part
+            for part in (
+                f"Ilgili hatirlanan baglam:\n{recalled_context}" if recalled_context else "",
+                f"Context Engine:\n{context_engine_prompt}" if context_engine_prompt else "",
+            )
+            if str(part or "").strip()
+        )
+        model_input = provider_prompt_renderer(
+            turn_guidance=canonical_turn_guidance,
+            supporting_context=canonical_supporting_context,
+            decision_context=decision_block if decision.get("active") else "",
+            tool_evidence=tool_evidence.text,
+        )
+        provider_history = []
+        provider_profile_context = ""
+        provider_memory_context = ""
+
     explicit_model = str(payload.model or "").strip()
+    power_preflight_allowed = not (
+        isinstance(typed_intent_decision, ChatIntentDecision)
+        and typed_intent_decision.mode in {"project_work", "operator_status", "action_request"}
+    )
     execution = _run_chat_model_execution(
         services=services,
         text=text,
         workspace=payload.workspace,
         explicit_model=explicit_model,
-        history=history,
+        history=provider_history,
         model_selection=model_selection,
         model_input=model_input,
-        combined_profile_context=combined_profile_context,
-        combined_memory_context=combined_memory_context,
+        combined_profile_context=provider_profile_context,
+        combined_memory_context=provider_memory_context,
         response_style=query_ctx.response_style,
+        power_preflight_allowed=power_preflight_allowed,
     )
     result = execution.result
     reply = execution.reply
@@ -2326,10 +2416,6 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             **cognition_metrics,
         },
     )
-    try:
-        record_chat_latency(latency_ms, source)
-    except Exception:
-        pass
     append_state_message(
         services,
         session_id=session.id,
@@ -2573,6 +2659,8 @@ def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "model",
         "used_model",
         "latency_ms",
+        "model_latency_ms",
+        "turn_latency_ms",
         "source",
         "response_mode",
         "intent",

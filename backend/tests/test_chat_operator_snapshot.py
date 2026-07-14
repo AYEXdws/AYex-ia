@@ -21,7 +21,7 @@ def _snapshot(**overrides):
             "top_risk": "Durum kaynaklarının ayrışması.",
             "next_step": "Tek durum özeti sözleşmesini doğrula.",
         },
-        "pending": {"memory": 2, "approvals": 3, "patch_proposals": 4},
+        "pending": {"memory": 2, "approvals": 3, "patch_proposals": 4, "low_risk_action_proposals": 5},
         "freshness": {"stale_sources": [], "degraded_sources": []},
     }
     data.update(overrides)
@@ -68,7 +68,7 @@ def test_cockpit_reply_renders_pending_counts_in_turkish(monkeypatch):
 
     reply = chat_route._render_cockpit_chat_reply(chat_route._build_cockpit_chat_summary())
 
-    assert "2 hafıza adayı, 3 onay ve 4 yama teklifi bekliyor." in reply
+    assert "2 hafıza adayı, 3 onay, 4 yama teklifi ve 5 düşük riskli aksiyon teklifi bekliyor." in reply
     assert " memory" not in reply
     assert " approval" not in reply
     assert "patch proposal" not in reply
@@ -123,6 +123,7 @@ def test_cockpit_summary_tolerates_missing_optional_snapshot_fields(monkeypatch)
     assert summary.memory_pending == 0
     assert summary.approvals == 0
     assert summary.patch_proposals == 0
+    assert summary.low_risk_action_proposals == 0
     assert "Bekleyen operatör kaydı görünmüyor." in reply
 
 
