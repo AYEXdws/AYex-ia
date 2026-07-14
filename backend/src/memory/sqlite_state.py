@@ -199,9 +199,47 @@ class SQLiteStateStore:
                     );
                     CREATE INDEX IF NOT EXISTS idx_project_state_audit_project
                     ON project_state_audit(project_id, created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS memory_records (
+                        id TEXT PRIMARY KEY,
+                        long_term_memory_id TEXT NOT NULL UNIQUE,
+                        review_item_id TEXT NOT NULL UNIQUE,
+                        memory_type TEXT NOT NULL,
+                        redacted_summary TEXT NOT NULL,
+                        project_id TEXT DEFAULT '',
+                        confidence REAL DEFAULT 0.0,
+                        review_status TEXT NOT NULL,
+                        lifecycle_status TEXT NOT NULL DEFAULT 'active',
+                        applied_version INTEGER NOT NULL DEFAULT 1,
+                        source_ref TEXT DEFAULT '',
+                        content_hash TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_memory_records_hash_status
+                    ON memory_records(content_hash, lifecycle_status);
+
+                    CREATE TABLE IF NOT EXISTS memory_record_audit (
+                        id TEXT PRIMARY KEY,
+                        memory_id TEXT NOT NULL,
+                        review_item_id TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        before_hash TEXT DEFAULT '',
+                        after_hash TEXT DEFAULT '',
+                        actor TEXT DEFAULT 'operator',
+                        summary TEXT DEFAULT '',
+                        metadata_json TEXT DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_memory_record_audit_memory
+                    ON memory_record_audit(memory_id, created_at DESC);
                     """
                 )
                 self._migrate_project_state_v1(conn)
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0002_memory_records_v1", _utc_now()),
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -386,8 +424,12 @@ class SQLiteStateStore:
             try:
                 rows = conn.execute(
                     """
-                    SELECT * FROM long_term_memory
-                    ORDER BY updated_at DESC
+                    SELECT ltm.* FROM long_term_memory ltm
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM memory_records mr
+                        WHERE mr.long_term_memory_id = ltm.id AND mr.lifecycle_status != 'active'
+                    )
+                    ORDER BY ltm.updated_at DESC
                     LIMIT 200
                     """
                 ).fetchall()
@@ -415,6 +457,157 @@ class SQLiteStateStore:
             scored.append((score, item))
         scored.sort(key=lambda pair: (pair[0], pair[1].get("updated_at", "")), reverse=True)
         return [item for _, item in scored[: max(1, min(20, int(limit or 6)))]]
+
+    def apply_memory_record(
+        self,
+        *,
+        review_item_id: str,
+        memory_type: str,
+        content: str,
+        project_id: str = "",
+        confidence: float = 0.0,
+        source_ref: str = "",
+        actor: str = "operator",
+    ) -> tuple[dict[str, Any] | None, str]:
+        normalized = " ".join(str(content or "").split()).strip()
+        content_hash = hashlib.sha256(
+            f"{memory_type.strip().lower()}|{project_id.strip().lower()}|{normalized.lower()}".encode("utf-8")
+        ).hexdigest()
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute(
+                    "SELECT * FROM memory_records WHERE review_item_id = ?",
+                    (review_item_id,),
+                ).fetchone()
+                if existing:
+                    return self._memory_record_row_to_dict(existing), "already_applied"
+                duplicate = conn.execute(
+                    "SELECT * FROM memory_records WHERE content_hash = ? AND lifecycle_status = 'active' LIMIT 1",
+                    (content_hash,),
+                ).fetchone()
+                if duplicate:
+                    return self._memory_record_row_to_dict(duplicate), "duplicate_active_memory"
+
+                memory_id = uuid4().hex[:12]
+                long_term_memory_id = uuid4().hex[:12]
+                record = {
+                    "id": memory_id,
+                    "long_term_memory_id": long_term_memory_id,
+                    "review_item_id": review_item_id,
+                    "memory_type": memory_type.strip(),
+                    "redacted_summary": normalized,
+                    "project_id": project_id.strip(),
+                    "confidence": max(0.0, min(1.0, float(confidence or 0.0))),
+                    "review_status": "applied_to_memory",
+                    "lifecycle_status": "active",
+                    "applied_version": 1,
+                    "source_ref": source_ref.strip(),
+                    "content_hash": content_hash,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                conn.execute(
+                    """
+                    INSERT INTO long_term_memory(
+                        id, category, memory_key, content, project_id, weight, metadata_json, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        long_term_memory_id,
+                        record["memory_type"],
+                        review_item_id,
+                        normalized,
+                        record["project_id"],
+                        max(0.1, record["confidence"]),
+                        _json_dump({"memory_record_id": memory_id, "source_ref": record["source_ref"]}),
+                        now,
+                        now,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO memory_records(
+                        id, long_term_memory_id, review_item_id, memory_type, redacted_summary, project_id,
+                        confidence, review_status, lifecycle_status, applied_version, source_ref,
+                        content_hash, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record["id"],
+                        record["long_term_memory_id"],
+                        record["review_item_id"],
+                        record["memory_type"],
+                        record["redacted_summary"],
+                        record["project_id"],
+                        record["confidence"],
+                        record["review_status"],
+                        record["lifecycle_status"],
+                        record["applied_version"],
+                        record["source_ref"],
+                        record["content_hash"],
+                        record["created_at"],
+                        record["updated_at"],
+                    ),
+                )
+                self._append_memory_record_audit(
+                    conn,
+                    record=record,
+                    event_type="memory_applied",
+                    before=None,
+                    after=record,
+                    actor=actor,
+                    summary="Approved memory candidate applied to canonical memory.",
+                )
+                conn.commit()
+                return record, ""
+            finally:
+                conn.close()
+
+    def get_memory_record(self, memory_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM memory_records WHERE id = ?", (memory_id,)).fetchone()
+            finally:
+                conn.close()
+        return self._memory_record_row_to_dict(row) if row else None
+
+    def undo_memory_record(self, memory_id: str, *, actor: str = "operator") -> tuple[dict[str, Any] | None, str]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM memory_records WHERE id = ?", (memory_id,)).fetchone()
+                if not row:
+                    return None, "memory_record_not_found"
+                before = self._memory_record_row_to_dict(row)
+                if before["lifecycle_status"] != "active":
+                    return before, "memory_record_not_active"
+                now = _utc_now()
+                conn.execute(
+                    """
+                    UPDATE memory_records
+                    SET lifecycle_status='rolled_back', applied_version=applied_version + 1, updated_at=?
+                    WHERE id=?
+                    """,
+                    (now, memory_id),
+                )
+                after_row = conn.execute("SELECT * FROM memory_records WHERE id = ?", (memory_id,)).fetchone()
+                after = self._memory_record_row_to_dict(after_row)
+                self._append_memory_record_audit(
+                    conn,
+                    record=after,
+                    event_type="memory_rolled_back",
+                    before=before,
+                    after=after,
+                    actor=actor,
+                    summary="Applied memory was rolled back and excluded from retrieval.",
+                )
+                conn.commit()
+                return after, ""
+            finally:
+                conn.close()
 
     def create_project(
         self,
@@ -766,6 +959,38 @@ class SQLiteStateStore:
             ),
         )
 
+    def _append_memory_record_audit(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        record: dict[str, Any],
+        event_type: str,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        actor: str,
+        summary: str,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO memory_record_audit(
+                id, memory_id, review_item_id, event_type, before_hash, after_hash,
+                actor, summary, metadata_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                uuid4().hex[:12],
+                record["id"],
+                record["review_item_id"],
+                event_type,
+                self._state_hash(before),
+                self._state_hash(after),
+                str(actor or "operator")[:80],
+                summary,
+                _json_dump({"applied_version": int(record.get("applied_version") or 1)}),
+                _utc_now(),
+            ),
+        )
+
     @staticmethod
     def _state_hash(value: dict[str, Any] | None) -> str:
         if not value:
@@ -1034,6 +1259,8 @@ class SQLiteStateStore:
             "project_state",
             "project_state_proposals",
             "project_state_audit",
+            "memory_records",
+            "memory_record_audit",
             "decision_history",
             "action_audit",
         )
@@ -1101,6 +1328,24 @@ class SQLiteStateStore:
             "source_refs": list(_json_load(row["source_refs_json"], [])),
             "last_reviewed_at": row["last_reviewed_at"],
             "version": int(row["version"] or 1),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _memory_record_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "long_term_memory_id": row["long_term_memory_id"],
+            "review_item_id": row["review_item_id"],
+            "memory_type": row["memory_type"],
+            "redacted_summary": row["redacted_summary"],
+            "project_id": row["project_id"],
+            "confidence": float(row["confidence"] or 0.0),
+            "review_status": row["review_status"],
+            "lifecycle_status": row["lifecycle_status"],
+            "applied_version": int(row["applied_version"] or 1),
+            "source_ref": row["source_ref"],
+            "content_hash": row["content_hash"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

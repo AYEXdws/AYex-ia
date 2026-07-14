@@ -6,15 +6,27 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.src.context_engine.review_queue import (
     MemoryReviewStatus,
     memory_review_queue_path,
     read_memory_review_queue_items,
+    transition_memory_review_queue_item_status,
     update_memory_review_queue_item_status,
 )
-from backend.src.schemas import MemoryReviewDecisionRequest, MemoryReviewDecisionResponse, MemoryReviewItemResponse, MemoryReviewResponse
+from backend.src.context_engine.models import SensitivityLevel
+from backend.src.routes.deps import get_services
+from backend.src.schemas import (
+    MemoryApplyRequest,
+    MemoryLifecycleResponse,
+    MemoryReviewDecisionRequest,
+    MemoryReviewDecisionResponse,
+    MemoryReviewItemResponse,
+    MemoryReviewResponse,
+    MemoryUndoRequest,
+)
+from backend.src.services.container import BackendServices
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MAX_ITEMS = 10
@@ -68,6 +80,102 @@ def reject_memory_review_item(
         payload=payload,
         request=request,
     )
+
+
+@router.post("/memory/review/{item_id}/apply", response_model=MemoryLifecycleResponse)
+def apply_memory_review_item(
+    item_id: str,
+    request: Request,
+    payload: MemoryApplyRequest,
+    services: BackendServices = Depends(get_services),
+) -> MemoryLifecycleResponse:
+    if not payload.confirm:
+        raise HTTPException(status_code=409, detail="Explicit apply confirmation is required")
+    queue_path = memory_review_queue_path(PROJECT_ROOT)
+    item = _find_review_item(queue_path, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="memory_review_item_not_found")
+    if item.review_status not in {
+        MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
+        MemoryReviewStatus.APPLIED_TO_MEMORY,
+    }:
+        raise HTTPException(status_code=409, detail="memory_review_item_not_approved")
+    if item.sensitivity == SensitivityLevel.HIGH:
+        raise HTTPException(status_code=409, detail="high_sensitivity_memory_requires_manual_handling")
+
+    transitioned = False
+    if item.review_status == MemoryReviewStatus.APPROVED_FOR_PERSISTENCE:
+        _previous, updated, transition_reason = transition_memory_review_queue_item_status(
+            queue_path,
+            review_item_id=item_id,
+            expected_statuses={MemoryReviewStatus.APPROVED_FOR_PERSISTENCE},
+            new_status=MemoryReviewStatus.APPLIED_TO_MEMORY,
+        )
+        if not updated:
+            raise HTTPException(status_code=409, detail=transition_reason)
+        transitioned = True
+
+    actor = str(getattr(getattr(request, "state", None), "user_id", "ayex"))
+    try:
+        record, reason = services.state.apply_memory_record(
+            review_item_id=item.review_item_id,
+            memory_type=item.candidate_type.value,
+            content=item.suggested_normalized_statement or item.statement,
+            project_id=item.detected_project_id or "",
+            confidence=item.confidence,
+            source_ref=item.candidate_id,
+            actor=actor,
+        )
+    except Exception as exc:
+        if transitioned:
+            transition_memory_review_queue_item_status(
+                queue_path,
+                review_item_id=item_id,
+                expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
+                new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
+            )
+        raise HTTPException(status_code=409, detail="memory_apply_failed") from exc
+    if reason == "duplicate_active_memory":
+        if transitioned:
+            transition_memory_review_queue_item_status(
+                queue_path,
+                review_item_id=item_id,
+                expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
+                new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
+            )
+        raise HTTPException(status_code=409, detail=reason)
+    if not record:
+        raise HTTPException(status_code=409, detail=reason or "memory_apply_failed")
+
+    return _memory_lifecycle_response(record, event_type="memory_applied", reason=reason)
+
+
+@router.post("/memory/{memory_id}/undo", response_model=MemoryLifecycleResponse)
+def undo_memory_record(
+    memory_id: str,
+    request: Request,
+    payload: MemoryUndoRequest,
+    services: BackendServices = Depends(get_services),
+) -> MemoryLifecycleResponse:
+    if not payload.confirm:
+        raise HTTPException(status_code=409, detail="Explicit undo confirmation is required")
+    actor = str(getattr(getattr(request, "state", None), "user_id", "ayex"))
+    record, reason = services.state.undo_memory_record(memory_id, actor=actor)
+    if not record:
+        raise HTTPException(status_code=404 if reason == "memory_record_not_found" else 409, detail=reason)
+    queue_reason = ""
+    if record["lifecycle_status"] == "rolled_back":
+        _previous, _updated, queue_reason = transition_memory_review_queue_item_status(
+            memory_review_queue_path(PROJECT_ROOT),
+            review_item_id=record["review_item_id"],
+            expected_statuses={MemoryReviewStatus.APPLIED_TO_MEMORY},
+            new_status=MemoryReviewStatus.ROLLED_BACK,
+            reviewer_note=payload.reason,
+        )
+        if queue_reason == "memory_review_item_invalid_transition":
+            queue_reason = ""
+    response_reason = reason or queue_reason
+    return _memory_lifecycle_response(record, event_type="memory_rolled_back", reason=response_reason)
 
 
 def _decide_memory_review_item(
@@ -137,6 +245,26 @@ def _safe_item(item) -> MemoryReviewItemResponse:
         confidence=round(float(item.confidence or 0.0), 3),
         redacted_summary=_redacted_summary(item.suggested_normalized_statement or item.statement),
         reason=_redacted_reason(item.reason_codes),
+    )
+
+
+def _find_review_item(path: Path, item_id: str):
+    items, malformed, _exists = read_memory_review_queue_items(path)
+    if malformed:
+        raise HTTPException(status_code=409, detail="memory_review_queue_has_malformed_rows")
+    return next((item for item in items if item.review_item_id == item_id), None)
+
+
+def _memory_lifecycle_response(record: dict, *, event_type: str, reason: str = "") -> MemoryLifecycleResponse:
+    return MemoryLifecycleResponse(
+        id=str(record["id"]),
+        review_item_id=str(record["review_item_id"]),
+        lifecycle_status=str(record["lifecycle_status"]),
+        memory_type=str(record["memory_type"]),
+        redacted_summary=_redacted_summary(str(record["redacted_summary"])),
+        applied_version=int(record["applied_version"] or 1),
+        audit_event_type=event_type,
+        reason=str(reason or ""),
     )
 
 

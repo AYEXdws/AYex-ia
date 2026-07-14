@@ -715,6 +715,28 @@ class MemoryReviewDecisionResponse(BaseModel):
     reason: str = ""
 
 
+class MemoryApplyRequest(BaseModel):
+    confirm: bool = False
+
+
+class MemoryUndoRequest(BaseModel):
+    confirm: bool = False
+    reason: str = Field(default="operator_undo", max_length=240)
+
+
+class MemoryLifecycleResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = False
+    id: str
+    review_item_id: str
+    lifecycle_status: str
+    memory_type: str
+    redacted_summary: str = ""
+    applied_version: int = 1
+    audit_event_type: str
+    reason: str = ""
+
+
 class ActionReviewApprovalItemResponse(BaseModel):
     id: str
     created_at: str = ""

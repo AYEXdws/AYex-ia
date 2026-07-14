@@ -33,6 +33,7 @@ class MemoryReviewStatus(StrEnum):
     DUPLICATE_SUSPECTED = "duplicate_suspected"
     EXPIRED = "expired"
     APPLIED_TO_MEMORY = "applied_to_memory"
+    ROLLED_BACK = "rolled_back"
 
 
 class MemoryReviewQueueItem(BaseModel):
@@ -80,6 +81,7 @@ class MemoryReviewQueueSummary(BaseModel):
     duplicate_suspected_count: int = 0
     expired_count: int = 0
     applied_to_memory_count: int = 0
+    rolled_back_count: int = 0
     by_candidate_type: dict[str, int] = Field(default_factory=dict)
     by_sensitivity: dict[str, int] = Field(default_factory=dict)
     malformed_count: int = 0
@@ -178,6 +180,36 @@ def update_memory_review_queue_item_status(
     return None, None, "memory_review_item_not_found"
 
 
+def transition_memory_review_queue_item_status(
+    path: str | Path,
+    *,
+    review_item_id: str,
+    expected_statuses: set[MemoryReviewStatus],
+    new_status: MemoryReviewStatus,
+    reviewer_note: str = "",
+    reviewed_at: str | None = None,
+) -> tuple[MemoryReviewQueueItem | None, MemoryReviewQueueItem | None, str]:
+    items, malformed, _exists = read_memory_review_queue_items(path)
+    if malformed:
+        return None, None, "memory_review_queue_has_malformed_rows"
+    for index, item in enumerate(items):
+        if item.review_item_id != review_item_id:
+            continue
+        if item.review_status not in expected_statuses:
+            return item, item, "memory_review_item_invalid_transition"
+        updated = item.model_copy(
+            update={
+                "review_status": new_status,
+                "reviewer_note": _safe_text(reviewer_note) if reviewer_note else item.reviewer_note,
+                "reviewed_at": reviewed_at or _utc_now(),
+            }
+        )
+        items[index] = validate_memory_review_queue_item(updated)
+        write_memory_review_queue_items(path, items)
+        return item, items[index], ""
+    return None, None, "memory_review_item_not_found"
+
+
 def enqueue_memory_review_candidates(
     candidates: list[MemoryCandidate],
     *,
@@ -262,6 +294,7 @@ def summarize_memory_review_queue_items(
         duplicate_suspected_count=status_counts[MemoryReviewStatus.DUPLICATE_SUSPECTED.value],
         expired_count=status_counts[MemoryReviewStatus.EXPIRED.value],
         applied_to_memory_count=status_counts[MemoryReviewStatus.APPLIED_TO_MEMORY.value],
+        rolled_back_count=status_counts[MemoryReviewStatus.ROLLED_BACK.value],
         by_candidate_type=by_type,
         by_sensitivity=by_sensitivity,
         malformed_count=malformed_count,
