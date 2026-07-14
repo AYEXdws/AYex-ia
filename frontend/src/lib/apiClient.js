@@ -7,6 +7,9 @@ export class ApiError extends Error {
   }
 }
 
+const MAX_STREAM_BUFFER_LENGTH = 1_000_000;
+const MAX_STREAM_EVENTS = 10_000;
+
 export function createApiClient({ baseUrl = '', getToken = () => '', onUnauthorized } = {}) {
   async function request(path, options = {}) {
     const token = getToken?.() || '';
@@ -52,28 +55,39 @@ export function createApiClient({ baseUrl = '', getToken = () => '', onUnauthori
     const decoder = new TextDecoder();
     let buffer = '';
     let eventCount = 0;
+    const signal = options.signal;
+    const abortReader = () => {
+      reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', abortReader, { once: true });
 
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-      const lines = buffer.split('\n');
-      buffer = done ? '' : lines.pop() || '';
+    try {
+      while (true) {
+        throwIfAborted(signal);
+        const { value, done } = await reader.read();
+        throwIfAborted(signal);
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        if (buffer.length > MAX_STREAM_BUFFER_LENGTH) {
+          throw new ApiError('Streaming response exceeded the safe buffer limit.');
+        }
 
-      for (const line of lines) {
-        const event = parseNdjsonLine(line);
-        if (!event) continue;
-        eventCount += 1;
-        onEvent(event);
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          eventCount = emitNdjsonEvent(line, eventCount, onEvent);
+        }
+        if (done) break;
       }
-      if (done) break;
-    }
 
-    const trailingEvent = parseNdjsonLine(buffer);
-    if (trailingEvent) {
-      eventCount += 1;
-      onEvent(trailingEvent);
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        eventCount = emitNdjsonEvent(buffer, eventCount, onEvent);
+      }
+      return { eventCount };
+    } finally {
+      signal?.removeEventListener('abort', abortReader);
+      reader.releaseLock();
     }
-    return { eventCount };
   }
 
   return {
@@ -105,6 +119,22 @@ export function parseNdjsonLine(line) {
   } catch {
     throw new ApiError('Invalid streaming event received.');
   }
+}
+
+function emitNdjsonEvent(line, eventCount, onEvent) {
+  const event = parseNdjsonLine(line);
+  if (!event) return eventCount;
+  const nextCount = eventCount + 1;
+  if (nextCount > MAX_STREAM_EVENTS) {
+    throw new ApiError('Streaming response exceeded the safe event limit.');
+  }
+  onEvent(event);
+  return nextCount;
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  throw new DOMException('The request was aborted.', 'AbortError');
 }
 
 function jsonHeaders(input) {

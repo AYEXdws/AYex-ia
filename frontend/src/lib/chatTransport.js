@@ -6,6 +6,7 @@ export async function sendChatMessage({ api, payload, signal, onStatus, onDelta 
   let receivedEvent = false;
   let streamedText = '';
   let completed = null;
+  let phase = 'waiting';
 
   try {
     await api.stream(
@@ -20,26 +21,42 @@ export async function sendChatMessage({ api, payload, signal, onStatus, onDelta 
         receivedEvent = true;
         const event = normalizeStreamEvent(rawEvent);
         if (event.type === 'status') {
+          assertStreamPhase(phase === 'waiting' || phase === 'status', 'Status event arrived out of order.');
+          phase = 'status';
           onStatus?.(event.data);
           return;
         }
         if (event.type === 'delta') {
+          assertStreamPhase(
+            phase === 'status' || phase === 'reply',
+            phase === 'done'
+              ? 'Reply content arrived after completion.'
+              : 'Reply content arrived before the stream was ready.',
+          );
+          phase = 'reply';
           streamedText += event.text;
           onDelta?.(streamedText, event.text);
           return;
         }
         if (event.type === 'done') {
+          assertStreamPhase(phase !== 'done', 'Completion event was received more than once.');
           completed = normalizeDonePayload(event.data, streamedText);
+          phase = 'done';
           return;
         }
         if (event.type === 'error') {
+          assertStreamPhase(phase !== 'done', 'Error event arrived after completion.');
           throw new ApiError(event.message || 'Chat stream failed.');
         }
+        throw new ApiError('Unexpected streaming event received.');
       }
     );
 
     if (!completed) {
       throw new ApiError('Chat stream ended before completion.');
+    }
+    if (!String(completed.reply || '').trim()) {
+      throw new ApiError('Chat stream completed without a reply.');
     }
     return { data: completed, transport: 'stream' };
   } catch (error) {
@@ -52,6 +69,9 @@ export async function sendChatMessage({ api, payload, signal, onStatus, onDelta 
 }
 
 export function normalizeStreamEvent(event) {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) {
+    throw new ApiError('Invalid streaming event received.');
+  }
   const type = String(event?.type || event?.event || '').trim().toLowerCase();
   const nested = event?.data && typeof event.data === 'object' ? event.data : event;
   if (type === 'delta') {
@@ -78,5 +98,9 @@ function normalizeDonePayload(data, streamedText) {
 }
 
 function shouldFallback(error) {
-  return !(error instanceof ApiError) || error.status === 0 || STREAM_FALLBACK_STATUSES.has(error.status);
+  return error instanceof ApiError && STREAM_FALLBACK_STATUSES.has(error.status);
+}
+
+function assertStreamPhase(condition, message) {
+  if (!condition) throw new ApiError(message);
 }
