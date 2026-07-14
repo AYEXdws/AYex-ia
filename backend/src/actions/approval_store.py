@@ -187,6 +187,26 @@ def load_approval_state(path: str | Path, approval_id: str) -> dict | None:
     return latest
 
 
+def load_approval_states(path: str | Path) -> list[dict]:
+    """Return the latest event for each approval without exposing log history."""
+
+    latest: dict[str, dict] = {}
+    for event in _read_events(path):
+        approval_id = str(event.get("approval_id") or "").strip()
+        if approval_id:
+            latest[approval_id] = event
+    return list(latest.values())
+
+
+def count_pending_approvals(path: str | Path, *, now: datetime | None = None) -> int:
+    current_time = now or utc_now()
+    return sum(
+        1
+        for record in load_approval_states(path)
+        if str(record.get("status") or "") == "pending" and not approval_is_expired(record, now=current_time)
+    )
+
+
 def validate_approval(
     path: str | Path,
     *,

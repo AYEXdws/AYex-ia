@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from backend.src.actions.approval_store import count_pending_approvals
 from backend.src.context_engine.review_queue import (
     MemoryReviewStatus,
     memory_review_queue_path,
@@ -135,7 +136,7 @@ def _runtime_counts() -> dict[str, int]:
         "memory_review_pending_status_count": sum(
             1 for item in queue_items if item.review_status == MemoryReviewStatus.PENDING_REVIEW
         ),
-        "action_approval_count": _jsonl_count(ayex_dir / "action_approvals.jsonl"),
+        "action_approval_count": count_pending_approvals(ayex_dir / "action_approvals.jsonl"),
         "action_audit_count": _jsonl_count(ayex_dir / "action_audit.jsonl"),
         "patch_apply_event_count": _jsonl_count(ayex_dir / "patch_apply_events.jsonl"),
         "patch_recovery_event_count": _jsonl_count(ayex_dir / "patch_recovery_events.jsonl"),

@@ -9,7 +9,12 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi import HTTPException
 
-from backend.src.actions.approval_store import append_approval_event, build_revoke_approval_event, load_approval_state
+from backend.src.actions.approval_store import (
+    append_approval_event,
+    build_revoke_approval_event,
+    load_approval_state,
+    load_approval_states,
+)
 from backend.src.schemas import (
     ActionReviewDecisionRequest,
     ActionReviewDecisionResponse,
@@ -42,7 +47,8 @@ def review_actions() -> ActionsReviewResponse:
     recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(PATCH_RECOVERY_EVENT_PATH)
     proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(PATCH_PROPOSAL_DIR)
 
-    approvals = _latest_approvals(approval_rows)
+    approvals = [_safe_approval_item(row, first=row) for row in load_approval_states(ACTION_APPROVAL_LOG_PATH)]
+    approvals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
     pending_approvals = [item for item in approvals if item.status == "pending"]
     patch_proposals = [_safe_patch_proposal(record) for record in proposal_rows]
     patch_proposals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)

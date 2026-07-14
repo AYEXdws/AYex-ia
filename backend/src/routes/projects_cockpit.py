@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -149,23 +150,50 @@ def _project_meaning(
             "warning",
         )
 
-    weak_count = sum(
-        1
-        for project in projects
-        if project.open_loops_count == 0 and project.decisions_count == 0 and project.risks_count == 0
+    counts = (
+        f"{active.open_loops_count} acik dongu, {active.decisions_count} karar, "
+        f"{active.risks_count} risk ve {active.next_actions_count} siradaki aksiyon"
     )
-    if weak_count:
+    if _project_state_is_stale(active.updated_at):
         return (
-            "Proje kayitlari var ama acik dongu/karar/risk alanlari zayif.",
-            "Aktif projede next action, risk ve karar izlerini netlestir; sonra operator roadmap kararina gec.",
+            f"Aktif proje {active.name}; {counts} kayitli. Proje durumu guncel degil.",
+            "Once aktif projenin mevcut fazini ve bugunku tek hamlesini guncelle.",
             "warning",
         )
 
+    missing = []
+    if active.open_loops_count == 0:
+        missing.append("acik dongu")
+    if active.decisions_count == 0:
+        missing.append("karar")
+    if active.next_actions_count == 0:
+        missing.append("siradaki aksiyon")
+    if missing:
+        return (
+            f"Aktif proje {active.name}; {counts} kayitli. {', '.join(missing)} alani zayif.",
+            "Eksik proje state alanlarini tamamla ve bugunku tek hamleyi sec.",
+            "attention",
+        )
+
     return (
-        f"Aktif proje {active.name}. Sistem operator cockpit fazinda; siradaki mantikli adim project cockpit gorunurlugunu tamamlamak.",
-        "Project cockpit gorunurlugunu kullanarak aktif projenin acik dongu, karar ve risk eksiklerini kapat.",
+        f"Aktif proje {active.name}; {counts} kayitli.",
+        "Aktif projenin en yuksek oncelikli siradaki aksiyonini bugunku tek hamle olarak sec.",
         "low",
     )
+
+
+def _project_state_is_stale(updated_at: str, *, now: datetime | None = None, max_age_days: int = 30) -> bool:
+    raw = str(updated_at or "").strip()
+    if not raw:
+        return True
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return parsed < current - timedelta(days=max_age_days)
 
 
 def _active_project(projects: list[ProjectCockpitItemResponse]) -> ProjectCockpitItemResponse | None:

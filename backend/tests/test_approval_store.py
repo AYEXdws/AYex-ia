@@ -6,7 +6,9 @@ from backend.src.actions.approval_store import (
     approval_signature,
     build_approval_record,
     create_pending_approval,
+    count_pending_approvals,
     load_approval_state,
+    load_approval_states,
     mark_approval_used,
     validate_approval,
 )
@@ -158,6 +160,43 @@ def test_rejects_reused_approval(tmp_path):
     assert out["ok"] is False
     assert out["reason"] == "approval_not_pending:used"
     assert load_approval_state(path, record["approval_id"])["status"] == "used"
+
+
+def test_latest_approval_states_and_pending_count_ignore_history_and_expiry(tmp_path):
+    boundary, contract = _boundary_contract()
+    path = tmp_path / "approvals.jsonl"
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    used = create_pending_approval(
+        path,
+        text=TEXT,
+        user_id="ayex",
+        session_id="s1",
+        boundary=boundary,
+        execution_contract=contract,
+        now=now,
+    )
+    mark_approval_used(path, used, now=now + timedelta(minutes=1))
+    create_pending_approval(
+        path,
+        text=TEXT,
+        user_id="ayex",
+        session_id="s2",
+        boundary=boundary,
+        execution_contract=contract,
+        now=now,
+    )
+    create_pending_approval(
+        path,
+        text=TEXT,
+        user_id="ayex",
+        session_id="s3",
+        boundary=boundary,
+        execution_contract=contract,
+        now=now - timedelta(hours=1),
+    )
+
+    assert len(load_approval_states(path)) == 3
+    assert count_pending_approvals(path, now=now + timedelta(minutes=2)) == 1
 
 
 def test_redacts_sensitive_text_preview():
