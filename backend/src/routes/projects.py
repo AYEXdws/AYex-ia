@@ -32,6 +32,7 @@ SENSITIVE_VALUE_RE = re.compile(
     r"(?i)(authorization\s*:\s*bearer|api[_-]?key\s*[:=]|token\s*[:=]|password\s*[:=]|secret\s*[:=]|credential\s*[:=]|-----begin [a-z ]*private key-----)"
 )
 ABSOLUTE_PATH_RE = re.compile(r"(?<!\w)(?:/Users/|/home/|/var/|/private/|~/)[^\s]+")
+PRIVATE_DATA_RE = re.compile(r"(?i)(?:\.env|\.ayex)(?:[/\\][^\s]*)?")
 
 
 @router.get("/projects", response_model=ProjectListResponse)
@@ -151,6 +152,7 @@ def _safe_state_text(value: object, *, limit: int) -> str:
     if SENSITIVE_VALUE_RE.search(text):
         return "[sensitive-looking value detected]"
     text = ABSOLUTE_PATH_RE.sub("[private_path]", text)
+    text = PRIVATE_DATA_RE.sub("[private_data]", text)
     return text[:limit]
 
 

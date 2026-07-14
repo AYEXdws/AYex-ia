@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Any
 
 from fastapi import APIRouter
@@ -15,6 +16,13 @@ from backend.src.routes.projects_cockpit import projects_cockpit
 from backend.src.schemas import SystemSnapshotResponse
 
 router = APIRouter()
+_SENSITIVE_VALUE_RE = re.compile(
+    r"(?i)(authorization\s*:\s*bearer|bearer\s+[a-z0-9._-]+|"
+    r"api[_-]?key\s*[:=]|token\s*[:=]|password\s*[:=]|pass\s*[:=]|"
+    r"secret\s*[:=]|credential\s*[:=]|-----begin [a-z ]*private key-----)"
+)
+_PRIVATE_PATH_RE = re.compile(r"(?<!\w)(?:/Users/|/home/|/var/|/private/|~/)[^\s]+")
+_PRIVATE_DATA_RE = re.compile(r"(?i)(?:\.env|\.ayex)(?:[/\\][^\s]*)?")
 
 
 @router.get("/operator/snapshot", response_model=SystemSnapshotResponse)
@@ -28,7 +36,8 @@ def operator_snapshot() -> SystemSnapshotResponse:
         "performance": _safe_call(build_chat_performance_summary),
     }
     degraded = [name for name, value in sources.items() if value is None]
-    return SystemSnapshotResponse(**build_system_snapshot(**sources, degraded_sources=degraded))
+    payload = build_system_snapshot(**sources, degraded_sources=degraded)
+    return SystemSnapshotResponse(**_safe_snapshot_payload(payload))
 
 
 def _safe_call(fn: Callable[[], Any]) -> Any:
@@ -36,3 +45,19 @@ def _safe_call(fn: Callable[[], Any]) -> Any:
         return fn()
     except Exception:
         return None
+
+
+def _safe_snapshot_payload(value: Any) -> Any:
+    """Enforce the public metadata boundary after combining trusted providers."""
+
+    if isinstance(value, dict):
+        return {str(key): _safe_snapshot_payload(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_safe_snapshot_payload(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    text = " ".join(value.split())
+    if _SENSITIVE_VALUE_RE.search(text):
+        return "[sensitive-looking value detected]"
+    text = _PRIVATE_PATH_RE.sub("[private_path]", text)
+    return _PRIVATE_DATA_RE.sub("[private_data]", text)
