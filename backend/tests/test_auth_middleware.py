@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -45,6 +46,26 @@ def test_auth_middleware_accepts_ingest_token_for_events(monkeypatch):
 def test_auth_middleware_rejects_missing_bearer_on_chat(monkeypatch):
     monkeypatch.setenv("AYEX_JWT_SECRET", "test-secret")
     request = _build_request("/chat", {})
+    middleware = AuthMiddleware(app=request.app)
+
+    response = asyncio.run(middleware.dispatch(request, _next))
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/operator/snapshot",
+        "/memory/review/example/apply",
+        "/actions/proposals",
+        "/self/observations",
+        "/self/change-proposals",
+    ),
+)
+def test_v1_operator_and_mutation_surfaces_require_bearer(monkeypatch, path):
+    monkeypatch.setenv("AYEX_JWT_SECRET", "test-secret")
+    request = _build_request(path, {})
     middleware = AuthMiddleware(app=request.app)
 
     response = asyncio.run(middleware.dispatch(request, _next))
