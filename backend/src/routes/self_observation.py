@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from backend.src.routes.deps import get_services
 
 from backend.src.schemas import (
     ArchitectReviewResponse,
@@ -12,10 +14,14 @@ from backend.src.schemas import (
     NextFivePhasePlanResponse,
     ProposalOnlyPatchSystemPlanResponse,
     ProposalPreviewResponse,
+    RepoObservationRequest,
+    RepoObservationResponse,
     ReaderAgentContractResponse,
     ReaderAgentV1PlanResponse,
     ReaderAgentSummaryResponse,
     SelfCodeMapResponse,
+    SelfChangeProposalRequest,
+    SelfChangeProposalResponse,
     SelfEditProposalListResponse,
     SelfFileCatalogResponse,
     SelfImprovementPlanResponse,
@@ -24,6 +30,8 @@ from backend.src.schemas import (
     SelfSystemUnderstandingResponse,
     VerifiedApplyLoopResponse,
 )
+from backend.src.self_observation.service import RepoObservationError
+from backend.src.services.container import BackendServices
 from backend.src.self_observation.repo_scanner import (
     build_architect_agent_v1_plan,
     build_architect_review,
@@ -94,6 +102,61 @@ def self_edit_proposals() -> SelfEditProposalListResponse:
     return SelfEditProposalListResponse(**build_self_edit_proposals(PROJECT_ROOT))
 
 
+@router.post("/self/observations", response_model=RepoObservationResponse)
+def create_self_observation(
+    payload: RepoObservationRequest,
+    request: Request,
+    services: BackendServices = Depends(get_services),
+) -> RepoObservationResponse:
+    row = services.repo_observation.observe(
+        max_reader_summaries=payload.max_reader_summaries,
+        created_by=_user_id(request),
+    )
+    return _observation_response(row)
+
+
+@router.get("/self/observations/latest", response_model=RepoObservationResponse)
+def latest_self_observation(
+    services: BackendServices = Depends(get_services),
+) -> RepoObservationResponse:
+    row = services.repo_observation.latest()
+    if not row:
+        raise HTTPException(status_code=404, detail="repo_observation_not_found")
+    return _observation_response(row)
+
+
+@router.post("/self/change-proposals", response_model=SelfChangeProposalResponse)
+def create_self_change_proposal(
+    payload: SelfChangeProposalRequest,
+    request: Request,
+    services: BackendServices = Depends(get_services),
+) -> SelfChangeProposalResponse:
+    try:
+        row = services.repo_observation.propose_change(
+            observation_id=payload.observation_id,
+            focus=payload.focus,
+            created_by=_user_id(request),
+        )
+    except RepoObservationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    proposal = dict(row.get("proposal") or {})
+    return SelfChangeProposalResponse(
+        id=str(row["id"]),
+        observation_id=str(row["observation_id"]),
+        status=str(row["status"]),
+        title=str(row["title"]),
+        intent=str(row["intent"]),
+        risk_level=str(row["risk_level"]),
+        why_now=str(proposal.get("why_now") or ""),
+        proposed_change_summary=str(proposal.get("proposed_change_summary") or ""),
+        affected_files=list(proposal.get("affected_files") or []),
+        verification_plan=list(proposal.get("verification_plan") or []),
+        requires_user_approval=bool(proposal.get("requires_user_approval", True)),
+        patch_content_included=False,
+        created_at=str(row["created_at"]),
+    )
+
+
 @router.get("/self/verified-apply-loop", response_model=VerifiedApplyLoopResponse)
 def self_verified_apply_loop() -> VerifiedApplyLoopResponse:
     return VerifiedApplyLoopResponse(**build_verified_apply_loop(PROJECT_ROOT))
@@ -137,3 +200,20 @@ def self_proposal_preview() -> ProposalPreviewResponse:
 @router.get("/self/next-five-phases", response_model=NextFivePhasePlanResponse)
 def self_next_five_phases() -> NextFivePhasePlanResponse:
     return NextFivePhasePlanResponse(**build_next_five_phase_plan(PROJECT_ROOT))
+
+
+def _observation_response(row: dict) -> RepoObservationResponse:
+    result = dict(row.get("result") or {})
+    return RepoObservationResponse(
+        observation_id=str(row["id"]),
+        status=str(row["status"]),
+        repo_fingerprint=str(row["repo_fingerprint"]),
+        model_mode=str(row["model_mode"]),
+        summary=str(row["summary"]),
+        created_at=str(row["created_at"]),
+        **result,
+    )
+
+
+def _user_id(request: Request) -> str:
+    return str(getattr(getattr(request, "state", None), "user_id", "ayex"))

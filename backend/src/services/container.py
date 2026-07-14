@@ -14,6 +14,7 @@ from backend.src.projects.service import ProjectService
 from backend.src.actions.policy import ActionPolicyService
 from backend.src.actions.low_risk import LowRiskActionService
 from backend.src.self_model.service import SelfModelService
+from backend.src.self_observation.service import RepoObservationService
 from backend.src.decision.engine import DecisionEngine
 from backend.src.services.agent_mode import AgentModeService
 from backend.src.services.agent_registry import AgentRegistry
@@ -65,6 +66,7 @@ class BackendServices:
     action_policy: ActionPolicyService
     low_risk_actions: LowRiskActionService
     self_model: SelfModelService
+    repo_observation: RepoObservationService
 
 
 def build_services() -> BackendServices:
@@ -111,6 +113,10 @@ def build_services() -> BackendServices:
         approval_path=Path(settings.data_dir) / "action_approvals.jsonl",
     )
     self_model = SelfModelService(settings=settings, state_store=state)
+    repo_observation = RepoObservationService(
+        state_store=state,
+        project_root=Path(__file__).resolve().parents[3],
+    )
     agent_mode = AgentModeService(model_service=model_service, tools=tools)
     intel_archive = IntelArchive(data_dir=Path(settings.data_dir))
     intel_store = IntelStore(persist_path=Path(settings.data_dir) / "intel_events.json", archive=intel_archive)
@@ -165,4 +171,5 @@ def build_services() -> BackendServices:
         action_policy=action_policy,
         low_risk_actions=low_risk_actions,
         self_model=self_model,
+        repo_observation=repo_observation,
     )

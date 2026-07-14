@@ -471,6 +471,66 @@ class SelfEditProposalListResponse(BaseModel):
     safety_note: str = ""
 
 
+class RepoObservationRequest(BaseModel):
+    max_reader_summaries: int = Field(default=8, ge=1, le=12)
+
+
+class RepoObservationReaderItemResponse(BaseModel):
+    path: str
+    purpose: str = ""
+    risks: list[str] = Field(default_factory=list)
+    change_sensitivity: str = "unknown"
+    confidence: str = "unknown"
+
+
+class RepoObservationResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    observation_id: str
+    status: str
+    repo_fingerprint: str
+    model_mode: str = "deterministic_reader_v1"
+    summary: str = ""
+    total_files_indexed: int = 0
+    central_files_count: int = 0
+    reader_summary_count: int = 0
+    risk_count: int = 0
+    area_counts: Dict[str, int] = Field(default_factory=dict)
+    risk_flags: list[str] = Field(default_factory=list)
+    architecture_label: str = "unknown"
+    strongest_layer: str = ""
+    weakest_layer: str = ""
+    next_architecture_move: str = ""
+    risk_level: str = "unknown"
+    reader_items: list[RepoObservationReaderItemResponse] = Field(default_factory=list)
+    created_at: str
+
+
+class SelfChangeProposalRequest(BaseModel):
+    observation_id: str = Field(default="", max_length=80)
+    focus: str = Field(default="", max_length=160)
+
+
+class SelfChangeProposalResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    proposal_only: bool = True
+    apply_enabled: bool = False
+    id: str
+    observation_id: str
+    status: str
+    title: str
+    intent: str
+    risk_level: str
+    why_now: str = ""
+    proposed_change_summary: str = ""
+    affected_files: list[str] = Field(default_factory=list)
+    verification_plan: list[str] = Field(default_factory=list)
+    requires_user_approval: bool = True
+    patch_content_included: bool = False
+    created_at: str
+
+
 class VerifiedApplyLoopResponse(BaseModel):
     ok: bool = True
     read_only: bool = True

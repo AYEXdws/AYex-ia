@@ -265,6 +265,34 @@ class SQLiteStateStore:
                     );
                     CREATE INDEX IF NOT EXISTS idx_low_risk_action_executions_proposal
                     ON low_risk_action_executions(proposal_id, updated_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS repo_observation_jobs (
+                        id TEXT PRIMARY KEY,
+                        status TEXT NOT NULL,
+                        repo_fingerprint TEXT NOT NULL,
+                        model_mode TEXT NOT NULL DEFAULT 'deterministic',
+                        summary TEXT NOT NULL,
+                        result_json TEXT NOT NULL,
+                        created_by TEXT DEFAULT 'operator',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_repo_observation_jobs_created
+                    ON repo_observation_jobs(created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS self_change_proposals (
+                        id TEXT PRIMARY KEY,
+                        observation_id TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending_review',
+                        title TEXT NOT NULL,
+                        intent TEXT NOT NULL,
+                        risk_level TEXT NOT NULL,
+                        proposal_json TEXT NOT NULL,
+                        created_by TEXT DEFAULT 'operator',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(observation_id) REFERENCES repo_observation_jobs(id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_self_change_proposals_created
+                    ON self_change_proposals(created_at DESC);
                     """
                 )
                 self._migrate_project_state_v1(conn)
@@ -275,6 +303,10 @@ class SQLiteStateStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0003_low_risk_actions_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0004_repo_intelligence_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -826,6 +858,122 @@ class SQLiteStateStore:
             finally:
                 conn.close()
         return self.get_low_risk_action_execution(execution_id)
+
+    def create_repo_observation(
+        self,
+        *,
+        repo_fingerprint: str,
+        model_mode: str,
+        summary: str,
+        result: dict[str, Any],
+        created_by: str,
+    ) -> dict[str, Any]:
+        row = {
+            "id": f"obs_{uuid4().hex[:16]}",
+            "status": "completed",
+            "repo_fingerprint": repo_fingerprint,
+            "model_mode": model_mode,
+            "summary": summary,
+            "result": dict(result),
+            "created_by": created_by,
+            "created_at": _utc_now(),
+        }
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO repo_observation_jobs(
+                        id, status, repo_fingerprint, model_mode, summary,
+                        result_json, created_by, created_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["status"],
+                        row["repo_fingerprint"],
+                        row["model_mode"],
+                        row["summary"],
+                        _json_dump(row["result"]),
+                        row["created_by"],
+                        row["created_at"],
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return row
+
+    def get_repo_observation(self, observation_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM repo_observation_jobs WHERE id = ?",
+                    (observation_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._repo_observation_row_to_dict(row) if row else None
+
+    def latest_repo_observation(self) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM repo_observation_jobs ORDER BY created_at DESC, id DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._repo_observation_row_to_dict(row) if row else None
+
+    def create_self_change_proposal(
+        self,
+        *,
+        observation_id: str,
+        title: str,
+        intent: str,
+        risk_level: str,
+        proposal: dict[str, Any],
+        created_by: str,
+    ) -> dict[str, Any]:
+        row = {
+            "id": f"selfprop_{uuid4().hex[:16]}",
+            "observation_id": observation_id,
+            "status": "pending_review",
+            "title": title,
+            "intent": intent,
+            "risk_level": risk_level,
+            "proposal": dict(proposal),
+            "created_by": created_by,
+            "created_at": _utc_now(),
+        }
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO self_change_proposals(
+                        id, observation_id, status, title, intent, risk_level,
+                        proposal_json, created_by, created_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["observation_id"],
+                        row["status"],
+                        row["title"],
+                        row["intent"],
+                        row["risk_level"],
+                        _json_dump(row["proposal"]),
+                        row["created_by"],
+                        row["created_at"],
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return row
 
     def create_project(
         self,
@@ -1481,6 +1629,8 @@ class SQLiteStateStore:
             "memory_record_audit",
             "low_risk_action_proposals",
             "low_risk_action_executions",
+            "repo_observation_jobs",
+            "self_change_proposals",
             "decision_history",
             "action_audit",
         )
@@ -1583,6 +1733,18 @@ class SQLiteStateStore:
             "created_by": row["created_by"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+        }
+
+    def _repo_observation_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "status": row["status"],
+            "repo_fingerprint": row["repo_fingerprint"],
+            "model_mode": row["model_mode"],
+            "summary": row["summary"],
+            "result": dict(_json_load(row["result_json"], {})),
+            "created_by": row["created_by"],
+            "created_at": row["created_at"],
         }
 
     def _decision_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
