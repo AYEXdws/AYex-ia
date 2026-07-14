@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from backend.src.self_observation.model_agents import ArchitectAgent, ReaderAgent
 
 from backend.src.self_observation.repo_scanner import (
     build_architect_review,
@@ -18,15 +20,49 @@ class RepoObservationError(ValueError):
 
 
 class RepoObservationService:
-    def __init__(self, *, state_store: Any, project_root: str | Path):
+    def __init__(
+        self,
+        *,
+        state_store: Any,
+        project_root: str | Path,
+        model_runner: Callable[[str], str] | None = None,
+    ):
         self.state_store = state_store
         self.project_root = Path(project_root).resolve()
+        self.model_runner = model_runner if callable(model_runner) else None
 
-    def observe(self, *, max_reader_summaries: int = 8, created_by: str = "operator") -> dict[str, Any]:
+    def observe(
+        self,
+        *,
+        max_reader_summaries: int = 8,
+        use_model: bool = False,
+        created_by: str = "operator",
+    ) -> dict[str, Any]:
         limit = max(1, min(12, int(max_reader_summaries or 8)))
         repo = build_repo_map(self.project_root)
         readers = build_reader_summaries(self.project_root, limit=limit)
         architect = build_architect_review(self.project_root)
+        model = self.model_runner if use_model else None
+        reader_items = [
+            self._reason_reader_item(item, model=model)
+            for item in list(readers.get("items") or [])[:limit]
+        ]
+        architect_reasoning = ArchitectAgent(model=model).run(
+            {
+                "system_state": str(architect.get("architecture_summary") or ""),
+                "top_risk": str(architect.get("biggest_risk") or ""),
+                "next_architecture_move": str(architect.get("next_architecture_move") or ""),
+                "strongest_layer": str(architect.get("strongest_layer") or ""),
+                "weakest_layer": str(architect.get("weakest_layer") or ""),
+                "risk_level": str(architect.get("risk_level") or "unknown"),
+                "total_files_indexed": int(repo.get("total_files_indexed") or 0),
+                "central_files_count": len(list(repo.get("central_files") or [])),
+                "reader_summary_count": int(readers.get("summary_count") or 0),
+                "changed_count": int(dict(repo.get("git") or {}).get("changed_count") or 0),
+                "area_counts": dict(repo.get("area_counts") or {}),
+                "risk_flags": list(repo.get("risk_flags") or []),
+            }
+        )
         central_count = len(list(repo.get("central_files") or []))
         risks = [str(item)[:240] for item in list(repo.get("risk_flags") or [])[:10]]
         result = {
@@ -39,14 +75,16 @@ class RepoObservationService:
             "architecture_label": str(architect.get("architecture_label") or "unknown")[:80],
             "strongest_layer": str(architect.get("strongest_layer") or "")[:240],
             "weakest_layer": str(architect.get("weakest_layer") or "")[:240],
-            "next_architecture_move": str(architect.get("next_architecture_move") or "")[:320],
-            "risk_level": str(architect.get("risk_level") or "unknown")[:24],
-            "reader_items": [self._safe_reader_item(item) for item in list(readers.get("items") or [])[:limit]],
+            "next_architecture_move": str(architect_reasoning.get("recommended_change") or "")[:320],
+            "risk_level": str(architect_reasoning.get("risk_level") or "unknown")[:24],
+            "architect_reasoning_mode": str(architect_reasoning.get("mode") or "deterministic_fallback")[:40],
+            "architect_why": str(architect_reasoning.get("why") or "")[:320],
+            "reader_items": reader_items,
         }
         fingerprint = self._fingerprint(repo=repo, result=result)
         return self.state_store.create_repo_observation(
             repo_fingerprint=fingerprint,
-            model_mode="deterministic_reader_v1",
+            model_mode=("model_assisted_v1" if model is not None else "deterministic_reader_v1"),
             summary=str(repo.get("summary") or "Repository observation completed.")[:500],
             result=result,
             created_by=created_by,
@@ -92,13 +130,19 @@ class RepoObservationService:
         )
 
     @staticmethod
-    def _safe_reader_item(item: dict[str, Any]) -> dict[str, Any]:
+    def _reason_reader_item(
+        item: dict[str, Any],
+        *,
+        model: Callable[[str], str] | None,
+    ) -> dict[str, Any]:
+        reasoning = ReaderAgent(model=model).run(item)
         return {
             "path": str(item.get("path") or "")[:240],
-            "purpose": str(item.get("purpose") or "")[:320],
-            "risks": [str(risk)[:160] for risk in list(item.get("risks") or [])[:6]],
-            "change_sensitivity": str(item.get("change_sensitivity") or "unknown")[:24],
-            "confidence": str(item.get("recommended_reader_confidence") or "unknown")[:24],
+            "purpose": str(reasoning.get("purpose") or "")[:320],
+            "risks": [str(risk)[:160] for risk in list(reasoning.get("risks") or [])[:6]],
+            "change_sensitivity": str(reasoning.get("change_sensitivity") or "unknown")[:24],
+            "confidence": str(reasoning.get("confidence") or "unknown")[:24],
+            "reasoning_mode": str(reasoning.get("mode") or "deterministic_fallback")[:40],
         }
 
     @staticmethod

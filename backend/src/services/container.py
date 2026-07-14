@@ -116,6 +116,7 @@ def build_services() -> BackendServices:
     repo_observation = RepoObservationService(
         state_store=state,
         project_root=Path(__file__).resolve().parents[3],
+        model_runner=lambda prompt: _run_repo_observation_model(model_service, settings, prompt),
     )
     agent_mode = AgentModeService(model_service=model_service, tools=tools)
     intel_archive = IntelArchive(data_dir=Path(settings.data_dir))
@@ -173,3 +174,18 @@ def build_services() -> BackendServices:
         self_model=self_model,
         repo_observation=repo_observation,
     )
+
+
+def _run_repo_observation_model(model_service: ModelService, settings: BackendSettings, prompt: str) -> str:
+    result = model_service.run_action(
+        prompt,
+        model=settings.ayex_fast_model,
+        history=[],
+        profile_context="",
+        memory_context="",
+        response_style="brief",
+        route_name="self_observation",
+    )
+    if not result.ok:
+        raise RuntimeError("self_observation_model_unavailable")
+    return str(result.text or "")

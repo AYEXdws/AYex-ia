@@ -82,3 +82,27 @@ def test_repo_observation_routes_and_change_proposal_remain_proposal_only(tmp_pa
     assert proposal.patch_content_included is False
     assert not ({"diff", "patch_content", "raw_content"} & set(rendered))
     assert store.counts()["self_change_proposals"] == 1
+
+
+def test_repo_observation_model_assist_uses_only_bounded_metadata(tmp_path):
+    _repo(tmp_path)
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        if "proposal-only Architect" in prompt:
+            return '{"recommended_change":"Review bounded observation freshness.","why":"Current evidence must stay fresh.","risk_level":"low"}'
+        return '{"purpose":"Explain a safe repository surface.","risks":["Metadata can become stale."],"change_sensitivity":"medium","confidence":"high"}'
+
+    store = SQLiteStateStore(tmp_path / "state.db")
+    service = RepoObservationService(state_store=store, project_root=tmp_path, model_runner=model)
+
+    row = service.observe(max_reader_summaries=2, use_model=True, created_by="ahmet")
+    rendered_prompts = "\n".join(prompts)
+
+    assert row["model_mode"] == "model_assisted_v1"
+    assert row["result"]["architect_reasoning_mode"] == "model"
+    assert all(item["reasoning_mode"] == "model" for item in row["result"]["reader_items"])
+    assert "sensitive-looking-value" not in rendered_prompts
+    assert "private.json" not in rendered_prompts
+    assert "raw_content" not in rendered_prompts

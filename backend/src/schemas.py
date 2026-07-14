@@ -473,6 +473,7 @@ class SelfEditProposalListResponse(BaseModel):
 
 class RepoObservationRequest(BaseModel):
     max_reader_summaries: int = Field(default=8, ge=1, le=12)
+    use_model: bool = False
 
 
 class RepoObservationReaderItemResponse(BaseModel):
@@ -481,6 +482,7 @@ class RepoObservationReaderItemResponse(BaseModel):
     risks: list[str] = Field(default_factory=list)
     change_sensitivity: str = "unknown"
     confidence: str = "unknown"
+    reasoning_mode: str = "deterministic_fallback"
 
 
 class RepoObservationResponse(BaseModel):
@@ -502,6 +504,8 @@ class RepoObservationResponse(BaseModel):
     weakest_layer: str = ""
     next_architecture_move: str = ""
     risk_level: str = "unknown"
+    architect_reasoning_mode: str = "deterministic_fallback"
+    architect_why: str = ""
     reader_items: list[RepoObservationReaderItemResponse] = Field(default_factory=list)
     created_at: str
 

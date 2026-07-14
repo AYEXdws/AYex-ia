@@ -110,6 +110,7 @@ def create_self_observation(
 ) -> RepoObservationResponse:
     row = services.repo_observation.observe(
         max_reader_summaries=payload.max_reader_summaries,
+        use_model=payload.use_model,
         created_by=_user_id(request),
     )
     return _observation_response(row)
