@@ -38,9 +38,14 @@ export default function MemoryLifecyclePanel({
           {commandState.error}
         </div>
       ) : null}
+      {commandState?.recovery ? (
+        <div className="rounded-lg border border-amber-400/35 bg-amber-400/[0.07] px-3 py-2 text-sm leading-5 text-amber-200" role="status">
+          {commandState.recovery}
+        </div>
+      ) : null}
       {commandState?.partial ? (
         <div className="rounded-lg border border-amber-400/35 bg-amber-400/[0.07] px-3 py-2 text-sm leading-5 text-amber-200" role="status">
-          İşlem sunucu tarafından kabul edildi; güncel hafıza görünümünün bir bölümü yenilenemedi. Ekrandaki bazı değerler eski olabilir.
+          Güncel hafıza görünümünün bir bölümü yenilenemedi. Ekrandaki bazı değerler eski olabilir.
         </div>
       ) : null}
 
@@ -284,6 +289,39 @@ export function memoryCommandError(command, error) {
     return `Bağlantı kurulamadı; sunucudan onay alınmadığı için ${operation} işlemi tamamlandı kabul edilmedi.`;
   }
   return `${operation[0].toUpperCase()}${operation.slice(1)} işlemi tamamlanamadı. Mevcut kayıt korunuyor.`;
+}
+
+export function evaluateMemoryCommandResponse(command, response) {
+  if (!['apply', 'undo'].includes(command)) {
+    return { complete: true, recovery: '' };
+  }
+
+  const reconciliationStatus = String(response?.reconciliation_status || '')
+    .trim()
+    .toLowerCase();
+  const complete = response?.ok === true
+    && response?.reconciliation_required !== true
+    && response?.queue_synchronized !== false
+    && reconciliationStatus === 'synchronized';
+
+  if (complete) return { complete: true, recovery: '' };
+
+  const recoveryByStatus = {
+    queue_sync_required: 'Hafıza değişikliği inceleme kuyruğuyla eşitlenemedi.',
+    state_sync_required: 'Hafıza kaydının eşitleme durumu doğrulanamadı.',
+  };
+  return {
+    complete: false,
+    recovery: recoveryByStatus[reconciliationStatus]
+      || 'Sunucu hafıza değişikliğinin tüm kayıtlarla eşitlendiğini doğrulamadı.',
+  };
+}
+
+export function memoryRecoveryNotice(outcome, refreshState) {
+  const refreshMessage = refreshState?.complete
+    ? 'Güncel görünüm yenilendi; kaydın son durumunu kontrol et ve gerekirse işlemi yeniden dene.'
+    : 'Görünüm yalnızca kısmen yenilendi; kaydı yeniden yükleyip son durumunu kontrol et.';
+  return `${outcome?.recovery || 'Hafıza değişikliğinin son durumu doğrulanamadı.'} ${refreshMessage}`;
 }
 
 export function summarizeMemoryRefresh(results) {

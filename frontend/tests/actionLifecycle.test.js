@@ -25,6 +25,7 @@ const loadHelpers = new Function(`
     writeActionBindings,
     updateActionBinding,
     reconcileActionBindings,
+    deriveActionLifecycle,
     actionCommandError,
     summarizeActionRefresh
   };
@@ -39,6 +40,7 @@ const {
   writeActionBindings,
   updateActionBinding,
   reconcileActionBindings,
+  deriveActionLifecycle,
   actionCommandError,
   summarizeActionRefresh,
 } = loadHelpers();
@@ -147,10 +149,15 @@ test('backend proposal state clears stale or mismatched bindings', () => {
   };
   const executedState = reconcileActionBindings(
     { [approval.proposalId]: execution },
-    [{ id: approval.proposalId, status: 'executed' }],
+    [{
+      id: approval.proposalId,
+      status: 'executed',
+      execution_id: 'actexec_backend',
+      undo_available: true,
+    }],
     NOW
   );
-  assert.equal(executedState[approval.proposalId].executionId, 'actexec_1');
+  assert.equal(executedState[approval.proposalId].executionId, 'actexec_backend');
   assert.equal(executedState[approval.proposalId].approvalId, '');
 
   assert.deepEqual(reconcileActionBindings(
@@ -158,6 +165,97 @@ test('backend proposal state clears stale or mismatched bindings', () => {
     [],
     NOW
   ), {});
+});
+
+test('backend execution metadata restores retry and undo identity in a new tab', () => {
+  const retryState = reconcileActionBindings({}, [{
+    id: 'actprop_retry',
+    status: 'executing',
+    execution_id: 'actexec_retry',
+    retry_available: true,
+    undo_available: false,
+  }], NOW);
+  assert.equal(retryState.actprop_retry.executionId, 'actexec_retry');
+  assert.equal(retryState.actprop_retry.approvalId, '');
+
+  const undoState = reconcileActionBindings({}, [{
+    id: 'actprop_undo',
+    status: 'executed',
+    execution_id: 'actexec_undo',
+    retry_available: false,
+    undo_available: true,
+  }], NOW);
+  assert.equal(undoState.actprop_undo.executionId, 'actexec_undo');
+
+  assert.deepEqual(reconcileActionBindings({}, [{
+    id: 'actprop_private',
+    status: 'approval_pending',
+    approval_id: 'appr_must_not_restore',
+  }], NOW), {});
+});
+
+test('incomplete and reconciliation-required actions are never labeled as success', () => {
+  const executing = deriveActionLifecycle({
+    status: 'executing',
+    execution_id: 'actexec_1',
+    execution_status: 'preparing',
+    reconciliation_status: 'file_write_required',
+    reconciliation_required: true,
+    retry_available: true,
+  });
+  assert.equal(executing.recoveryAction, 'retry_execution');
+  assert.equal(executing.tone, 'warning');
+  assert.notEqual(executing.label, 'uygulandı');
+
+  const approvalSync = deriveActionLifecycle({
+    status: 'executed',
+    execution_id: 'actexec_2',
+    execution_status: 'executed',
+    reconciliation_status: 'approval_sync_required',
+    reconciliation_required: true,
+    retry_available: true,
+  });
+  assert.equal(approvalSync.recoveryAction, 'retry_execution');
+  assert.notEqual(approvalSync.label, 'uygulandı');
+
+  const undoPending = deriveActionLifecycle({
+    status: 'executed',
+    execution_id: 'actexec_3',
+    execution_status: 'executed',
+    reconciliation_status: 'undo_pending',
+    reconciliation_required: true,
+    undo_available: true,
+  });
+  assert.equal(undoPending.recoveryAction, 'retry_undo');
+  assert.notEqual(undoPending.label, 'uygulandı');
+
+  const manual = deriveActionLifecycle({
+    status: 'executed',
+    execution_id: 'actexec_4',
+    execution_status: 'executed',
+    reconciliation_status: 'content_mismatch',
+    reconciliation_required: true,
+  });
+  assert.equal(manual.recoveryAction, 'manual_reconciliation');
+  assert.equal(manual.tone, 'danger');
+  assert.notEqual(manual.label, 'uygulandı');
+
+  const consistent = deriveActionLifecycle({
+    status: 'executed',
+    execution_id: 'actexec_5',
+    execution_status: 'executed',
+    reconciliation_status: 'consistent',
+    reconciliation_required: false,
+    undo_available: true,
+  });
+  assert.equal(consistent.label, 'uygulandı');
+  assert.equal(consistent.recoveryAction, 'undo');
+});
+
+test('panel uses backend execution recovery without rendering raw target metadata', () => {
+  assert.match(panelSource, /\/actions\/executions\/\$\{encodeURIComponent\(executionId\)\}\/retry/);
+  assert.match(panelSource, /\/actions\/executions\/\$\{encodeURIComponent\(executionId\)\}\/undo[\s\S]*session_id: sessionId/);
+  assert.doesNotMatch(panelSource, /safeText\(item\?\.target/);
 });
 
 test('action errors are operation-specific and never expose backend details', () => {

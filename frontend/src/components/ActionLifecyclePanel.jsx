@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Check, Play, RefreshCw, RotateCcw } from 'lucide-react';
 
 const MAX_VISIBLE = 5;
 
@@ -125,16 +126,37 @@ export default function ActionLifecyclePanel({
     }
   }
 
+  async function retryExecution(item) {
+    const proposalId = sanitizeActionIdentifier(item?.id, 'actprop_');
+    const executionId = sanitizeActionIdentifier(item?.execution_id, 'actexec_');
+    const sessionId = sanitizeActionIdentifier(selectedSessionId);
+    if (!proposalId || !executionId || !sessionId || busyRef.current) return;
+    if (!window.confirm('Yarım kalan işlem, aynı kullanıcı ve oturum onayı yeniden doğrulanarak güvenli biçimde tamamlanacak. Devam edilsin mi?')) return;
+    await runCommand(
+      `retry:${proposalId}`,
+      'retry',
+      () => api.post(`/actions/executions/${encodeURIComponent(executionId)}/retry`, {
+        session_id: sessionId,
+        confirm: true
+      }),
+      'İşlem aynı onay bağı doğrulanarak güvenli biçimde tamamlandı.'
+    );
+  }
+
   async function undoExecution(item) {
     const proposalId = sanitizeActionIdentifier(item?.id, 'actprop_');
-    const executionId = sanitizeActionIdentifier(bindings[proposalId]?.executionId, 'actexec_');
-    if (!proposalId || !executionId || busyRef.current) return;
-    if (!window.confirm('Bu operator belgesi geri alınacak. İşlem dosyayı kaldırır ve denetim kaydı oluşturur. Devam edilsin mi?')) return;
+    const executionId = sanitizeActionIdentifier(item?.execution_id, 'actexec_');
+    const sessionId = sanitizeActionIdentifier(selectedSessionId);
+    if (!proposalId || !executionId || !sessionId || busyRef.current) return;
+    if (!window.confirm('Bu operatör belgesi, bağlı kullanıcı ve oturum yeniden doğrulanarak geri alınacak. Devam edilsin mi?')) return;
     const result = await runCommand(
       `undo:${proposalId}`,
       'undo',
-      () => api.post(`/actions/executions/${encodeURIComponent(executionId)}/undo`, { confirm: true }),
-      'Operator belgesi güvenli biçimde geri alındı.'
+      () => api.post(`/actions/executions/${encodeURIComponent(executionId)}/undo`, {
+        session_id: sessionId,
+        confirm: true
+      }),
+      'Operatör belgesi güvenli biçimde geri alındı.'
     );
     if (result) {
       setBindings((current) => {
@@ -221,6 +243,7 @@ export default function ActionLifecyclePanel({
             binding={bindings[item.id]}
             onApprove={approveProposal}
             onExecute={executeProposal}
+            onRetry={retryExecution}
             onUndo={undoExecution}
           />
         )) : (
@@ -240,24 +263,41 @@ function ProposalItem({
   binding,
   onApprove,
   onExecute,
+  onRetry,
   onUndo
 }) {
   const proposalId = sanitizeActionIdentifier(item?.id, 'actprop_');
   const status = normalizeStatus(item?.status);
+  const lifecycle = deriveActionLifecycle(item);
+  const executionId = sanitizeActionIdentifier(item?.execution_id, 'actexec_');
   const approvalMatchesSession = binding?.sessionId === sanitizeActionIdentifier(selectedSessionId);
   const supported = String(item?.operation || '') === 'document.create'
     && String(item?.risk_level || '').toLowerCase() === 'low';
   const canApprove = supported && status === 'pending_approval' && Boolean(selectedSessionId);
   const canExecute = supported && status === 'approval_pending' && Boolean(binding?.approvalId) && approvalMatchesSession;
-  const canUndo = supported && status === 'executed' && Boolean(binding?.executionId);
+  const canRetry = supported && lifecycle.recoveryAction === 'retry_execution'
+    && Boolean(executionId) && Boolean(sanitizeActionIdentifier(selectedSessionId));
+  const undoEligible = supported && Boolean(item?.undo_available) && Boolean(executionId);
+  const canUndo = undoEligible && Boolean(sanitizeActionIdentifier(selectedSessionId));
+  const hasCommand = status === 'pending_approval'
+    || status === 'approval_pending'
+    || lifecycle.recoveryAction === 'retry_execution'
+    || undoEligible;
+  const statusTone = lifecycle.tone === 'danger'
+    ? 'text-[var(--red-strong)]'
+    : lifecycle.tone === 'warning'
+      ? 'text-amber-200'
+      : lifecycle.tone === 'success'
+        ? 'text-[var(--accent-strong)]'
+        : 'text-[var(--muted)]';
 
   return (
     <article className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="break-words text-sm font-medium text-[var(--text)]">{operationLabel(item?.operation)}</div>
-          <div className="mt-1 text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-            {statusLabel(status)} · {riskLabel(item?.risk_level)}
+          <div className={`mt-1 text-[10px] uppercase tracking-[0.12em] ${statusTone}`}>
+            {lifecycle.label} · {riskLabel(item?.risk_level)}
           </div>
         </div>
       </div>
@@ -266,12 +306,12 @@ function ProposalItem({
       </div>
       <dl className="mt-3 grid gap-2 text-xs leading-5 text-[var(--muted)]">
         <div>
-          <dt className="font-medium text-[var(--text)]">Hedef</dt>
-          <dd className="break-all">{safeText(item?.target, 'Güvenli hedef henüz belirlenmedi.')}</dd>
+          <dt className="font-medium text-[var(--text)]">Kapsam</dt>
+          <dd>Yalnızca izinli operatör belge alanı.</dd>
         </div>
         <div>
           <dt className="font-medium text-[var(--text)]">Etki</dt>
-          <dd>Yeni bir operator belgesi oluşturur; mevcut belgeyi veya kodu değiştirmez.</dd>
+          <dd>Yeni bir operatör belgesi oluşturur; mevcut belgeyi veya kodu değiştirmez.</dd>
         </div>
         <div>
           <dt className="font-medium text-[var(--text)]">Risk</dt>
@@ -281,8 +321,8 @@ function ProposalItem({
       {status === 'approval_pending' && binding?.approvalId && approvalMatchesSession ? (
         <div className="mt-2 text-xs leading-5 text-[var(--accent-strong)]">Onay aktif oturuma bağlı; çalıştırma için ayrı karar gerekiyor.</div>
       ) : null}
-      {status === 'executed' && binding?.executionId ? (
-        <div className="mt-2 text-xs leading-5 text-[var(--accent-strong)]">Bu sekmede doğrulanmış geri alma bağı hazır.</div>
+      {lifecycle.message ? (
+        <div className={`mt-2 text-xs leading-5 ${statusTone}`}>{lifecycle.message}</div>
       ) : null}
       {!supported ? (
         <div className="mt-2 text-xs leading-5 text-[var(--red-strong)]">Bu işlem düşük riskli belge pilotuna uymuyor; bütün komutlar kapalı.</div>
@@ -296,8 +336,8 @@ function ProposalItem({
       {binding?.approvalId && !approvalMatchesSession ? (
         <div className="mt-2 text-xs leading-5 text-[var(--red-strong)]">Onay farklı bir aktif oturuma bağlı.</div>
       ) : null}
-      {status === 'executed' && !binding?.executionId ? (
-        <div className="mt-2 text-xs leading-5 text-[var(--muted)]">Geri alma bağı bu sekmede doğrulanamadı; kimlik tahmini yapılmıyor.</div>
+      {Boolean(item?.undo_available) && !selectedSessionId ? (
+        <div className="mt-2 text-xs leading-5 text-[var(--muted)]">Geri alma için onayın bağlı olduğu sohbet oturumu seçilmeli.</div>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--line)] pt-3" aria-busy={Boolean(busyKey)}>
         {status === 'pending_approval' ? (
@@ -306,6 +346,7 @@ function ProposalItem({
             busy={busyKey === `approve:${proposalId}`}
             disabled={Boolean(busyKey) || !canApprove}
             onClick={() => onApprove(item)}
+            icon={Check}
           />
         ) : null}
         {status === 'approval_pending' ? (
@@ -314,18 +355,29 @@ function ProposalItem({
             busy={busyKey === `execute:${proposalId}`}
             disabled={Boolean(busyKey) || !canExecute}
             onClick={() => onExecute(item)}
+            icon={Play}
           />
         ) : null}
-        {status === 'executed' ? (
+        {lifecycle.recoveryAction === 'retry_execution' ? (
           <LifecycleButton
-            label="GERİ AL"
+            label="GÜVENLİ TAMAMLA"
+            busy={busyKey === `retry:${proposalId}`}
+            disabled={Boolean(busyKey) || !canRetry}
+            onClick={() => onRetry(item)}
+            icon={RefreshCw}
+          />
+        ) : null}
+        {undoEligible ? (
+          <LifecycleButton
+            label={lifecycle.recoveryAction === 'retry_undo' ? 'GERİ ALMAYI TAMAMLA' : 'GERİ AL'}
             busy={busyKey === `undo:${proposalId}`}
             disabled={Boolean(busyKey) || !canUndo}
             onClick={() => onUndo(item)}
+            icon={RotateCcw}
             muted
           />
         ) : null}
-        {!['pending_approval', 'approval_pending', 'executed'].includes(status) ? (
+        {!hasCommand ? (
           <span className="text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">Komut gerekmiyor</span>
         ) : null}
       </div>
@@ -333,7 +385,7 @@ function ProposalItem({
   );
 }
 
-function LifecycleButton({ label, busy, disabled, onClick, muted = false }) {
+function LifecycleButton({ label, busy, disabled, onClick, icon: Icon, muted = false }) {
   return (
     <button
       type="button"
@@ -346,13 +398,16 @@ function LifecycleButton({ label, busy, disabled, onClick, muted = false }) {
           : 'border-[var(--accent)]/45 bg-[var(--accent-soft)] text-[var(--accent-strong)] hover:border-[var(--accent)]'
       }`}
     >
-      {busy ? 'İŞLENİYOR' : label}
+      <span className="inline-flex items-center gap-2">
+        {Icon ? <Icon size={14} strokeWidth={1.8} aria-hidden="true" /> : null}
+        {busy ? 'İŞLENİYOR' : label}
+      </span>
     </button>
   );
 }
 
 function operationLabel(value) {
-  return String(value || '') === 'document.create' ? 'Operator belgesi oluştur' : 'Düşük riskli aksiyon';
+  return String(value || '') === 'document.create' ? 'Operatör belgesi oluştur' : 'Düşük riskli aksiyon';
 }
 
 function normalizeStatus(value) {
@@ -479,29 +534,105 @@ export function reconcileActionBindings(bindings, proposalItems, now = Date.now(
   const proposalsById = new Map();
   proposalItems.slice(0, 100).forEach((item) => {
     const proposalId = sanitizeActionIdentifier(item?.id, 'actprop_');
-    if (proposalId) proposalsById.set(proposalId, normalizeActionStatus(item?.status));
+    if (proposalId) proposalsById.set(proposalId, item);
   });
 
   const next = {};
-  Object.values(bindings || {}).forEach((candidate) => {
-    const entry = normalizeStoredBinding(candidate, now);
-    if (!entry) return;
-    const status = proposalsById.get(entry.proposalId);
-    if (status === 'approval_pending' && entry.approvalId && entry.sessionId) {
-      next[entry.proposalId] = { ...entry, executionId: '' };
-    }
-    if (status === 'executed' && entry.executionId) {
-      next[entry.proposalId] = {
-        proposalId: entry.proposalId,
+  proposalsById.forEach((item, proposalId) => {
+    const executionId = sanitizeActionIdentifier(item?.execution_id, 'actexec_');
+    if (executionId && (Boolean(item?.retry_available) || Boolean(item?.undo_available))) {
+      next[proposalId] = {
+        proposalId,
         approvalId: '',
         sessionId: '',
-        executionId: entry.executionId,
+        executionId,
         approvalExpiresAt: '',
-        updatedAt: entry.updatedAt,
+        updatedAt: now,
       };
     }
   });
+  Object.values(bindings || {}).forEach((candidate) => {
+    const entry = normalizeStoredBinding(candidate, now);
+    if (!entry) return;
+    const item = proposalsById.get(entry.proposalId);
+    const status = normalizeActionStatus(item?.status);
+    if (status === 'approval_pending' && entry.approvalId && entry.sessionId) {
+      next[entry.proposalId] = { ...entry, executionId: '' };
+    }
+  });
   return parseActionBindings(serializeActionBindings(next, now), now);
+}
+
+export function deriveActionLifecycle(item) {
+  const status = normalizeActionStatus(item?.status);
+  const executionId = sanitizeActionIdentifier(item?.execution_id, 'actexec_');
+  const executionStatus = normalizeActionStatus(item?.execution_status);
+  const reconciliationStatus = normalizeActionStatus(item?.reconciliation_status);
+  const retryAvailable = Boolean(item?.retry_available) && Boolean(executionId)
+    && ['file_write_required', 'approval_sync_required'].includes(reconciliationStatus);
+  const undoAvailable = Boolean(item?.undo_available) && Boolean(executionId);
+  const reconciliationRequired = Boolean(item?.reconciliation_required)
+    || (Boolean(executionId) && reconciliationStatus !== 'consistent');
+
+  if (reconciliationStatus === 'undo_pending') {
+    return {
+      label: 'geri alma tamamlanıyor',
+      tone: 'warning',
+      recoveryAction: undoAvailable ? 'retry_undo' : 'manual_reconciliation',
+      message: undoAvailable
+        ? 'Geri alma sonucu ile kayıt durumu henüz eşleşmedi. Geri alma güvenle tamamlanabilir.'
+        : 'Geri alma tamamlanmış sayılmıyor; manuel uzlaştırma gerekiyor.',
+    };
+  }
+  if (retryAvailable) {
+    const approvalSync = reconciliationStatus === 'approval_sync_required';
+    return {
+      label: approvalSync ? 'kayıt eşleşmesi bekliyor' : 'güvenli tamamlama bekliyor',
+      tone: 'warning',
+      recoveryAction: 'retry_execution',
+      message: approvalSync
+        ? 'İşlem sonucu ile güvenlik kaydı henüz eşleşmedi. Aynı oturumla kontrollü tamamlama yapılabilir.'
+        : 'İşlemin güvenli tamamlanması yarıda kaldı. Aynı oturumla kontrollü tekrar yapılabilir.',
+    };
+  }
+  if (reconciliationRequired) {
+    return {
+      label: 'uzlaştırma gerekiyor',
+      tone: 'danger',
+      recoveryAction: 'manual_reconciliation',
+      message: 'Kayıt ve dosya durumu otomatik doğrulanamadı. Otomatik işlem kapalı; manuel uzlaştırma gerekiyor.',
+    };
+  }
+  if (status === 'executing') {
+    return {
+      label: 'çalıştırma tamamlanıyor',
+      tone: 'warning',
+      recoveryAction: 'manual_reconciliation',
+      message: 'Çalıştırma tamamlanmış sayılmıyor. Güncel durum doğrulanana kadar yeni komut kapalı.',
+    };
+  }
+  if (status === 'executed') {
+    if (executionId && executionStatus === 'executed' && reconciliationStatus === 'consistent') {
+      return {
+        label: 'uygulandı',
+        tone: 'success',
+        recoveryAction: undoAvailable ? 'undo' : 'none',
+        message: undoAvailable ? 'Doğrulanmış geri alma komutu hazır.' : '',
+      };
+    }
+    return {
+      label: 'durum doğrulanamadı',
+      tone: 'danger',
+      recoveryAction: 'manual_reconciliation',
+      message: 'Uygulama sonucu güvenli sunucu kaydıyla doğrulanamadı; geri alma kapalı.',
+    };
+  }
+  return {
+    label: statusLabel(status),
+    tone: 'neutral',
+    recoveryAction: 'none',
+    message: '',
+  };
 }
 
 export function actionCommandError(operation, error) {
@@ -510,6 +641,7 @@ export function actionCommandError(operation, error) {
     propose: 'Belge teklifi',
     approve: 'Teklif onayı',
     execute: 'Çalıştırma',
+    retry: 'Güvenli tamamlama',
     undo: 'Geri alma',
   };
   const label = labels[operation] || 'Aksiyon işlemi';

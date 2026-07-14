@@ -80,6 +80,45 @@ test('daily signals distinguish unavailable truth from a verified zero state', (
   assert.equal(signals[3].value, 'Bekleyen karar sayısı bilinmiyor.');
 });
 
+test('daily signals do not present degraded zero counts as verified truth', () => {
+  const zeroPending = {
+    memory: 0,
+    approvals: 0,
+    patch_proposals: 0,
+    low_risk_action_proposals: 0,
+  };
+  const snapshots = [
+    { ok: false, pending: zeroPending, freshness: { degraded_sources: [] } },
+    { ok: true, pending: zeroPending, freshness: { degraded_sources: ['memory'] } },
+  ];
+
+  for (const snapshot of snapshots) {
+    const pendingSignal = buildDailySignals({ snapshot, snapshotState: 'ready' })[3];
+    assert.equal(pendingSignal.value, 'Bekleyen karar sayısı bilinmiyor.');
+    assert.equal(pendingSignal.tone, 'unknown');
+    assert.doesNotMatch(pendingSignal.value, /bekleyen kritik karar yok/i);
+  }
+});
+
+test('daily signals retain a verified zero state for a healthy snapshot', () => {
+  const pendingSignal = buildDailySignals({
+    snapshot: {
+      ok: true,
+      pending: {
+        memory: 0,
+        approvals: 0,
+        patch_proposals: 0,
+        low_risk_action_proposals: 0,
+      },
+      freshness: { degraded_sources: [] },
+    },
+    snapshotState: 'ready',
+  })[3];
+
+  assert.equal(pendingSignal.value, 'Bekleyen kritik karar yok.');
+  assert.equal(pendingSignal.tone, '');
+});
+
 test('non-home workspaces are lazy loaded behind suspense fallbacks', () => {
   assert.match(systemPageSource, /const ProjectWorkspace = lazy/);
   assert.match(systemPageSource, /import\('\.\.\/components\/WorkspaceViews\.jsx'\)/);
@@ -119,4 +158,9 @@ test('project state review exposes reasoned undo without weakening apply and rej
   assert.match(workspaceViewsSource, /undoProjectStateProposal/);
   assert.match(workspaceViewsSource, /onApply=\{\(item\) => reviewProposal\(item, 'apply'\)\}/);
   assert.match(workspaceViewsSource, /onReject=\{\(item\) => reviewProposal\(item, 'reject'\)\}/);
+});
+
+test('project state decisions publish the new canonical state to the parent surface', () => {
+  assert.match(systemPageSource, /onCanonicalStateChange=\{handleCanonicalProjectStateChange\}/);
+  assert.match(workspaceViewsSource, /onCanonicalStateChange\?\.\(project\.id, result\.canonicalState\)/);
 });

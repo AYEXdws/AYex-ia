@@ -41,6 +41,7 @@ export function ProjectWorkspace({
   onSelectProject,
   onCreateProject,
   onCreateStateProposal,
+  onCanonicalStateChange,
 }) {
   const reviewApi = useMemo(
     () => api || createApiClient({
@@ -103,6 +104,7 @@ export function ProjectWorkspace({
           canonicalState={canonicalProjectState}
           reviewApi={reviewApi}
           onCreateProposal={onCreateStateProposal}
+          onCanonicalStateChange={onCanonicalStateChange}
         />
       </div>
     </WorkspacePage>
@@ -149,7 +151,7 @@ export function ActionWorkspace({
     >
       <div className="metric-band" aria-label="Aksiyon özeti">
         <Metric label="Yama teklifi" value={patchCount} detail="Kod içeriği gösterilmez" />
-        <Metric label="Aksiyon teklifi" value={actionCount} detail="Düşük riskli işlem" />
+        <Metric label="Aksiyon kaydı" value={actionCount} detail="Düşük riskli yaşam döngüsü" />
         <Metric label="Bekleyen onay" value={actionReview?.approvals_count} detail="Açık karar gerekir" />
         <Metric label="Denetim olayı" value={actionReview?.audit_events_count} detail="Güvenli kayıt" />
       </div>
@@ -319,7 +321,14 @@ function FreshnessItem({ label, value, detail, tone = 'unknown' }) {
   );
 }
 
-function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreateProposal }) {
+function ProjectDetail({
+  project,
+  cockpit,
+  canonicalState,
+  reviewApi,
+  onCreateProposal,
+  onCanonicalStateChange,
+}) {
   const [proposing, setProposing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -456,6 +465,7 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
           expectedVersion
         );
         setStateOverride({ projectId: project.id, data: result.canonicalState });
+        onCanonicalStateChange?.(project.id, result.canonicalState);
         setNotice(`Teklif açık onayla uygulandı. Ana kayıt v${result.version}.`);
       } else if (decision === 'undo') {
         const result = await undoProjectStateProposal(
@@ -466,6 +476,7 @@ function ProjectDetail({ project, cockpit, canonicalState, reviewApi, onCreatePr
           undoReason
         );
         setStateOverride({ projectId: project.id, data: result.canonicalState });
+        onCanonicalStateChange?.(project.id, result.canonicalState);
         setUndoDraft({ proposalId: '', reason: '' });
         setNotice(`Uygulama açık onayla geri alındı. Ana kayıt v${result.version}.`);
       } else {

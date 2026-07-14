@@ -16,7 +16,7 @@ export default function DailyCommandStrip({
     activeProject,
     snapshotState,
   });
-  const notice = dailyStateNotice(snapshotState, partial);
+  const notice = dailyStateNotice(snapshotState, partial || hasDegradedSnapshotTruth(snapshot));
   const icons = {
     focus: Target,
     risk: AlertTriangle,
@@ -84,6 +84,8 @@ export function buildDailySignals({ snapshot, insight, operatorToday, activeProj
   const patches = pendingAvailable ? numberValue(pending.patch_proposals) : 0;
   const lowRiskActions = pendingAvailable ? numberValue(pending.low_risk_action_proposals) : 0;
   const pendingCount = memory + approvals + patches + lowRiskActions;
+  const pendingVerified = pendingAvailable
+    && (!hasDegradedSnapshotTruth(snapshot) || pendingCount > 0);
   const pendingView = approvals || patches || lowRiskActions ? 'actions' : memory ? 'memory' : 'system';
 
   return [
@@ -109,15 +111,22 @@ export function buildDailySignals({ snapshot, insight, operatorToday, activeProj
     {
       id: 'pending',
       label: 'Bekleyen karar',
-      value: !pendingAvailable
+      value: !pendingVerified
         ? sourceLoading ? 'Bekleyen kararlar yükleniyor.' : 'Bekleyen karar sayısı bilinmiyor.'
         : pendingCount
         ? `${memory} hafıza, ${approvals} onay, ${patches} yama, ${lowRiskActions} aksiyon teklifi`
         : 'Bekleyen kritik karar yok.',
-      tone: pendingAvailable ? '' : 'unknown',
+      tone: pendingVerified ? '' : 'unknown',
       view: pendingView,
     },
   ];
+}
+
+function hasDegradedSnapshotTruth(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  if (snapshot.ok === false) return true;
+  return Array.isArray(snapshot.freshness?.degraded_sources)
+    && snapshot.freshness.degraded_sources.length > 0;
 }
 
 function dailyStateNotice(snapshotState, partial) {

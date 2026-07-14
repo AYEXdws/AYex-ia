@@ -6,7 +6,9 @@ import { summarizeActionRefresh } from '../components/ActionLifecyclePanel';
 import ChatPanel from '../components/ChatPanel';
 import DailyCommandStrip from '../components/DailyCommandStrip';
 import {
+  evaluateMemoryCommandResponse,
   memoryCommandError,
+  memoryRecoveryNotice,
   summarizeMemoryRefresh,
 } from '../components/MemoryLifecyclePanel';
 import WorkspaceSidebar, {
@@ -45,7 +47,9 @@ export default function SystemPage() {
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [memoryRecords, setMemoryRecords] = useState(null);
-  const [memoryCommandState, setMemoryCommandState] = useState({ busyKey: '', error: '', notice: '', partial: false });
+  const [memoryCommandState, setMemoryCommandState] = useState({
+    busyKey: '', error: '', notice: '', recovery: '', partial: false,
+  });
   const memoryBusyRef = useRef('');
   const [actionReview, setActionReview] = useState(null);
   const [actionProposals, setActionProposals] = useState(null);
@@ -70,6 +74,16 @@ export default function SystemPage() {
   });
   const projectStateRequestRef = useRef(0);
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const handleCanonicalProjectStateChange = useCallback((projectId, data) => {
+    const normalizedProjectId = String(projectId || '').trim();
+    if (!normalizedProjectId || !data || data.projectId !== normalizedProjectId) return;
+    setCanonicalProjectState({
+      projectId: normalizedProjectId,
+      data,
+      loading: false,
+      error: '',
+    });
+  }, []);
   const handleMobileViewChange = useCallback((view) => {
     setActiveView(view);
     setMobileMenuOpen(false);
@@ -122,7 +136,7 @@ export default function SystemPage() {
     setOperatorStatus(null);
     setMemoryReview(null);
     setMemoryRecords(null);
-    setMemoryCommandState({ busyKey: '', error: '', notice: '', partial: false });
+    setMemoryCommandState({ busyKey: '', error: '', notice: '', recovery: '', partial: false });
     setActionReview(null);
     setActionProposals(null);
     setProjectCockpit(null);
@@ -323,6 +337,7 @@ export default function SystemPage() {
           busyKey: '',
           error: 'Geri alma işlemi için kısa bir neden gerekli.',
           notice: '',
+          recovery: '',
           partial: false,
         });
         return false;
@@ -338,23 +353,44 @@ export default function SystemPage() {
 
     const busyKey = `${command}:${itemId}`;
     memoryBusyRef.current = busyKey;
-    setMemoryCommandState({ busyKey, error: '', notice: '', partial: false });
+    setMemoryCommandState({ busyKey, error: '', notice: '', recovery: '', partial: false });
     try {
-      await api.post(definition.path, definition.body);
+      const response = await api.post(definition.path, definition.body);
       const refreshed = await refreshMemoryLifecycle();
+      const outcome = evaluateMemoryCommandResponse(command, response);
+      if (!outcome.complete) {
+        setMemoryCommandState({
+          busyKey: '',
+          error: '',
+          notice: '',
+          recovery: memoryRecoveryNotice(outcome, refreshed),
+          partial: false,
+        });
+        return false;
+      }
       setMemoryCommandState({
         busyKey: '',
         error: '',
         notice: definition.notice,
+        recovery: '',
         partial: refreshed.partial,
       });
       return true;
     } catch (error) {
+      let refreshed = null;
+      if (command === 'apply' || command === 'undo') {
+        try {
+          refreshed = await refreshMemoryLifecycle();
+        } catch {
+          refreshed = { partial: true };
+        }
+      }
       setMemoryCommandState({
         busyKey: '',
         error: memoryCommandError(command, error),
         notice: '',
-        partial: false,
+        recovery: '',
+        partial: Boolean(refreshed?.partial),
       });
       return false;
     } finally {
@@ -609,6 +645,7 @@ export default function SystemPage() {
                       onSelectProject={setSelectedProjectId}
                       onCreateProject={handleCreateProject}
                       onCreateStateProposal={handleCreateProjectStateProposal}
+                      onCanonicalStateChange={handleCanonicalProjectStateChange}
                     />
                   </Suspense>
                 )
