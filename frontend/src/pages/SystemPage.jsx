@@ -9,7 +9,11 @@ import {
   memoryCommandError,
   summarizeMemoryRefresh,
 } from '../components/MemoryLifecyclePanel';
-import WorkspaceSidebar, { MobileNavigation, WORKSPACE_VIEWS } from '../components/WorkspaceSidebar';
+import WorkspaceSidebar, {
+  MobileNavigation,
+  MobileSessionDrawer,
+  WORKSPACE_VIEWS,
+} from '../components/WorkspaceSidebar';
 import { createApiClient } from '../lib/apiClient';
 import { createOperatorSnapshotViewModel } from '../lib/operatorSnapshot';
 import { normalizeProjectState } from '../lib/projectState';
@@ -17,6 +21,12 @@ import { normalizeProjectState } from '../lib/projectState';
 const API_BASE = import.meta.env.VITE_API_BASE || '';
 const SESSION_STORAGE_KEY = 'ayex_selected_session_id';
 const PROJECT_STORAGE_KEY = 'ayex_selected_project_id';
+const EMPTY_CRITICAL_RESOURCES = Object.freeze({
+  snapshot: 'idle',
+  sessions: 'idle',
+  projects: 'idle',
+  profile: 'idle',
+});
 const publicApi = createApiClient({ baseUrl: API_BASE });
 const ProjectWorkspace = lazy(() => loadWorkspace('ProjectWorkspace'));
 const MemoryWorkspace = lazy(() => loadWorkspace('MemoryWorkspace'));
@@ -26,6 +36,7 @@ const SystemWorkspace = lazy(() => loadWorkspace('SystemWorkspace'));
 export default function SystemPage() {
   const [token, setToken] = useState(localStorage.getItem('ayex_token') || '');
   const [activeView, setActiveView] = useState('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [status, setStatus] = useState({ model: '-', latency: '-', mode: '-', source: '-', ready: false });
   const [auth, setAuth] = useState({ username: '', password: '', error: '', loading: false });
   const [sessions, setSessions] = useState([]);
@@ -48,6 +59,7 @@ export default function SystemPage() {
     partial: false,
     truthSource: 'unavailable',
   });
+  const [criticalResources, setCriticalResources] = useState(EMPTY_CRITICAL_RESOURCES);
   const [selectedSessionId, setSelectedSessionId] = useState(localStorage.getItem(SESSION_STORAGE_KEY) || '');
   const [selectedProjectId, setSelectedProjectId] = useState(localStorage.getItem(PROJECT_STORAGE_KEY) || '');
   const [canonicalProjectState, setCanonicalProjectState] = useState({
@@ -57,6 +69,11 @@ export default function SystemPage() {
     error: '',
   });
   const projectStateRequestRef = useRef(0);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const handleMobileViewChange = useCallback((view) => {
+    setActiveView(view);
+    setMobileMenuOpen(false);
+  }, []);
 
   const api = useMemo(
     () => createApiClient({
@@ -67,6 +84,7 @@ export default function SystemPage() {
         systemSnapshotRef.current = null;
         setSystemSnapshot(null);
         setSurfaceState({ loading: false, partial: false, truthSource: 'unavailable' });
+        setCriticalResources(EMPTY_CRITICAL_RESOURCES);
         setToken('');
       },
     }),
@@ -113,11 +131,13 @@ export default function SystemPage() {
     setSystemSnapshot(null);
     systemSnapshotRef.current = null;
     setSurfaceState({ loading: false, partial: false, truthSource: 'unavailable' });
+    setCriticalResources(EMPTY_CRITICAL_RESOURCES);
     setSelectedSessionId('');
     setSelectedProjectId('');
     projectStateRequestRef.current += 1;
     setCanonicalProjectState({ projectId: '', data: null, loading: false, error: '' });
     setActiveView('home');
+    setMobileMenuOpen(false);
   }
 
   const loadCompatibilitySnapshot = useCallback(async () => {
@@ -135,7 +155,15 @@ export default function SystemPage() {
 
   const loadCriticalSurface = useCallback(async ({ quiet = false } = {}) => {
     if (!token) return;
-    if (!quiet) setSurfaceState((current) => ({ ...current, loading: true }));
+    if (!quiet) {
+      setSurfaceState((current) => ({ ...current, loading: true }));
+      setCriticalResources({
+        snapshot: 'loading',
+        sessions: 'loading',
+        projects: 'loading',
+        profile: 'loading',
+      });
+    }
     const results = await Promise.allSettled([
       api.get('/operator/snapshot'),
       api.get('/sessions?limit=24'),
@@ -149,6 +177,13 @@ export default function SystemPage() {
     const profileData = settledValue(profileResult);
     const nextSessions = Array.isArray(sessionData?.sessions) ? sessionData.sessions : null;
     const nextProjects = Array.isArray(projectData?.projects) ? projectData.projects : null;
+
+    setCriticalResources({
+      snapshot: resourceStatus(snapshotResult),
+      sessions: resourceStatus(sessionResult),
+      projects: resourceStatus(projectResult),
+      profile: resourceStatus(profileResult),
+    });
 
     if (nextSessions) {
       setSessions(nextSessions);
@@ -183,7 +218,7 @@ export default function SystemPage() {
     setSurfaceState({ loading: false, partial: criticalPartial, truthSource });
     setStatus((current) => ({
       ...current,
-      ready: results.some((result) => result.status === 'fulfilled') || compatibilityLoaded,
+      ready: snapshotResult.status === 'fulfilled' && sessionResult.status === 'fulfilled',
     }));
     return { snapshotAvailable: truthSource === 'snapshot', truthSource };
   }, [api, loadCompatibilitySnapshot, token]);
@@ -448,15 +483,35 @@ export default function SystemPage() {
     setSelectedSessionId('');
     localStorage.removeItem(SESSION_STORAGE_KEY);
     setActiveView('home');
+    setMobileMenuOpen(false);
   }
 
   const cockpitProjects = Array.isArray(projectCockpit?.projects) ? projectCockpit.projects : [];
-  const rawProject = projects.find((item) => item.id === selectedProjectId) || projects[0] || null;
-  const canonicalProject = cockpitProjects.find((item) => item.id === rawProject?.id)
-    || projectCockpit?.active_project
-    || null;
-  const activeProject = rawProject || canonicalProject
-    ? { ...(rawProject || {}), ...(canonicalProject || {}) }
+  const selectedProjectRecord = projects.find((item) => item.id === selectedProjectId) || null;
+  const selectedCockpitProject = cockpitProjects.find((item) => item.id === selectedProjectId) || null;
+  const selectedWorkContext = selectedProjectRecord || selectedCockpitProject
+    ? { ...(selectedProjectRecord || {}), ...(selectedCockpitProject || {}) }
+    : null;
+  const snapshotActiveProjectId = criticalResources.snapshot === 'ready'
+    ? String(systemSnapshot?.focus?.active_project_id || '').trim()
+    : '';
+  const cockpitActiveProjectId = String(
+    projectCockpit?.active_project?.id || projectCockpit?.active_project_id || ''
+  ).trim();
+  const canonicalActiveProjectId = snapshotActiveProjectId || cockpitActiveProjectId;
+  const canonicalProjectRecord = projects.find((item) => item.id === canonicalActiveProjectId) || null;
+  const canonicalCockpitProject = cockpitProjects.find((item) => item.id === canonicalActiveProjectId)
+    || (projectCockpit?.active_project?.id === canonicalActiveProjectId ? projectCockpit.active_project : null);
+  const canonicalActiveProject = canonicalActiveProjectId
+    ? {
+        ...(canonicalProjectRecord || {}),
+        ...(canonicalCockpitProject || {}),
+        id: canonicalActiveProjectId,
+        name: canonicalCockpitProject?.name
+          || canonicalProjectRecord?.name
+          || systemSnapshot?.focus?.active_project_name
+          || '',
+      }
     : null;
   const snapshotViewModel = useMemo(
     () => createOperatorSnapshotViewModel(systemSnapshot),
@@ -481,7 +536,10 @@ export default function SystemPage() {
         selectedSessionId={selectedSessionId}
         onSelectSession={setSelectedSessionId}
         onNewSession={startNewSession}
-        activeProject={activeProject}
+        workContextProject={selectedWorkContext}
+        canonicalActiveProject={canonicalActiveProject}
+        sessionsState={criticalResources.sessions}
+        projectsState={criticalResources.projects}
         ready={status.ready}
         onLogout={logout}
       />
@@ -515,14 +573,17 @@ export default function SystemPage() {
                     snapshot={systemSnapshot}
                     insight={effectiveInsightOverview}
                     operatorToday={effectiveOperatorToday}
-                    activeProject={activeProject}
+                    activeProject={canonicalActiveProject}
+                    snapshotState={criticalResources.snapshot}
+                    partial={surfaceState.partial}
                     onNavigate={setActiveView}
                   />
                   <ChatPanel
                     api={api}
                     selectedSessionId={selectedSessionId}
-                    selectedProjectId={activeProject?.id || selectedProjectId}
-                    selectedProjectName={activeProject?.name || ''}
+                    activeProjectId={canonicalActiveProjectId}
+                    activeProjectName={canonicalActiveProject?.name || ''}
+                    serviceReady={status.ready}
                     onSessionChange={setSelectedSessionId}
                     onStatus={setStatus}
                     onRefreshSurface={refreshSessionList}
@@ -530,17 +591,27 @@ export default function SystemPage() {
                 </div>
               ) : null}
               {activeView === 'projects' ? (
-                <Suspense fallback={<WorkspaceLoading label="Projeler hazırlanıyor" />}>
-                <ProjectWorkspace
-                  projects={projects}
-                  projectCockpit={projectCockpit}
-                  selectedProjectId={selectedProjectId}
-                  canonicalProjectState={canonicalProjectState}
-                  onSelectProject={setSelectedProjectId}
-                  onCreateProject={handleCreateProject}
-                  onCreateStateProposal={handleCreateProjectStateProposal}
-                />
-                </Suspense>
+                criticalResources.projects === 'loading' || criticalResources.projects === 'idle' ? (
+                  <WorkspaceLoading label="Projeler hazırlanıyor" />
+                ) : criticalResources.projects === 'error' && !projects.length ? (
+                  <WorkspaceUnavailable
+                    title="Proje listesi okunamadı"
+                    text="Çalışma bağlamı şu an doğrulanamıyor. Diğer alanları kullanmaya devam edebilirsin."
+                  />
+                ) : (
+                  <Suspense fallback={<WorkspaceLoading label="Projeler hazırlanıyor" />}>
+                    <ProjectWorkspace
+                      api={api}
+                      projects={projects}
+                      projectCockpit={projectCockpit}
+                      selectedProjectId={selectedProjectId}
+                      canonicalProjectState={canonicalProjectState}
+                      onSelectProject={setSelectedProjectId}
+                      onCreateProject={handleCreateProject}
+                      onCreateStateProposal={handleCreateProjectStateProposal}
+                    />
+                  </Suspense>
+                )
               ) : null}
               {activeView === 'memory' ? (
                 <Suspense fallback={<WorkspaceLoading label="Hafıza hazırlanıyor" />}>
@@ -573,7 +644,7 @@ export default function SystemPage() {
                   operatorStatus={effectiveOperatorStatus}
                   insight={effectiveInsightOverview}
                   freshness={snapshotViewModel?.freshness || null}
-                  surfaceState={surfaceState}
+                  surfaceState={{ ...surfaceState, resources: criticalResources }}
                   onRefresh={refreshSurface}
                 />
                 </Suspense>
@@ -583,7 +654,29 @@ export default function SystemPage() {
         </div>
       </section>
 
-      <MobileNavigation activeView={activeView} onViewChange={setActiveView} onLogout={logout} />
+      <MobileSessionDrawer
+        open={mobileMenuOpen}
+        onClose={closeMobileMenu}
+        sessions={sessions}
+        sessionsState={criticalResources.sessions}
+        projectsState={criticalResources.projects}
+        selectedSessionId={selectedSessionId}
+        onSelectSession={(sessionId) => {
+          setSelectedSessionId(sessionId);
+          setActiveView('home');
+        }}
+        onNewSession={startNewSession}
+        workContextProject={selectedWorkContext}
+        canonicalActiveProject={canonicalActiveProject}
+        ready={status.ready}
+        onLogout={logout}
+      />
+      <MobileNavigation
+        activeView={activeView}
+        onViewChange={handleMobileViewChange}
+        onMenuOpen={() => setMobileMenuOpen((current) => !current)}
+        menuOpen={mobileMenuOpen}
+      />
     </motion.main>
   );
 }
@@ -593,6 +686,15 @@ function WorkspaceLoading({ label }) {
     <div className="workspace-loading" role="status" aria-live="polite">
       <span aria-hidden="true" />
       {label}
+    </div>
+  );
+}
+
+function WorkspaceUnavailable({ title, text }) {
+  return (
+    <div className="workspace-loading is-unavailable" role="status">
+      <strong>{title}</strong>
+      <p>{text}</p>
     </div>
   );
 }
@@ -642,6 +744,10 @@ function LoginScreen({ auth, setAuth, onSubmit }) {
 
 function settledValue(result) {
   return result?.status === 'fulfilled' ? result.value : null;
+}
+
+function resourceStatus(result) {
+  return result?.status === 'fulfilled' ? 'ready' : 'error';
 }
 
 function restoreSelection(items, storageKey, setSelection, preferredId = '') {

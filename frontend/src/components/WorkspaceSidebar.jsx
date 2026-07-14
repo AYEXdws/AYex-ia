@@ -1,12 +1,15 @@
+import { useEffect, useRef } from 'react';
 import {
   Activity,
   Brain,
   FolderKanban,
   Home,
   LogOut,
+  Menu,
   MessageCircle,
   Plus,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import AyexBrand from './AyexBrand';
 
@@ -25,7 +28,10 @@ export default function WorkspaceSidebar({
   selectedSessionId,
   onSelectSession,
   onNewSession,
-  activeProject,
+  workContextProject,
+  canonicalActiveProject,
+  sessionsState,
+  projectsState,
   ready,
   onLogout,
 }) {
@@ -53,11 +59,14 @@ export default function WorkspaceSidebar({
         ))}
       </nav>
 
-      <section className="sidebar-project" aria-label="Aktif proje">
-        <span>Aktif proje</span>
+      <section className="sidebar-project" aria-label="Seçili çalışma bağlamı">
+        <span>Çalışma bağlamı</span>
         <button type="button" onClick={() => onViewChange('projects')}>
-          <strong>{activeProject?.name || 'Proje seçilmedi'}</strong>
-          <small>{projectStateLabel(activeProject)}</small>
+          <strong>{projectContextName(workContextProject, projectsState)}</strong>
+          <small>{projectContextState(workContextProject, projectsState)}</small>
+          <small className="sidebar-canonical-project">
+            Aktif proje: {canonicalActiveProject?.name || 'bilinmiyor'}
+          </small>
         </button>
       </section>
 
@@ -69,7 +78,11 @@ export default function WorkspaceSidebar({
           </button>
         </div>
         <div className="sidebar-session-list">
-          {recentSessions.length ? recentSessions.map((session) => (
+          {sessionsState === 'loading' || sessionsState === 'idle' ? (
+            <div className="sidebar-empty">Konuşmalar yükleniyor.</div>
+          ) : sessionsState === 'error' && !recentSessions.length ? (
+            <div className="sidebar-empty is-error">Son konuşmalar şu an okunamadı.</div>
+          ) : recentSessions.length ? recentSessions.map((session) => (
             <button
               key={session.id}
               type="button"
@@ -88,6 +101,9 @@ export default function WorkspaceSidebar({
           )) : (
             <div className="sidebar-empty">Henüz konuşma kaydı yok.</div>
           )}
+          {sessionsState === 'error' && recentSessions.length ? (
+            <div className="sidebar-empty is-error">Liste yenilenemedi; son bilinen kayıtlar gösteriliyor.</div>
+          ) : null}
         </div>
       </section>
 
@@ -104,7 +120,7 @@ export default function WorkspaceSidebar({
   );
 }
 
-export function MobileNavigation({ activeView, onViewChange, onLogout }) {
+export function MobileNavigation({ activeView, onViewChange, onMenuOpen, menuOpen }) {
   return (
     <nav className="mobile-nav" aria-label="Mobil çalışma alanları">
       {WORKSPACE_VIEWS.map(({ id, shortLabel, icon: Icon }) => (
@@ -122,15 +138,139 @@ export function MobileNavigation({ activeView, onViewChange, onLogout }) {
       ))}
       <button
         type="button"
-        className="mobile-nav-logout"
-        onClick={onLogout}
-        aria-label="Oturumu kapat"
-        title="Oturumu kapat"
+        className={menuOpen ? 'is-active' : ''}
+        onClick={onMenuOpen}
+        aria-label="Konuşma menüsünü aç"
+        aria-controls="mobile-session-drawer"
+        aria-expanded={menuOpen}
       >
-        <LogOut size={19} strokeWidth={1.8} aria-hidden="true" />
-        <span>Çıkış</span>
+        <Menu size={19} strokeWidth={1.8} aria-hidden="true" />
+        <span>Menü</span>
       </button>
     </nav>
+  );
+}
+
+export function MobileSessionDrawer({
+  open,
+  onClose,
+  sessions,
+  sessionsState,
+  projectsState,
+  selectedSessionId,
+  onSelectSession,
+  onNewSession,
+  workContextProject,
+  canonicalActiveProject,
+  ready,
+  onLogout,
+}) {
+  const closeRef = useRef(null);
+  const recentSessions = Array.isArray(sessions) ? sessions.slice(0, 12) : [];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousFocus = document.activeElement;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previousFocus?.focus?.();
+    };
+  }, [onClose, open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="mobile-drawer-layer">
+      <button
+        type="button"
+        className="mobile-drawer-backdrop"
+        onClick={onClose}
+        aria-label="Konuşma menüsünü kapat"
+      />
+      <aside
+        id="mobile-session-drawer"
+        className="mobile-session-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mobile-drawer-title"
+      >
+        <header className="mobile-drawer-header">
+          <div>
+            <span>AYEX-IA</span>
+            <h2 id="mobile-drawer-title">Konuşmalar</h2>
+          </div>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Menüyü kapat" title="Kapat">
+            <X size={19} aria-hidden="true" />
+          </button>
+        </header>
+
+        <section className="mobile-context-block" aria-label="Seçili çalışma bağlamı">
+          <span>Çalışma bağlamı</span>
+          <strong>{projectContextName(workContextProject, projectsState)}</strong>
+          <small>Aktif proje: {canonicalActiveProject?.name || 'bilinmiyor'}</small>
+        </section>
+
+        <button
+          type="button"
+          className="mobile-new-session"
+          onClick={() => {
+            onNewSession?.();
+            onClose?.();
+          }}
+        >
+          <Plus size={17} aria-hidden="true" />
+          Yeni konuşma
+        </button>
+
+        <section className="mobile-session-section" aria-label="Son konuşmalar">
+          <span>Son konuşmalar</span>
+          <div className="mobile-session-list">
+            {sessionsState === 'loading' || sessionsState === 'idle' ? (
+              <div className="mobile-session-state">Konuşmalar yükleniyor.</div>
+            ) : sessionsState === 'error' && !recentSessions.length ? (
+              <div className="mobile-session-state is-error">Son konuşmalar şu an okunamadı.</div>
+            ) : recentSessions.length ? recentSessions.map((session) => (
+              <button
+                key={session.id}
+                type="button"
+                className={session.id === selectedSessionId ? 'is-active' : ''}
+                onClick={() => {
+                  onSelectSession?.(session.id);
+                  onClose?.();
+                }}
+              >
+                <MessageCircle size={16} strokeWidth={1.7} aria-hidden="true" />
+                <span>
+                  <strong>{sessionTitle(session)}</strong>
+                  <small>{formatSessionDate(session.updated_at || session.created_at)}</small>
+                </span>
+              </button>
+            )) : (
+              <div className="mobile-session-state">Henüz konuşma kaydı yok.</div>
+            )}
+            {sessionsState === 'error' && recentSessions.length ? (
+              <div className="mobile-session-state is-error">Son bilinen kayıtlar gösteriliyor.</div>
+            ) : null}
+          </div>
+        </section>
+
+        <footer className="mobile-drawer-footer">
+          <div className="service-line">
+            <i className={ready ? 'is-ready' : ''} />
+            <span>{ready ? 'Servis bağlantısı hazır' : 'Bağlantı bekleniyor'}</span>
+          </div>
+          <button type="button" className="mobile-nav-logout" onClick={onLogout}>
+            <LogOut size={17} aria-hidden="true" />
+            Oturumu kapat
+          </button>
+        </footer>
+      </aside>
+    </div>
   );
 }
 
@@ -148,8 +288,22 @@ function formatSessionDate(value) {
   return new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'short' }).format(date);
 }
 
+function projectContextName(project, state) {
+  if (state === 'loading' || state === 'idle') return 'Projeler yükleniyor';
+  if (state === 'error' && !project) return 'Çalışma bağlamı bilinmiyor';
+  return project?.name || 'Çalışma bağlamı seçilmedi';
+}
+
+function projectContextState(project, state) {
+  if (state === 'loading' || state === 'idle') return 'Seçim henüz doğrulanmadı';
+  if (state === 'error') return project
+    ? 'Liste yenilenemedi; son seçim gösteriliyor'
+    : 'Proje listesi şu an okunamadı';
+  return projectStateLabel(project);
+}
+
 function projectStateLabel(project) {
-  if (!project) return 'Bir proje seç';
+  if (!project) return 'Bir çalışma bağlamı seç';
   if (project.freshness === 'stale' || project.freshness === 'unknown') {
     return 'Proje durumu gözden geçirilmeli';
   }

@@ -38,7 +38,7 @@ test('daily signal contract remains bounded and routes pending work safely', () 
   const signals = buildDailySignals({
     snapshot: {
       focus: { today_focus: 'AYEX-IA', top_risk: 'repo hygiene', next_step: 'Project state güncelle' },
-      pending: { memory: 2, approvals: 1, patch_proposals: 0 },
+      pending: { memory: 2, approvals: 1, patch_proposals: 0, low_risk_action_proposals: 3 },
     },
   });
 
@@ -46,7 +46,7 @@ test('daily signal contract remains bounded and routes pending work safely', () 
   assert.equal(signals[1].value, 'repo düzeni');
   assert.equal(signals[2].view, 'projects');
   assert.equal(signals[3].view, 'actions');
-  assert.equal(signals[3].value, '2 hafıza, 1 onay, 0 yama teklifi');
+  assert.equal(signals[3].value, '2 hafıza, 1 onay, 0 yama, 3 aksiyon teklifi');
 });
 
 test('daily signals keep internal phase language out of the product surface', () => {
@@ -63,6 +63,15 @@ test('daily signals keep internal phase language out of the product surface', ()
   assert.equal(signals[2].value, 'belgele Hafıza Uygunluğu v0.2 kontrol noktası');
 });
 
+test('daily signals distinguish unavailable truth from a verified zero state', () => {
+  const signals = buildDailySignals({ snapshot: null, snapshotState: 'error' });
+
+  assert.equal(signals[0].value, 'Bugünkü odak bilinmiyor.');
+  assert.equal(signals[1].value, 'Risk durumu bilinmiyor.');
+  assert.equal(signals[2].value, 'Sıradaki hamle bilinmiyor.');
+  assert.equal(signals[3].value, 'Bekleyen karar sayısı bilinmiyor.');
+});
+
 test('non-home workspaces are lazy loaded behind suspense fallbacks', () => {
   assert.match(systemPageSource, /const ProjectWorkspace = lazy/);
   assert.match(systemPageSource, /import\('\.\.\/components\/WorkspaceViews\.jsx'\)/);
@@ -75,9 +84,11 @@ test('lazy workspace chunk keeps every rendered status icon imported', () => {
   assert.match(workspaceViewsSource, /\bTarget,/);
 });
 
-test('product shell has a fail-soft boundary and mobile logout', () => {
+test('product shell has a fail-soft boundary and controlled mobile conversation menu', () => {
   assert.match(appSource, /<ProductErrorBoundary>/);
-  assert.match(sidebarSource, /aria-label="Oturumu kapat"/);
+  assert.match(sidebarSource, /aria-controls="mobile-session-drawer"/);
+  assert.match(sidebarSource, /aria-modal="true"/);
+  assert.match(sidebarSource, /Yeni konuşma/);
   assert.match(sidebarSource, /className="mobile-nav-logout"/);
 });
 

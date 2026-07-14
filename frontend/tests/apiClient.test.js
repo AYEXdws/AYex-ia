@@ -77,6 +77,77 @@ test('stream cancellation aborts the active reader', async (t) => {
   assert.equal(readerCancelled, true);
 });
 
+test('request applies a default deadline and returns a clear timeout error', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  globalThis.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+  });
+
+  const api = createApiClient({ deadlineMs: 5 });
+  await assert.rejects(
+    api.get('/slow'),
+    (error) => error instanceof ApiError
+      && error.code === 'timeout'
+      && error.details?.deadline_ms === 5
+      && error.message === 'İstek zaman aşımına uğradı. Lütfen yeniden dene.',
+  );
+});
+
+test('request merges caller cancellation without misreporting it as a timeout', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  let fetchSignal;
+  globalThis.fetch = async (_url, options) => {
+    fetchSignal = options.signal;
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  };
+
+  const caller = new AbortController();
+  const api = createApiClient({ deadlineMs: 1_000 });
+  const pending = api.get('/cancelled', { signal: caller.signal });
+  caller.abort(new DOMException('Kullanıcı iptal etti.', 'AbortError'));
+
+  await assert.rejects(pending, (error) => error?.name === 'AbortError');
+  assert.notEqual(fetchSignal, caller.signal);
+  assert.equal(fetchSignal.aborted, true);
+});
+
+test('stream deadline cancels the reader and uses the timeout error contract', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  let readerCancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('{"type":"status"}\n'));
+    },
+    cancel() {
+      readerCancelled = true;
+    },
+  }), {
+    status: 200,
+    headers: { 'content-type': 'application/x-ndjson' },
+  });
+
+  const api = createApiClient({ streamDeadlineMs: 5 });
+  await assert.rejects(
+    api.stream('/chat/stream'),
+    (error) => error instanceof ApiError && error.code === 'timeout',
+  );
+  assert.equal(readerCancelled, true);
+});
+
 function streamResponse(chunks) {
   return new Response(new ReadableStream({
     start(controller) {

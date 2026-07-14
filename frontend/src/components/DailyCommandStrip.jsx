@@ -1,7 +1,22 @@
 import { AlertTriangle, ArrowRight, Clock3, Target } from 'lucide-react';
 
-export default function DailyCommandStrip({ snapshot, insight, operatorToday, activeProject, onNavigate }) {
-  const signals = buildDailySignals({ snapshot, insight, operatorToday, activeProject });
+export default function DailyCommandStrip({
+  snapshot,
+  insight,
+  operatorToday,
+  activeProject,
+  snapshotState,
+  partial,
+  onNavigate,
+}) {
+  const signals = buildDailySignals({
+    snapshot,
+    insight,
+    operatorToday,
+    activeProject,
+    snapshotState,
+  });
+  const notice = dailyStateNotice(snapshotState, partial);
   const icons = {
     focus: Target,
     risk: AlertTriangle,
@@ -10,52 +25,66 @@ export default function DailyCommandStrip({ snapshot, insight, operatorToday, ac
   };
 
   return (
-    <section className="command-strip" aria-label="Günlük operator özeti">
-      {signals.map(({ id, label, value, tone, view }) => {
-        const Icon = icons[id];
-        return (
-          <button
-            key={id}
-            type="button"
-            className={`command-signal ${tone ? `is-${tone}` : ''}`}
-            onClick={() => onNavigate?.(view)}
-            title={value}
-            aria-label={`${label}: ${value}`}
-          >
-            <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-            <span>
-              <small>{label}</small>
-              <strong>{value}</strong>
-            </span>
-          </button>
-        );
-      })}
+    <section className="daily-command-area" aria-label="Günlük operatör özeti">
+      {notice ? <div className="command-state-notice" role="status">{notice}</div> : null}
+      <div className="command-strip">
+        {signals.map(({ id, label, value, tone, view }) => {
+          const Icon = icons[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`command-signal ${tone ? `is-${tone}` : ''}`}
+              onClick={() => onNavigate?.(view)}
+              title={value}
+              aria-label={`${label}: ${value}`}
+            >
+              <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                <small>{label}</small>
+                <strong>{value}</strong>
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 }
 
-export function buildDailySignals({ snapshot, insight, operatorToday, activeProject }) {
+export function buildDailySignals({ snapshot, insight, operatorToday, activeProject, snapshotState }) {
+  const sourceState = snapshotState || (snapshot ? 'ready' : 'idle');
+  const sourceLoading = sourceState === 'idle' || sourceState === 'loading';
+  const sourceUnavailable = !snapshot && sourceState !== 'ready';
   const focus = firstText(operatorToday?.focus_items)
     || snapshot?.focus?.today_focus
     || insight?.primary_focus
     || activeProject?.current_focus
     || activeProject?.name
-    || 'Bugünkü odak henüz belirlenmedi.';
+    || (sourceLoading ? 'Bugünkü odak yükleniyor.' : sourceUnavailable
+      ? 'Bugünkü odak bilinmiyor.'
+      : 'Bugünkü odak henüz belirlenmedi.');
   const risk = snapshot?.focus?.top_risk
     || insight?.top_risk
     || firstText(operatorToday?.blockers)
-    || 'Kritik risk sinyali yok.';
+    || (sourceLoading ? 'Risk durumu yükleniyor.' : sourceUnavailable
+      ? 'Risk durumu bilinmiyor.'
+      : 'Kritik risk bildirilmedi.');
   const next = snapshot?.focus?.next_step
     || insight?.next_best_step
     || firstText(operatorToday?.recommended_sequence)
     || firstText(activeProject?.next_actions)
-    || 'Sıradaki hamle henüz belirlenmedi.';
-  const pending = snapshot?.pending || {};
-  const memory = numberValue(pending.memory);
-  const approvals = numberValue(pending.approvals);
-  const patches = numberValue(pending.patch_proposals);
-  const pendingCount = memory + approvals + patches;
-  const pendingView = approvals || patches ? 'actions' : memory ? 'memory' : 'system';
+    || (sourceLoading ? 'Sıradaki hamle yükleniyor.' : sourceUnavailable
+      ? 'Sıradaki hamle bilinmiyor.'
+      : 'Sıradaki hamle henüz belirlenmedi.');
+  const pending = snapshot?.pending;
+  const pendingAvailable = hasPendingCounts(pending);
+  const memory = pendingAvailable ? numberValue(pending.memory) : 0;
+  const approvals = pendingAvailable ? numberValue(pending.approvals) : 0;
+  const patches = pendingAvailable ? numberValue(pending.patch_proposals) : 0;
+  const lowRiskActions = pendingAvailable ? numberValue(pending.low_risk_action_proposals) : 0;
+  const pendingCount = memory + approvals + patches + lowRiskActions;
+  const pendingView = approvals || patches || lowRiskActions ? 'actions' : memory ? 'memory' : 'system';
 
   return [
     {
@@ -80,12 +109,25 @@ export function buildDailySignals({ snapshot, insight, operatorToday, activeProj
     {
       id: 'pending',
       label: 'Bekleyen karar',
-      value: pendingCount
-        ? `${memory} hafıza, ${approvals} onay, ${patches} yama teklifi`
+      value: !pendingAvailable
+        ? sourceLoading ? 'Bekleyen kararlar yükleniyor.' : 'Bekleyen karar sayısı bilinmiyor.'
+        : pendingCount
+        ? `${memory} hafıza, ${approvals} onay, ${patches} yama, ${lowRiskActions} aksiyon teklifi`
         : 'Bekleyen kritik karar yok.',
+      tone: pendingAvailable ? '' : 'unknown',
       view: pendingView,
     },
   ];
+}
+
+function dailyStateNotice(snapshotState, partial) {
+  if (snapshotState === 'idle' || snapshotState === 'loading') {
+    return 'Günlük özet yükleniyor; doğrulanmayan alanlar sonuç gibi gösterilmiyor.';
+  }
+  if (snapshotState === 'error' || partial) {
+    return 'Günlük özet kısmi; doğrulanamayan alanlar bilinmiyor olarak gösteriliyor.';
+  }
+  return '';
 }
 
 function firstText(value) {
@@ -95,6 +137,14 @@ function firstText(value) {
 function numberValue(value) {
   const number = Number(value ?? 0);
   return Number.isFinite(number) ? number : 0;
+}
+
+function hasPendingCounts(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return ['memory', 'approvals', 'patch_proposals', 'low_risk_action_proposals'].every((key) => {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) return false;
+    return Number.isFinite(Number(value[key]));
+  });
 }
 
 function inferWorkspaceView(value, fallback) {
