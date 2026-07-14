@@ -1,55 +1,67 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowUp, MessageSquareText, Sparkles } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import TypingDots from './TypingDots';
 import { sendChatMessage } from '../lib/chatTransport';
 
 const INITIAL_MESSAGE = {
   role: 'assistant',
-  text: 'AYEX-IA hazır. Bugünkü ağırlığı, riski ve en doğru hamleyi birlikte netleştirebiliriz.',
-  meta: 'kontrol masası hazır',
-  messageId: '',
+  text: 'Buradayım. Bugünkü odağını, bir projeyi veya çözmemiz gereken tek sorunu yaz.',
+  meta: 'AYEX-IA hazır',
+  messageId: 'welcome',
   sessionId: '',
   feedback: null,
-  responseMode: ''
+  responseMode: '',
 };
+
+const PROMPTS = [
+  'Şu an nerede duruyoruz?',
+  'Bugünkü ana odağım ne?',
+  'Önce hangi riski çözmeliyim?',
+  'Sıradaki en doğru hamle ne?',
+];
 
 export default function ChatPanel({
   api,
   selectedSessionId,
   selectedProjectId,
   selectedProjectName,
-  activeProject,
-  operatorToday,
-  insightOverview,
-  projectCockpit,
   onSessionChange,
   onStatus,
   onRefreshSurface,
-  onInsight
 }) {
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [chatStage, setChatStage] = useState('');
   const [loadingSession, setLoadingSession] = useState(false);
-  const bottomRef = useRef(null);
+  const scrollRef = useRef(null);
+  const textareaRef = useRef(null);
   const sessionLoadIdRef = useRef(0);
   const requestControllerRef = useRef(null);
+  const stickToBottomRef = useRef(true);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typing]);
+  const canSend = useMemo(() => text.trim().length > 0 && !typing, [text, typing]);
+
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    if (!panel || !stickToBottomRef.current) return;
+    panel.scrollTop = panel.scrollHeight;
+  }, [messages, typing, chatStage]);
 
   useEffect(() => {
     async function loadSession() {
       const loadId = sessionLoadIdRef.current + 1;
       sessionLoadIdRef.current = loadId;
+      requestControllerRef.current?.abort();
+      stickToBottomRef.current = true;
       if (!selectedSessionId) {
         setMessages([INITIAL_MESSAGE]);
-        onInsight?.(null);
+        setLoadingSession(false);
         return;
       }
+
       setLoadingSession(true);
       try {
         const safeSessionId = encodeURIComponent(String(selectedSessionId).trim());
@@ -63,65 +75,70 @@ export default function ChatPanel({
               text: cleanVisibleMessageText(message.text),
               meta: buildMeta(message.metrics, message.source, message.latency_ms),
               responseMode: message.metrics?.response_mode || '',
-              feedback: message.metrics?.decision_feedback || null
+              feedback: message.metrics?.decision_feedback || null,
+              timestamp: message.ts || message.created_at || '',
+              historical: true,
             }))
           : [];
         setMessages(mapped.length ? mapped : [INITIAL_MESSAGE]);
-        const latestAssistant = [...(data?.messages || [])].reverse().find((message) => message.role === 'assistant');
-        onInsight?.(latestAssistant?.metrics?.explainability || null);
+        const latestAssistant = [...(Array.isArray(data?.messages) ? data.messages : [])]
+          .reverse()
+          .find((message) => message?.role === 'assistant');
+        if (latestAssistant) onStatus?.(statusFromMessage(latestAssistant));
       } catch {
         if (sessionLoadIdRef.current !== loadId) return;
-        setMessages([
-          {
-            role: 'assistant',
-            text: 'Oturum şu an yüklenemedi. Bağlantı düzeldiğinde yeniden deneyebilirsin.',
-            meta: 'oturum bekliyor'
-          }
-        ]);
+        setMessages([{
+          ...INITIAL_MESSAGE,
+          messageId: 'session-error',
+          text: 'Bu konuşma şu an yüklenemedi. Diğer sistem alanları çalışmaya devam ediyor.',
+          meta: 'Bağlantı bekleniyor',
+        }]);
       } finally {
-        if (sessionLoadIdRef.current === loadId) {
-          setLoadingSession(false);
-        }
+        if (sessionLoadIdRef.current === loadId) setLoadingSession(false);
       }
     }
 
     loadSession();
-  }, [api, selectedSessionId, onInsight]);
+  }, [api, onStatus, selectedSessionId]);
 
   useEffect(() => () => requestControllerRef.current?.abort(), []);
 
-  const canSend = useMemo(() => text.trim().length > 0 && !typing, [text, typing]);
-  const promptPresets = [
-    'şu an nerede duruyoruz',
-    'bugünkü ana odağım ne',
-    'önce hangi risk',
-    'sıradaki en doğru hamle ne',
-  ];
-
-  function applyPreset(value) {
-    setText(value);
+  function resizeComposer() {
+    const field = textareaRef.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, 132)}px`;
   }
 
-  async function sendMessage(e) {
-    e.preventDefault();
+  function selectPrompt(prompt) {
+    setText(prompt);
+    window.requestAnimationFrame(() => {
+      resizeComposer();
+      textareaRef.current?.focus();
+    });
+  }
+
+  async function sendMessage(event) {
+    event?.preventDefault();
     if (!canSend) return;
 
     const payloadText = text.trim();
+    stickToBottomRef.current = true;
     setText('');
-    setMessages((prev) => [
-      ...prev,
-      {
-        role: 'user',
-        text: payloadText,
-        meta: 'you',
-        messageId: '',
-        sessionId: selectedSessionId || '',
-        feedback: null,
-        responseMode: ''
-      }
-    ]);
+    window.requestAnimationFrame(resizeComposer);
+    setMessages((current) => [...current, {
+      role: 'user',
+      text: payloadText,
+      meta: '',
+      messageId: `user-${Date.now()}`,
+      sessionId: selectedSessionId || '',
+      feedback: null,
+      responseMode: '',
+      timestamp: new Date().toISOString(),
+      historical: false,
+    }]);
     setTyping(true);
-    setChatStage('Yanıt hazırlanıyor');
+    setChatStage('Bağlam hazırlanıyor');
     const started = performance.now();
     const streamMessageId = `stream-${Date.now()}`;
     const controller = new AbortController();
@@ -134,61 +151,60 @@ export default function ChatPanel({
         payload: {
           text: payloadText,
           session_id: selectedSessionId || undefined,
-          project_id: selectedProjectId || undefined
+          project_id: selectedProjectId || undefined,
         },
-        onStatus: (event) => setChatStage(streamStageLabel(event)),
+        onStatus: (streamEvent) => setChatStage(streamStageLabel(streamEvent)),
         onDelta: (streamedText) => {
           upsertStreamingMessage(setMessages, streamMessageId, {
             role: 'assistant',
             text: cleanVisibleMessageText(streamedText),
-            meta: 'yanıt geliyor',
+            meta: 'Yanıt geliyor',
             messageId: streamMessageId,
             sessionId: selectedSessionId || '',
             feedback: null,
-            responseMode: ''
+            responseMode: '',
+            timestamp: '',
+            historical: false,
           });
-        }
+        },
       });
       const latency = Math.max(1, Math.round(performance.now() - started));
       if (typeof data?.session_id === 'string' && data.session_id.trim()) {
         onSessionChange?.(data.session_id.trim());
       }
-
       const metrics = data?.metrics || {};
-      const model = metrics.used_model || '-';
-      const source = metrics.source || '-';
-      const mode = metrics.response_style || '-';
-      const explainability = metrics.explainability || null;
-
-      onStatus({
-        model,
+      onStatus?.({
+        model: metrics.used_model || '-',
         latency: metrics.latency_ms || latency,
-        mode,
-        source,
-        ready: true
+        mode: metrics.response_style || '-',
+        source: metrics.source || '-',
+        ready: true,
       });
-      onInsight?.(explainability);
-      onRefreshSurface?.();
-
       upsertStreamingMessage(setMessages, streamMessageId, {
         messageId: String(metrics.message_id || streamMessageId),
-        sessionId: data.session_id || selectedSessionId || '',
+        sessionId: data?.session_id || selectedSessionId || '',
         role: 'assistant',
-        text: cleanVisibleMessageText(data.reply || 'Yanıt tamamlandı.'),
-        meta: buildMeta(metrics, source, metrics.latency_ms || latency),
+        text: cleanVisibleMessageText(data?.reply || 'Yanıt tamamlandı.'),
+        meta: buildMeta(metrics, metrics.source, metrics.latency_ms || latency),
         responseMode: metrics.response_mode || '',
-        feedback: null
+        feedback: null,
+        timestamp: new Date().toISOString(),
+        historical: false,
       });
-    } catch {
-      onStatus((prev) => ({ ...prev, ready: true, latency: '-' }));
+      onRefreshSurface?.();
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      onStatus?.((current) => ({ ...current, ready: true, latency: '-' }));
       upsertStreamingMessage(setMessages, streamMessageId, {
-          role: 'assistant',
-          text: 'Yanıt şu an tamamlanamadı. Biraz sonra yeniden deneyebilirsin.',
-          meta: 'bağlantı bekliyor',
-          messageId: streamMessageId,
-          sessionId: selectedSessionId || '',
-          feedback: null,
-          responseMode: ''
+        role: 'assistant',
+        text: 'Yanıt tamamlanamadı. Mesajın kaybolmadı; bağlantı düzeldiğinde yeniden deneyebilirsin.',
+        meta: 'Bağlantı kesildi',
+        messageId: streamMessageId,
+        sessionId: selectedSessionId || '',
+        feedback: null,
+        responseMode: '',
+        timestamp: new Date().toISOString(),
+        historical: false,
       });
     } finally {
       requestControllerRef.current = null;
@@ -197,93 +213,86 @@ export default function ChatPanel({
     }
   }
 
+  function handleKeyDown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
   return (
-    <div className="glass-card command-desk relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-[var(--line)] px-4 py-4 md:px-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="section-kicker">Karar Masası</div>
-            <h2 className="panel-title mt-1 text-2xl text-[var(--text)]">Bugünün Netliği</h2>
-            <p className="mt-1 truncate text-xs leading-5 text-[var(--accent-strong)]">
-              Aktif proje: {selectedProjectName || 'seçilmedi'}
-            </p>
-          </div>
-          <div className="control-badge">
-            AYEX-IA
+    <section className="chat-surface" aria-label="AYEX-IA konuşma alanı">
+      <header className="chat-header">
+        <div className="chat-heading">
+          <span className="chat-symbol"><MessageSquareText size={18} strokeWidth={1.7} aria-hidden="true" /></span>
+          <div>
+            <h1>{selectedSessionId ? 'Konuşma' : 'Yeni konuşma'}</h1>
+            <p>{selectedProjectName ? `${selectedProjectName} projesine bağlı` : 'Genel operator alanı'}</p>
           </div>
         </div>
+        <span className="chat-presence"><i /> AYEX-IA hazır</span>
+      </header>
 
-        <DailyBriefingStrip
-          activeProject={activeProject}
-          operatorToday={operatorToday}
-          insightOverview={insightOverview}
-          projectCockpit={projectCockpit}
-        />
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {promptPresets.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => applyPreset(preset)}
-              className="prompt-chip max-w-full truncate px-3 py-1.5 text-[11px]"
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
+      <div className="prompt-row" aria-label="Hızlı sorular">
+        <Sparkles size={15} strokeWidth={1.7} aria-hidden="true" />
+        {PROMPTS.map((prompt) => (
+          <button type="button" key={prompt} onClick={() => selectPrompt(prompt)}>{prompt}</button>
+        ))}
       </div>
 
-      <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 md:px-5">
-        {loadingSession ? (
-          <div className="rounded-lg border border-[var(--line)] bg-black/10 px-4 py-3 text-sm text-[var(--muted)]">
-            Oturum yukleniyor...
-          </div>
-        ) : null}
-        {messages.map((m, i) => (
-          <MessageBubble
-            key={m.messageId || `${m.role}-${i}`}
-            role={m.role}
-            text={m.text}
-            meta={m.meta}
-            messageId={m.messageId}
-            sessionId={m.sessionId}
-            feedback={m.feedback}
-            responseMode={m.responseMode}
-          />
-        ))}
-        <AnimatePresence>{typing ? <TypingDots key="typing" /> : null}</AnimatePresence>
-        {typing && chatStage ? (
-          <div className="px-1 text-[11px] text-[var(--muted)]" role="status">{chatStage}</div>
-        ) : null}
-        <div ref={bottomRef} />
+      <div
+        ref={scrollRef}
+        className="chat-scroll"
+        aria-live="polite"
+        onScroll={(event) => {
+          const panel = event.currentTarget;
+          const distanceFromBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight;
+          stickToBottomRef.current = distanceFromBottom <= 72;
+        }}
+      >
+        {loadingSession ? <div className="session-loading"><span /> Konuşma yükleniyor</div> : null}
+        <div className="message-stack">
+          {messages.map((message, index) => (
+            <MessageBubble
+              key={message.messageId || `${message.role}-${index}`}
+              role={message.role}
+              text={message.text}
+              meta={message.meta}
+              timestamp={message.timestamp}
+              historical={message.historical}
+            />
+          ))}
+          <AnimatePresence>{typing ? <TypingDots key="typing" /> : null}</AnimatePresence>
+          {typing && chatStage ? <div className="chat-stage" role="status">{chatStage}</div> : null}
+        </div>
       </div>
 
       <motion.form
+        className="chat-composer"
         onSubmit={sendMessage}
-        className="shrink-0 border-t border-[var(--line)] bg-[rgba(8,10,12,0.72)] px-4 py-3 md:px-5"
-        initial={{ y: 8, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ delay: 0.2 }}
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
       >
-        <div className="flex flex-col gap-3 md:flex-row md:items-end">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={2}
-            placeholder="Ne netleşsin? AYEX-IA bunu odak, risk ve hamle olarak toparlar."
-            className="soft-input min-h-[64px] max-h-[136px] flex-1 resize-none px-4 py-3 text-sm leading-6"
-          />
-          <button
-            type="submit"
-            disabled={!canSend}
-            className="soft-button h-12 rounded-lg px-6 text-xs font-semibold tracking-[0.16em] md:min-w-[140px]"
-          >
-            NETLEŞTİR
+        <textarea
+          ref={textareaRef}
+          value={text}
+          rows={1}
+          onChange={(event) => {
+            setText(event.target.value);
+            resizeComposer();
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder="AYEX-IA’ya yaz..."
+          aria-label="Mesaj"
+        />
+        <div className="composer-foot">
+          <span>Enter gönderir · Shift + Enter yeni satır</span>
+          <button type="submit" disabled={!canSend} title="Gönder" aria-label="Gönder">
+            <ArrowUp size={19} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
       </motion.form>
-    </div>
+    </section>
   );
 }
 
@@ -303,57 +312,26 @@ function streamStageLabel(event) {
   return 'Yanıt hazırlanıyor';
 }
 
-function DailyBriefingStrip({ activeProject, operatorToday, insightOverview, projectCockpit }) {
-  const focus =
-    firstText(operatorToday?.focus_items) ||
-    insightOverview?.today_focus ||
-    insightOverview?.primary_focus ||
-    activeProject?.current_focus ||
-    activeProject?.name ||
-    'Bugünkü odak henüz net değil.';
-  const risk =
-    insightOverview?.top_risk ||
-    firstText(operatorToday?.blockers) ||
-    firstText(activeProject?.blocked_by) ||
-    'Kritik risk sinyali henüz yok.';
-  const next =
-    firstText(operatorToday?.recommended_sequence) ||
-    insightOverview?.next_best_step ||
-    projectCockpit?.recommended_next_step ||
-    firstText(activeProject?.next_actions) ||
-    'Tek sonraki hamle henüz seçilmedi.';
-
-  return (
-    <div className="daily-briefing mt-4">
-      <BriefingCell label="Bugün" value={focus} tone="focus" />
-      <BriefingCell label="Risk" value={risk} tone="risk" />
-      <BriefingCell label="Tek Hamle" value={next} tone="next" />
-    </div>
-  );
-}
-
-function BriefingCell({ label, value, tone }) {
-  return (
-    <div className={`briefing-cell briefing-cell-${tone}`}>
-      <span>{label}</span>
-      <strong>{cleanOperatorPhrase(value)}</strong>
-    </div>
-  );
-}
-
-function firstText(value) {
-  return Array.isArray(value) && value.length ? String(value[0] || '').trim() : '';
-}
-
 function buildMeta(metrics, source, latency) {
   const safeMetrics = metrics || {};
   const labelSource = safeMetrics.source || source || '-';
-  const labelLatency = safeMetrics.latency_ms || latency;
-  if (labelSource === 'local_fast') return 'hızlı yanıt';
-  if (labelSource === 'cockpit_status') return 'operator özeti';
-  if (labelSource === 'self_observation') return 'self-observation özeti';
-  if (labelLatency && Number(labelLatency) > 2500) return 'derin yanıt';
-  return 'yanıt hazır';
+  const labelLatency = Number(safeMetrics.latency_ms || latency || 0);
+  if (labelSource === 'local_fast') return 'Hızlı yanıt';
+  if (labelSource === 'cockpit_status') return 'Operator durumu';
+  if (labelSource === 'self_observation') return 'Repo gözlemi';
+  if (labelLatency > 2500) return 'Derin yanıt';
+  return 'AYEX-IA';
+}
+
+function statusFromMessage(message) {
+  const metrics = message?.metrics || {};
+  return {
+    model: metrics.used_model || metrics.model || '-',
+    latency: metrics.latency_ms ?? message?.latency_ms ?? '-',
+    mode: metrics.response_style || metrics.response_mode || '-',
+    source: metrics.source || message?.source || '-',
+    ready: true,
+  };
 }
 
 function cleanVisibleMessageText(value) {
@@ -370,34 +348,5 @@ function cleanVisibleMessageText(value) {
     .filter((line) => !noisyLineMarkers.some((marker) => line.trim().startsWith(marker)))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function cleanOperatorPhrase(value) {
-  return String(value || '')
-    .replace(/patch proposals/gi, 'kod teklifleri')
-    .replace(/patch proposal/gi, 'kod teklifi')
-    .replace(/memory candidates/gi, 'hafıza adayları')
-    .replace(/memory candidate/gi, 'hafıza adayı')
-    .replace(/approval records/gi, 'onay kayıtları')
-    .replace(/approvals/gi, 'onaylar')
-    .replace(/approval/gi, 'onay')
-    .replace(/action safety/gi, 'aksiyon güvenliği')
-    .replace(/read-only/gi, 'sadece izleme')
-    .replace(/read only/gi, 'sadece izleme')
-    .replace(/apply\/restore/gi, 'yan etkili çalışma')
-    .replace(/approve\/reject/gi, 'review kararı')
-    .replace(/approve\/apply/gi, 'kalıcı yazım')
-    .replace(/\bexecution\b/gi, 'çalışma')
-    .replace(/\bapply\b/gi, 'çalıştırma')
-    .replace(/\brestore\b/gi, 'geri dönüş')
-    .replace(/\bapprove\b/gi, 'onay')
-    .replace(/\breject\b/gi, 'ret')
-    .replace(/\bproposal\b/gi, 'teklif')
-    .replace(/\bcandidate\b/gi, 'aday')
-    .replace(/\bozetlerini\b/gi, 'özetlerini')
-    .replace(/\bakisini\b/gi, 'akışını')
-    .replace(/\bbirak\b/gi, 'bırak')
-    .replace(/\s{2,}/g, ' ')
     .trim();
 }

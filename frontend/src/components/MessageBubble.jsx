@@ -1,34 +1,43 @@
 import { motion } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 
-export default function MessageBubble({
-  role,
-  text,
-  meta,
-}) {
+export default function MessageBubble({ role, text, meta, timestamp, historical = false }) {
   const isUser = role === 'user';
+  const visibleMeta = !isUser ? buildVisibleMeta({ meta, timestamp, historical }) : '';
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
+    <motion.article
+      initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28 }}
-      className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+      transition={{ duration: 0.2 }}
+      className={`message-row ${isUser ? 'is-user' : 'is-assistant'}`}
     >
-      <div
-        className={[
-          'min-w-0 max-w-[92%] overflow-hidden rounded-lg border px-4 py-3 text-sm leading-relaxed md:text-[15px]',
-          isUser
-            ? 'border-[rgba(183,43,52,0.26)] bg-[rgba(183,43,52,0.08)] text-[var(--text)] shadow-[inset_-4px_0_0_rgba(183,43,52,0.38)]'
-            : 'border-[var(--line)] bg-[rgba(79,167,162,0.028)] text-[var(--text)] shadow-[inset_4px_0_0_rgba(79,167,162,0.24)]'
-        ].join(' ')}
-      >
-        <div className="message-content whitespace-pre-wrap">
-          <ReactMarkdown>{text}</ReactMarkdown>
-        </div>
-        {meta ? (
-          <div className="mt-2 text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">{meta}</div>
-        ) : null}
+      {!isUser ? <div className="message-avatar" aria-hidden="true">A</div> : null}
+      <div className="message-body">
+        <div className="message-content"><ReactMarkdown>{String(text || '')}</ReactMarkdown></div>
+        {visibleMeta ? <div className="message-meta">{visibleMeta}</div> : null}
       </div>
-    </motion.div>
+    </motion.article>
   );
+}
+
+function buildVisibleMeta({ meta, timestamp, historical }) {
+  const parts = [];
+  const formattedTimestamp = formatTimestamp(timestamp);
+  if (historical && formattedTimestamp) parts.push(`Geçmiş yanıt · ${formattedTimestamp}`);
+  else if (formattedTimestamp) parts.push(formattedTimestamp);
+  if (meta) parts.push(meta);
+  return parts.join(' · ');
+}
+
+function formatTimestamp(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('tr-TR', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
 }

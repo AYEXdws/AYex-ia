@@ -5,7 +5,6 @@ const MAX_VISIBLE = 5;
 export default function ActionLifecyclePanel({
   api,
   proposals,
-  actionReview,
   selectedSessionId,
   onRefresh
 }) {
@@ -120,12 +119,6 @@ export default function ActionLifecyclePanel({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-2">
-        <LifecycleMetric label="Teklif" value={proposals?.total ?? actionReview?.low_risk_proposals_count ?? items.length} />
-        <LifecycleMetric label="Onay" value={actionReview?.approvals_count ?? 0} />
-        <LifecycleMetric label="Denetim" value={actionReview?.audit_events_count ?? 0} />
-      </div>
-
       <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3 text-sm leading-6 text-[var(--muted)]">
         Yalnızca belge oluşturma pilotu açıktır. Teklif, oturuma bağlı onay ve açık çalıştırma kararı birbirinden ayrıdır.
       </div>
@@ -299,15 +292,6 @@ function LifecycleButton({ label, busy, disabled, onClick, muted = false }) {
     >
       {busy ? 'İŞLENİYOR' : label}
     </button>
-  );
-}
-
-function LifecycleMetric({ label, value }) {
-  return (
-    <div className="min-w-0 rounded-lg border border-[var(--line)] bg-white/[0.02] px-2 py-3">
-      <div className="truncate text-[9px] uppercase tracking-[0.1em] text-[var(--muted)]">{label}</div>
-      <div className="mt-1 text-lg font-semibold text-[var(--text)]">{Number(value || 0)}</div>
-    </div>
   );
 }
 

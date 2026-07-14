@@ -114,10 +114,10 @@ function MemoryItem({ item, commands, busyKey, onCommand, recordMode }) {
         ) : null}
       </div>
       <div className="mt-3 break-words text-sm leading-6 text-[var(--text)]">
-        {safeText(item.redacted_summary, 'Güvenli özet yok.')}
+        {humanizeSummary(item.redacted_summary)}
       </div>
       <div className="mt-2 break-words text-sm leading-6 text-[var(--muted)]">
-        {safeText(item.reason, 'Gerekçe belirtilmedi.')}
+        {humanizeReason(item.reason)}
       </div>
       {visibleCommands.length ? (
         <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--line)] pt-3">
@@ -193,4 +193,23 @@ function canUndo(item) {
 function safeText(value, fallback) {
   const text = String(value || '').trim();
   return text || fallback;
+}
+
+function humanizeSummary(value) {
+  return safeText(value, 'Güvenli özet yok.')
+    .replace(/^Hypothesis:/i, 'Varsayım:')
+    .replace(
+      /long infrastructure phases without visible outcomes may reduce Ahmet[^.]*/i,
+      "görünür sonuç üretmeyen uzun altyapı aşamaları Ahmet'in motivasyonunu azaltabilir"
+    );
+}
+
+function humanizeReason(value) {
+  const text = safeText(value, 'Gerekçe belirtilmedi.');
+  if (/\[redacted\]|review_required/i.test(text)) {
+    return 'Kaynak ayrıntıları gizlendi; kullanıcı incelemesi gerekli.';
+  }
+  return text
+    .replace(/review_required/gi, 'kullanıcı incelemesi gerekli')
+    .replace(/redacted/gi, 'gizlendi');
 }
