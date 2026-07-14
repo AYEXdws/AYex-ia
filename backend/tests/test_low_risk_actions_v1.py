@@ -62,7 +62,19 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
     assert not target.exists()
     listed = list_low_risk_action_proposals(limit=20, services=services)
     assert listed.total == 1
-    assert not hasattr(listed.items[0], "content")
+    raw_list_item = services.low_risk_actions.list_proposals(limit=20)[0]
+    for private_field in (
+        "target",
+        "content",
+        "payload",
+        "payload_hash",
+        "approval_id",
+        "operation_id",
+        "audit_event_id",
+        "result_hash",
+    ):
+        assert not hasattr(listed.items[0], private_field)
+        assert private_field not in raw_list_item
 
     approval = approve_low_risk_action_proposal(
         proposal.id,
@@ -92,6 +104,21 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
     assert target.exists()
     assert services.state.counts()["low_risk_action_executions"] == 1
 
+    executed_list = list_low_risk_action_proposals(limit=20, services=services)
+    executed_item = executed_list.items[0]
+    assert executed_item.execution_id == execution.id
+    assert executed_item.execution_status == "executed"
+    assert executed_item.rollback_status == "available"
+    assert executed_item.reconciliation_status == "consistent"
+    assert executed_item.reconciliation_required is False
+    assert executed_item.retry_available is False
+    assert executed_item.undo_available is True
+    assert executed_item.recovery_action == "none"
+    serialized_list = executed_list.model_dump_json()
+    assert approval.approval_id not in serialized_list
+    assert proposal.target not in serialized_list
+    assert proposal.payload_hash not in serialized_list
+
     repeated = execute_low_risk_action_proposal(
         proposal.id,
         LowRiskActionExecuteRequest(
@@ -107,7 +134,7 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
 
     undone = undo_low_risk_action_execution(
         execution.id,
-        LowRiskActionUndoRequest(confirm=True),
+        LowRiskActionUndoRequest(session_id="session-1", confirm=True),
         _request(),
         services=services,
     )
@@ -115,9 +142,15 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
     assert undone.rollback_status == "used"
     assert not target.exists()
 
+    undone_item = list_low_risk_action_proposals(limit=20, services=services).items[0]
+    assert undone_item.execution_id == execution.id
+    assert undone_item.execution_status == "undone"
+    assert undone_item.undo_available is False
+    assert undone_item.reconciliation_required is False
+
     repeated_undo = undo_low_risk_action_execution(
         execution.id,
-        LowRiskActionUndoRequest(confirm=True),
+        LowRiskActionUndoRequest(session_id="session-1", confirm=True),
         _request(),
         services=services,
     )
@@ -198,7 +231,7 @@ def test_undo_rejects_document_modified_after_execution(tmp_path):
     with pytest.raises(HTTPException) as error:
         undo_low_risk_action_execution(
             execution.id,
-            LowRiskActionUndoRequest(confirm=True),
+            LowRiskActionUndoRequest(session_id="session-1", confirm=True),
             _request(),
             services=services,
         )
@@ -237,3 +270,24 @@ def test_action_review_exposes_only_safe_low_risk_metadata(tmp_path, monkeypatch
     assert review.low_risk_proposals[0].id == proposal.id
     assert review.low_risk_proposals[0].operation == "document.create"
     assert not hasattr(review.low_risk_proposals[0], "payload")
+
+    approval = approve_low_risk_action_proposal(
+        proposal.id,
+        LowRiskActionApprovalRequest(session_id="session-test"),
+        _request(),
+        services=services,
+    )
+    execute_low_risk_action_proposal(
+        proposal.id,
+        LowRiskActionExecuteRequest(
+            approval_id=approval.approval_id,
+            session_id="session-test",
+            confirm=True,
+        ),
+        _request(),
+        services=services,
+    )
+
+    completed_review = actions_review_route.review_actions()
+    assert completed_review.low_risk_proposals_count == 0
+    assert completed_review.low_risk_proposals[0].status == "executed"

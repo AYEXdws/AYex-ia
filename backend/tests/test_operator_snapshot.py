@@ -39,7 +39,7 @@ def _sources():
         "project_summary": "Aktif proje AYEX-IA.",
         "recommended_next_step": "Project state guncelle.",
     }
-    memory = {"total_pending": 1}
+    memory = {"total_pending": 1, "total_approved_pending_apply": 0}
     actions = {
         "ok": True,
         "read_only": True,
@@ -113,6 +113,7 @@ def test_snapshot_counts_prefer_canonical_action_and_memory_provider_fields():
         }
     )
     memory["total_pending"] = 4
+    memory["total_approved_pending_apply"] = 3
     actions.update(
         {
             "approvals_count": 5,
@@ -134,7 +135,7 @@ def test_snapshot_counts_prefer_canonical_action_and_memory_provider_fields():
     )
 
     assert out["pending"] == {
-        "memory": 4,
+        "memory": 7,
         "approvals": 5,
         "patch_proposals": 6,
         "audit_events": 7,
@@ -266,7 +267,7 @@ def test_snapshot_route_fails_soft_when_one_source_breaks(monkeypatch):
     monkeypatch.setattr(snapshot_route, "operator_status", lambda: SimpleNamespace(**operator))
     monkeypatch.setattr(snapshot_route, "operator_today", lambda: SimpleNamespace(**today))
     monkeypatch.setattr(snapshot_route, "projects_cockpit", lambda: SimpleNamespace(**projects))
-    monkeypatch.setattr(snapshot_route, "memory_review", lambda: SimpleNamespace(**memory))
+    monkeypatch.setattr(snapshot_route, "memory_review", lambda _services=None: SimpleNamespace(**memory))
     monkeypatch.setattr(snapshot_route, "review_actions", lambda: (_ for _ in ()).throw(RuntimeError("unavailable")))
 
     out = snapshot_route.operator_snapshot()
@@ -287,3 +288,23 @@ def test_live_snapshot_endpoint_function_returns_safe_metadata_only():
     assert out.pending.approvals >= 0
     assert len(out.sources) == 6
     assert not hasattr(out, "raw_payload")
+
+
+def test_snapshot_route_passes_runtime_services_to_memory_provider(monkeypatch):
+    services = SimpleNamespace(settings=SimpleNamespace(data_dir="/safe-data"))
+    seen = []
+
+    def fake_memory(runtime_services=None):
+        seen.append(runtime_services)
+        return {"ok": True, "read_only": True, "total_pending": 0}
+
+    monkeypatch.setattr(snapshot_route, "memory_review", fake_memory)
+    monkeypatch.setattr(snapshot_route, "operator_status", lambda: {"ok": True, "read_only": True})
+    monkeypatch.setattr(snapshot_route, "operator_today", lambda: {"ok": True, "read_only": True})
+    monkeypatch.setattr(snapshot_route, "projects_cockpit", lambda: {"ok": True, "read_only": True})
+    monkeypatch.setattr(snapshot_route, "review_actions", lambda: {"ok": True, "read_only": True})
+    monkeypatch.setattr(snapshot_route, "build_chat_performance_summary", lambda: {"status": "ok"})
+
+    snapshot_route.operator_snapshot(services)
+
+    assert seen == [services]

@@ -791,7 +791,7 @@ def _build_action_request_chat_response(
     )
 
 
-def _build_cockpit_chat_summary() -> _CockpitChatSummary:
+def _build_cockpit_chat_summary(services: BackendServices | None = None) -> _CockpitChatSummary:
     source_status = {
         "insights": False,
         "operator": False,
@@ -801,7 +801,7 @@ def _build_cockpit_chat_summary() -> _CockpitChatSummary:
         "operator_snapshot": False,
     }
     try:
-        snapshot = operator_snapshot()
+        snapshot = operator_snapshot(services)
     except Exception:
         return _CockpitChatSummary(
             ok=False,
@@ -1241,7 +1241,7 @@ def _build_cockpit_chat_response(
     answer_specificity_metrics: dict[str, Any],
     request_text: str = "",
 ) -> ChatResponse:
-    summary = _build_cockpit_chat_summary()
+    summary = _build_cockpit_chat_summary(services)
     reply = _render_cockpit_chat_reply(
         summary,
         compact=_prefers_compact_status_reply(request_text),

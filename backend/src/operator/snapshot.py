@@ -76,10 +76,10 @@ def build_system_snapshot(
 
     operator_runtime = _mapping(operator_data.get("runtime"))
     pending = {
-        "memory": _count_from(
-            (memory_data, ("total_pending",)),
-            (operator_data, ("memory_review_pending_count",)),
-            (operator_runtime, ("memory_review_pending_count",)),
+        "memory": _memory_attention_count(
+            memory_data,
+            operator_data=operator_data,
+            operator_runtime=operator_runtime,
         ),
         "approvals": _count_from(
             (action_data, ("approvals_count",)),
@@ -273,6 +273,24 @@ def _count_from(*sources: tuple[dict[str, Any], tuple[str, ...]]) -> int:
             if key in source and source.get(key) is not None:
                 return _number(source.get(key))
     return 0
+
+
+def _memory_attention_count(
+    memory_data: dict[str, Any],
+    *,
+    operator_data: dict[str, Any],
+    operator_runtime: dict[str, Any],
+) -> int:
+    """Count every memory item that still needs an operator decision or apply step."""
+
+    if "total_pending" in memory_data or "total_approved_pending_apply" in memory_data:
+        return _number(memory_data.get("total_pending")) + _number(
+            memory_data.get("total_approved_pending_apply")
+        )
+    return _count_from(
+        (operator_data, ("memory_review_pending_count",)),
+        (operator_runtime, ("memory_review_pending_count",)),
+    )
 
 
 def _source_truth_metadata(

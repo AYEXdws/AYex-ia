@@ -49,7 +49,7 @@ def review_actions() -> ActionsReviewResponse:
     apply_rows, _apply_corrupt, _apply_exists = _read_jsonl(PATCH_APPLY_EVENT_PATH)
     recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(PATCH_RECOVERY_EVENT_PATH)
     proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(PATCH_PROPOSAL_DIR)
-    low_risk_rows = _read_low_risk_proposals()
+    low_risk_rows, low_risk_pending_count = _read_low_risk_proposals()
 
     approvals = [_safe_approval_item(row, first=row) for row in load_approval_states(ACTION_APPROVAL_LOG_PATH)]
     approvals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
@@ -68,7 +68,7 @@ def review_actions() -> ActionsReviewResponse:
         patch_proposals_count=len(proposal_rows),
         patch_apply_events_count=len(apply_rows),
         patch_recovery_events_count=len(recovery_rows),
-        low_risk_proposals_count=len(low_risk_rows),
+        low_risk_proposals_count=low_risk_pending_count,
         approvals=approvals[:MAX_REVIEW_ITEMS],
         patch_proposals=patch_proposals[:MAX_REVIEW_ITEMS],
         low_risk_proposals=low_risk_proposals[:MAX_REVIEW_ITEMS],
@@ -244,11 +244,11 @@ def _read_patch_proposals(path: str | Path) -> tuple[list[dict[str, Any]], int, 
     return rows, corrupt, True
 
 
-def _read_low_risk_proposals() -> list[dict[str, Any]]:
+def _read_low_risk_proposals() -> tuple[list[dict[str, Any]], int]:
     data_dir = Path(os.environ.get("AYEX_DATA_DIR", ".ayex")).expanduser()
     db_path = Path(os.environ.get("AYEX_STATE_DB_PATH") or str(data_dir / "state.db")).expanduser().resolve()
     if not db_path.exists():
-        return []
+        return [], 0
     try:
         conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
@@ -261,9 +261,16 @@ def _read_low_risk_proposals() -> list[dict[str, Any]]:
             """,
             (MAX_REVIEW_ITEMS,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        pending_count = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM low_risk_action_proposals
+            WHERE status IN ('pending_approval', 'approval_pending', 'executing', 'undo_pending')
+            """
+        ).fetchone()[0]
+        return [dict(row) for row in rows], max(0, int(pending_count or 0))
     except sqlite3.Error:
-        return []
+        return [], 0
     finally:
         if "conn" in locals():
             conn.close()

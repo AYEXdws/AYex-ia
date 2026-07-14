@@ -890,12 +890,39 @@ class SQLiteStateStore:
             conn = self._connect()
             try:
                 rows = conn.execute(
-                    "SELECT * FROM low_risk_action_proposals ORDER BY updated_at DESC LIMIT ?",
+                    """
+                    SELECT
+                        proposal.id,
+                        proposal.operation,
+                        proposal.status,
+                        proposal.risk_level,
+                        proposal.redacted_summary,
+                        proposal.created_at,
+                        CASE
+                            WHEN execution.updated_at > proposal.updated_at THEN execution.updated_at
+                            ELSE proposal.updated_at
+                        END AS updated_at,
+                        execution.id AS execution_id,
+                        execution.status AS execution_status,
+                        execution.rollback_status AS execution_rollback_status,
+                        execution.reconciliation_status AS execution_reconciliation_status
+                    FROM low_risk_action_proposals AS proposal
+                    LEFT JOIN low_risk_action_executions AS execution
+                      ON execution.id = (
+                          SELECT latest.id
+                          FROM low_risk_action_executions AS latest
+                          WHERE latest.proposal_id = proposal.id
+                          ORDER BY latest.updated_at DESC, latest.id DESC
+                          LIMIT 1
+                      )
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
                     (max(1, min(100, int(limit or 20))),),
                 ).fetchall()
             finally:
                 conn.close()
-        return [self._low_risk_action_proposal_row_to_dict(row) for row in rows]
+        return [self._low_risk_action_proposal_list_row_to_dict(row) for row in rows]
 
     def update_low_risk_action_proposal_status(self, proposal_id: str, status: str) -> dict[str, Any] | None:
         with self._lock:
@@ -2853,6 +2880,48 @@ class SQLiteStateStore:
             "payload": dict(_json_load(row["payload_json"], {})),
             "payload_hash": row["payload_hash"],
             "created_by": row["created_by"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _low_risk_action_proposal_list_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        execution_id = str(row["execution_id"] or "")
+        execution_status = str(row["execution_status"] or "")
+        rollback_status = str(row["execution_rollback_status"] or "unavailable")
+        reconciliation_status = str(row["execution_reconciliation_status"] or "unknown")
+        reconciliation_required = bool(execution_id and reconciliation_status != "consistent")
+        retry_available = (
+            execution_status == "preparing" and reconciliation_status == "file_write_required"
+        ) or (
+            execution_status == "executed" and reconciliation_status == "approval_sync_required"
+        )
+        undo_available = (
+            execution_status == "executed"
+            and rollback_status == "available"
+            and reconciliation_status in {"consistent", "undo_pending"}
+        )
+        if retry_available:
+            recovery_action = "retry_execution"
+        elif undo_available and reconciliation_status == "undo_pending":
+            recovery_action = "retry_undo"
+        elif reconciliation_required:
+            recovery_action = "manual_reconciliation"
+        else:
+            recovery_action = "none"
+        return {
+            "id": row["id"],
+            "operation": row["operation"],
+            "status": row["status"],
+            "risk_level": row["risk_level"],
+            "redacted_summary": row["redacted_summary"],
+            "execution_id": execution_id,
+            "execution_status": execution_status,
+            "rollback_status": rollback_status,
+            "reconciliation_status": reconciliation_status,
+            "reconciliation_required": reconciliation_required,
+            "retry_available": retry_available,
+            "undo_available": undo_available,
+            "recovery_action": recovery_action,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

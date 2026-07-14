@@ -31,7 +31,7 @@ def _snapshot(**overrides):
 def test_cockpit_summary_uses_canonical_operator_snapshot_once(monkeypatch):
     calls = []
 
-    def fake_snapshot():
+    def fake_snapshot(_services=None):
         calls.append("operator_snapshot")
         return _snapshot()
 
@@ -48,7 +48,7 @@ def test_cockpit_summary_uses_canonical_operator_snapshot_once(monkeypatch):
 
 
 def test_cockpit_summary_fails_soft_when_snapshot_breaks(monkeypatch):
-    def fail_snapshot():
+    def fail_snapshot(_services=None):
         raise RuntimeError("private backend detail")
 
     monkeypatch.setattr(chat_route, "operator_snapshot", fail_snapshot)
@@ -64,7 +64,7 @@ def test_cockpit_summary_fails_soft_when_snapshot_breaks(monkeypatch):
 
 
 def test_cockpit_reply_renders_pending_counts_in_turkish(monkeypatch):
-    monkeypatch.setattr(chat_route, "operator_snapshot", lambda: _snapshot())
+    monkeypatch.setattr(chat_route, "operator_snapshot", lambda _services=None: _snapshot())
 
     reply = chat_route._render_cockpit_chat_reply(chat_route._build_cockpit_chat_summary())
 
@@ -80,7 +80,11 @@ def test_cockpit_reply_reports_stale_and_degraded_snapshot_sources(monkeypatch):
         "stale_sources": ["project_state"],
         "degraded_sources": ["actions", "unknown_private_source"],
     }
-    monkeypatch.setattr(chat_route, "operator_snapshot", lambda: _snapshot(ok=False, freshness=freshness))
+    monkeypatch.setattr(
+        chat_route,
+        "operator_snapshot",
+        lambda _services=None: _snapshot(ok=False, freshness=freshness),
+    )
 
     summary = chat_route._build_cockpit_chat_summary()
     reply = chat_route._render_cockpit_chat_reply(summary)
@@ -99,7 +103,7 @@ def test_cockpit_reply_whitelists_fields_and_redacts_sensitive_text(monkeypatch)
     snapshot["action_payload"] = "raw-action-payload-must-not-render"
     snapshot["patch_content"] = "raw-patch-content-must-not-render"
     snapshot["project_raw_notes"] = "raw-project-note-must-not-render"
-    monkeypatch.setattr(chat_route, "operator_snapshot", lambda: snapshot)
+    monkeypatch.setattr(chat_route, "operator_snapshot", lambda _services=None: snapshot)
 
     reply = chat_route._render_cockpit_chat_reply(chat_route._build_cockpit_chat_summary())
 
@@ -115,7 +119,11 @@ def test_cockpit_reply_whitelists_fields_and_redacts_sensitive_text(monkeypatch)
 
 
 def test_cockpit_summary_tolerates_missing_optional_snapshot_fields(monkeypatch):
-    monkeypatch.setattr(chat_route, "operator_snapshot", lambda: {"ok": True, "read_only": True})
+    monkeypatch.setattr(
+        chat_route,
+        "operator_snapshot",
+        lambda _services=None: {"ok": True, "read_only": True},
+    )
 
     summary = chat_route._build_cockpit_chat_summary()
     reply = chat_route._render_cockpit_chat_reply(summary)

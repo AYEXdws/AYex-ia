@@ -4,16 +4,18 @@ from collections.abc import Callable
 import re
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from backend.src.operator.chat_telemetry import build_chat_performance_summary
 from backend.src.operator.snapshot import build_system_snapshot
 from backend.src.routes.actions_review import review_actions
+from backend.src.routes.deps import get_services
 from backend.src.routes.memory_review import memory_review
 from backend.src.routes.operator import operator_status
 from backend.src.routes.operator_today import operator_today
 from backend.src.routes.projects_cockpit import projects_cockpit
 from backend.src.schemas import SystemSnapshotResponse
+from backend.src.services.container import BackendServices
 
 router = APIRouter()
 _SENSITIVE_VALUE_RE = re.compile(
@@ -26,12 +28,15 @@ _PRIVATE_DATA_RE = re.compile(r"(?i)(?:\.env|\.ayex)(?:[/\\][^\s]*)?")
 
 
 @router.get("/operator/snapshot", response_model=SystemSnapshotResponse)
-def operator_snapshot() -> SystemSnapshotResponse:
+def operator_snapshot(
+    services: BackendServices | None = Depends(get_services),
+) -> SystemSnapshotResponse:
+    runtime_services = services if getattr(services, "settings", None) is not None else None
     sources = {
         "operator": _safe_call(operator_status),
         "today": _safe_call(operator_today),
         "projects": _safe_call(projects_cockpit),
-        "memory": _safe_call(memory_review),
+        "memory": _safe_call(lambda: memory_review(runtime_services)),
         "actions": _safe_call(review_actions),
         "performance": _safe_call(build_chat_performance_summary),
     }

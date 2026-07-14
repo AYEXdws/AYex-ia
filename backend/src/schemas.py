@@ -346,11 +346,44 @@ class LowRiskActionProposalResponse(BaseModel):
     updated_at: str
 
 
+class LowRiskActionProposalListItemResponse(BaseModel):
+    id: str
+    operation: str
+    status: str
+    risk_level: str = "low"
+    redacted_summary: str
+    requires_approval: bool = True
+    execution_id: str = ""
+    execution_status: str = ""
+    rollback_status: str = "unavailable"
+    reconciliation_status: Literal[
+        "unknown",
+        "file_write_required",
+        "approval_sync_required",
+        "consistent",
+        "undo_pending",
+        "file_missing",
+        "content_mismatch",
+        "state_sync_required",
+    ] = "unknown"
+    reconciliation_required: bool = False
+    retry_available: bool = False
+    undo_available: bool = False
+    recovery_action: Literal[
+        "none",
+        "retry_execution",
+        "retry_undo",
+        "manual_reconciliation",
+    ] = "none"
+    created_at: str
+    updated_at: str
+
+
 class LowRiskActionProposalListResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
     total: int = 0
-    items: list[LowRiskActionProposalResponse] = Field(default_factory=list)
+    items: list[LowRiskActionProposalListItemResponse] = Field(default_factory=list)
 
 
 class LowRiskActionApprovalRequest(BaseModel):
@@ -373,7 +406,13 @@ class LowRiskActionExecuteRequest(BaseModel):
     confirm: bool = False
 
 
+class LowRiskActionRetryRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=120)
+    confirm: bool = False
+
+
 class LowRiskActionUndoRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=120)
     confirm: bool = False
 
 
@@ -388,6 +427,28 @@ class LowRiskActionExecutionResponse(BaseModel):
     rollback_status: str
     operation_id: str = ""
     audit_event_id: str = ""
+    reconciliation_status: Literal[
+        "unknown",
+        "file_write_required",
+        "approval_sync_required",
+        "consistent",
+        "undo_pending",
+        "file_missing",
+        "content_mismatch",
+        "state_sync_required",
+    ] = "unknown"
+    reconciliation_required: bool = False
+    created_at: str
+    updated_at: str
+
+
+class LowRiskActionRecoveryResponse(BaseModel):
+    ok: bool = True
+    id: str
+    proposal_id: str
+    operation: str
+    status: str
+    rollback_status: str
     reconciliation_status: Literal[
         "unknown",
         "file_write_required",

@@ -20,6 +20,7 @@ from backend.src.routes.low_risk_actions import (
     approve_low_risk_action_proposal,
     create_low_risk_action_proposal,
     execute_low_risk_action_proposal,
+    retry_low_risk_action_execution,
     undo_low_risk_action_execution,
 )
 from backend.src.routes.memory_review import apply_memory_review_item, undo_memory_record
@@ -30,6 +31,7 @@ from backend.src.schemas import (
     LowRiskActionApprovalRequest,
     LowRiskActionExecuteRequest,
     LowRiskActionProposalRequest,
+    LowRiskActionRetryRequest,
     LowRiskActionUndoRequest,
     MemoryApplyRequest,
     MemoryUndoRequest,
@@ -52,6 +54,7 @@ CRITICAL_V1_PATHS = (
     "/actions/proposals",
     "/actions/proposals/proposal-1/approve",
     "/actions/proposals/proposal-1/execute",
+    "/actions/executions/execution-1/retry",
     "/actions/executions/execution-1/undo",
     "/self/observations",
     "/self/observations/latest",
@@ -327,13 +330,20 @@ def test_memory_and_action_execution_mutations_require_explicit_confirmation():
     with pytest.raises(HTTPException) as action_undo:
         undo_low_risk_action_execution(
             "execution-1",
-            LowRiskActionUndoRequest(confirm=False),
+            LowRiskActionUndoRequest(session_id="session-1", confirm=False),
             _route_request("/actions/executions/execution-1/undo"),
+            services=services,
+        )
+    with pytest.raises(HTTPException) as action_retry:
+        retry_low_risk_action_execution(
+            "execution-1",
+            LowRiskActionRetryRequest(session_id="session-1", confirm=False),
+            _route_request("/actions/executions/execution-1/retry"),
             services=services,
         )
 
     assert {memory_apply.value.status_code, memory_undo.value.status_code} == {409}
-    assert {action_execute.value.status_code, action_undo.value.status_code} == {409}
+    assert {action_execute.value.status_code, action_retry.value.status_code, action_undo.value.status_code} == {409}
 
 
 def test_low_risk_action_approval_is_exact_single_use_and_session_bound(tmp_path):

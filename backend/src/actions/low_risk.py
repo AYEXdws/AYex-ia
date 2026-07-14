@@ -202,10 +202,62 @@ class LowRiskActionService:
         except Exception as exc:
             raise LowRiskActionError("action_reconciliation_required") from exc
 
-    def undo(self, *, execution_id: str, user_id: str) -> dict[str, Any]:
+    def retry_execution(self, *, execution_id: str, user_id: str, session_id: str) -> dict[str, Any]:
         execution = self.state_store.get_low_risk_action_execution(execution_id)
         if not execution:
             raise LowRiskActionError("action_execution_not_found")
+        execution_status = str(execution.get("status") or "")
+        reconciliation_status = str(execution.get("reconciliation_status") or "unknown")
+        retryable = (
+            execution_status == "preparing" and reconciliation_status == "file_write_required"
+        ) or (
+            execution_status == "executed" and reconciliation_status == "approval_sync_required"
+        )
+        if not retryable:
+            raise LowRiskActionError("action_execution_retry_not_available")
+        return self.execute(
+            proposal_id=str(execution.get("proposal_id") or ""),
+            approval_id=str(execution.get("approval_id") or ""),
+            user_id=user_id,
+            session_id=session_id,
+        )
+
+    def undo(self, *, execution_id: str, user_id: str, session_id: str) -> dict[str, Any]:
+        execution = self.state_store.get_low_risk_action_execution(execution_id)
+        if not execution:
+            raise LowRiskActionError("action_execution_not_found")
+        proposal = self._proposal(str(execution.get("proposal_id") or ""))
+        payload = dict(proposal["payload"])
+        if _payload_hash(payload) != proposal["payload_hash"]:
+            raise LowRiskActionError("action_payload_hash_mismatch")
+        text, boundary, contract, operation = self._approval_inputs(proposal)
+        approval_id = str(execution.get("approval_id") or "")
+        self._validated_approval_record(
+            approval_id=approval_id,
+            text=text,
+            user_id=user_id,
+            session_id=session_id,
+            boundary=boundary,
+            contract=contract,
+            operation=operation,
+            recovering=True,
+        )
+        result_hash = hashlib.sha256(
+            _render_document(payload["title"], payload["content"]).encode("utf-8")
+        ).hexdigest()
+        operation_id = _execution_ids(
+            proposal_id=proposal["id"],
+            approval_id=approval_id,
+            payload_hash=proposal["payload_hash"],
+        )[0]
+        self._assert_execution_binding(
+            execution,
+            proposal_id=proposal["id"],
+            approval_id=approval_id,
+            operation_id=operation_id,
+            result_hash=result_hash,
+            target=proposal["target"],
+        )
         target = self._safe_target(execution["target"])
         if execution["status"] == "undone":
             if target.exists():

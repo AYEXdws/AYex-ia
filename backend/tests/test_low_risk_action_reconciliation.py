@@ -11,11 +11,14 @@ from backend.src.actions.low_risk import _execution_ids
 from backend.src.routes.low_risk_actions import (
     approve_low_risk_action_proposal,
     execute_low_risk_action_proposal,
+    list_low_risk_action_proposals,
+    retry_low_risk_action_execution,
     undo_low_risk_action_execution,
 )
 from backend.src.schemas import (
     LowRiskActionApprovalRequest,
     LowRiskActionExecuteRequest,
+    LowRiskActionRetryRequest,
     LowRiskActionUndoRequest,
 )
 from backend.tests.test_low_risk_actions_v1 import _proposal, _request, _services
@@ -97,9 +100,48 @@ def test_file_write_failure_leaves_retryable_reservation(tmp_path, monkeypatch):
     assert not (tmp_path / proposal.target).exists()
     assert services.state.recent_action_audit(limit=1)[0]["status"] == "prepared"
 
+    retry_item = list_low_risk_action_proposals(limit=20, services=services).items[0]
+    assert retry_item.status == "executing"
+    assert retry_item.execution_id == reserved["id"]
+    assert retry_item.execution_status == "preparing"
+    assert retry_item.reconciliation_status == "file_write_required"
+    assert retry_item.reconciliation_required is True
+    assert retry_item.retry_available is True
+    assert retry_item.undo_available is False
+    assert retry_item.recovery_action == "retry_execution"
+    assert not hasattr(retry_item, "approval_id")
+
     monkeypatch.setattr(services.low_risk_actions, "_exclusive_write", original)
-    recovered = _execute(services, proposal, approval)
+    with pytest.raises(HTTPException) as wrong_session:
+        retry_low_risk_action_execution(
+            retry_item.execution_id,
+            LowRiskActionRetryRequest(session_id="session-other", confirm=True),
+            _request(),
+            services=services,
+        )
+    assert wrong_session.value.detail == "approval_session_mismatch"
+
+    with pytest.raises(HTTPException) as wrong_user:
+        retry_low_risk_action_execution(
+            retry_item.execution_id,
+            LowRiskActionRetryRequest(session_id="session-1", confirm=True),
+            _request("other-user"),
+            services=services,
+        )
+    assert wrong_user.value.detail == "approval_user_mismatch"
+
+    recovered = retry_low_risk_action_execution(
+        retry_item.execution_id,
+        LowRiskActionRetryRequest(session_id="session-1", confirm=True),
+        _request(),
+        services=services,
+    )
     assert recovered.reconciliation_status == "consistent"
+    assert not hasattr(recovered, "approval_id")
+    assert not hasattr(recovered, "target")
+    assert not hasattr(recovered, "result_hash")
+    assert not hasattr(recovered, "operation_id")
+    assert not hasattr(recovered, "audit_event_id")
     assert (tmp_path / proposal.target).exists()
 
 
@@ -161,8 +203,22 @@ def test_approval_sync_failure_is_bounded_and_retryable(tmp_path, monkeypatch):
     assert reserved["reconciliation_status"] == "approval_sync_required"
     assert services.state.recent_action_audit(limit=1)[0]["status"] == "reconciliation_required"
 
+    retry_item = list_low_risk_action_proposals(limit=20, services=services).items[0]
+    assert retry_item.status == "executed"
+    assert retry_item.execution_id == reserved["id"]
+    assert retry_item.reconciliation_status == "approval_sync_required"
+    assert retry_item.reconciliation_required is True
+    assert retry_item.retry_available is True
+    assert retry_item.undo_available is False
+    assert retry_item.recovery_action == "retry_execution"
+
     monkeypatch.setattr(low_risk_module, "mark_approval_used", original)
-    recovered = _execute(services, proposal, approval)
+    recovered = retry_low_risk_action_execution(
+        retry_item.execution_id,
+        LowRiskActionRetryRequest(session_id="session-1", confirm=True),
+        _request(),
+        services=services,
+    )
     assert recovered.reconciliation_status == "consistent"
     assert services.state.counts()["low_risk_action_executions"] == 1
 
@@ -180,7 +236,7 @@ def test_undo_state_failure_recovers_without_redeleting(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as error:
         undo_low_risk_action_execution(
             execution.id,
-            LowRiskActionUndoRequest(confirm=True),
+            LowRiskActionUndoRequest(session_id="session-1", confirm=True),
             _request(),
             services=services,
         )
@@ -191,12 +247,41 @@ def test_undo_state_failure_recovers_without_redeleting(tmp_path, monkeypatch):
     assert pending["status"] == "executed"
     assert pending["reconciliation_status"] == "undo_pending"
 
+    undo_item = list_low_risk_action_proposals(limit=20, services=services).items[0]
+    assert undo_item.status == "executed"
+    assert undo_item.execution_id == execution.id
+    assert undo_item.reconciliation_status == "undo_pending"
+    assert undo_item.reconciliation_required is True
+    assert undo_item.retry_available is False
+    assert undo_item.undo_available is True
+    assert undo_item.recovery_action == "retry_undo"
+
     monkeypatch.setattr(services.state, "complete_low_risk_action_undo", original)
+    with pytest.raises(HTTPException) as wrong_session:
+        undo_low_risk_action_execution(
+            undo_item.execution_id,
+            LowRiskActionUndoRequest(session_id="session-other", confirm=True),
+            _request(),
+            services=services,
+        )
+    assert wrong_session.value.detail == "approval_session_mismatch"
+
+    with pytest.raises(HTTPException) as wrong_user:
+        undo_low_risk_action_execution(
+            undo_item.execution_id,
+            LowRiskActionUndoRequest(session_id="session-1", confirm=True),
+            _request("other-user"),
+            services=services,
+        )
+    assert wrong_user.value.detail == "approval_user_mismatch"
+
     recovered = undo_low_risk_action_execution(
         execution.id,
-        LowRiskActionUndoRequest(confirm=True),
+        LowRiskActionUndoRequest(session_id="session-1", confirm=True),
         _request(),
         services=services,
     )
     assert recovered.status == "undone"
     assert recovered.reconciliation_status == "consistent"
+    assert not hasattr(recovered, "approval_id")
+    assert not hasattr(recovered, "target")

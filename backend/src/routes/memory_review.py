@@ -34,16 +34,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MAX_ITEMS = 10
 MAX_SUMMARY_CHARS = 120
 MAX_REASON_CHARS = 140
-MEMORY_REVIEW_AUDIT_PATH = PROJECT_ROOT / ".ayex" / "memory_review_audit.jsonl"
 
 router = APIRouter()
 
 
 @router.get("/memory/review", response_model=MemoryReviewResponse)
-def memory_review() -> MemoryReviewResponse:
+def memory_review(services: BackendServices = Depends(get_services)) -> MemoryReviewResponse:
     """Read-only, redacted view of pending memory review candidates."""
 
-    path = memory_review_queue_path(PROJECT_ROOT)
+    path, _audit_path = _memory_review_paths(services)
     items, _malformed_count, _exists = read_memory_review_queue_items(path)
     pending = [item for item in items if item.review_status == MemoryReviewStatus.PENDING_REVIEW]
     approved = [item for item in items if item.review_status == MemoryReviewStatus.APPROVED_FOR_PERSISTENCE]
@@ -87,12 +86,14 @@ def approve_memory_review_item(
     item_id: str,
     request: Request,
     payload: MemoryReviewDecisionRequest | None = None,
+    services: BackendServices = Depends(get_services),
 ) -> MemoryReviewDecisionResponse:
     return _decide_memory_review_item(
         item_id=item_id,
         new_status=MemoryReviewStatus.APPROVED_FOR_PERSISTENCE,
         payload=payload,
         request=request,
+        services=services,
     )
 
 
@@ -101,12 +102,14 @@ def reject_memory_review_item(
     item_id: str,
     request: Request,
     payload: MemoryReviewDecisionRequest | None = None,
+    services: BackendServices = Depends(get_services),
 ) -> MemoryReviewDecisionResponse:
     return _decide_memory_review_item(
         item_id=item_id,
         new_status=MemoryReviewStatus.REJECTED,
         payload=payload,
         request=request,
+        services=services,
     )
 
 
@@ -119,7 +122,7 @@ def apply_memory_review_item(
 ) -> MemoryLifecycleResponse:
     if not payload.confirm:
         raise HTTPException(status_code=409, detail="Explicit apply confirmation is required")
-    queue_path = memory_review_queue_path(PROJECT_ROOT)
+    queue_path, _audit_path = _memory_review_paths(services)
     item = _find_review_item(queue_path, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="memory_review_item_not_found")
@@ -190,8 +193,9 @@ def undo_memory_record(
     queue_synchronized = True
     reconciliation_status = "synchronized"
     if record["lifecycle_status"] == "rolled_back":
+        queue_path, _audit_path = _memory_review_paths(services)
         queue_synchronized, reconciliation_status = _synchronize_queue_status(
-            memory_review_queue_path(PROJECT_ROOT),
+            queue_path,
             review_item_id=record["review_item_id"],
             expected_status=MemoryReviewStatus.APPLIED_TO_MEMORY,
             target_status=MemoryReviewStatus.ROLLED_BACK,
@@ -219,15 +223,21 @@ def _decide_memory_review_item(
     new_status: MemoryReviewStatus,
     payload: MemoryReviewDecisionRequest | None,
     request: Request,
+    services: BackendServices | None = None,
 ) -> MemoryReviewDecisionResponse:
+    queue_path, audit_path = _memory_review_paths(services)
     previous, updated, reason = update_memory_review_queue_item_status(
-        memory_review_queue_path(PROJECT_ROOT),
+        queue_path,
         review_item_id=item_id,
         new_status=new_status,
         reviewer_note=(payload.reviewer_note if payload else ""),
     )
-    if not previous or not updated:
-        raise HTTPException(status_code=404 if reason == "memory_review_item_not_found" else 409, detail=reason)
+    if reason or not previous or not updated:
+        failure_reason = reason or "memory_review_decision_not_applied"
+        status_code = 404 if failure_reason == "memory_review_item_not_found" else 409
+        raise HTTPException(status_code=status_code, detail=failure_reason)
+    if previous.review_status != MemoryReviewStatus.PENDING_REVIEW or updated.review_status != new_status:
+        raise HTTPException(status_code=409, detail="memory_review_decision_not_applied")
 
     audit_event_id = _append_memory_review_audit_event(
         previous=previous,
@@ -235,6 +245,7 @@ def _decide_memory_review_item(
         user_id=str(getattr(getattr(request, "state", None), "user_id", "ayex")),
         decision=new_status.value,
         reason=reason or "memory_review_decision_recorded",
+        audit_path=audit_path,
     )
     safe = _safe_item(updated)
     return MemoryReviewDecisionResponse(
@@ -249,7 +260,9 @@ def _decide_memory_review_item(
     )
 
 
-def _append_memory_review_audit_event(*, previous, updated, user_id: str, decision: str, reason: str) -> str:
+def _append_memory_review_audit_event(
+    *, previous, updated, user_id: str, decision: str, reason: str, audit_path: Path | None = None
+) -> str:
     event_id = f"memreview_audit_{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(4)}"
     event = {
         "event_id": event_id,
@@ -264,10 +277,31 @@ def _append_memory_review_audit_event(*, previous, updated, user_id: str, decisi
         "reason": _redact_sensitive_text(reason),
         "redaction": "raw_evidence_not_recorded",
     }
-    MEMORY_REVIEW_AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with MEMORY_REVIEW_AUDIT_PATH.open("a", encoding="utf-8") as handle:
+    target_path = audit_path or _memory_review_paths()[1]
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    with target_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
     return event_id
+
+
+def _memory_review_paths(services: object | None = None) -> tuple[Path, Path]:
+    settings = getattr(services, "settings", None)
+    if settings is None:
+        queue_path = memory_review_queue_path(PROJECT_ROOT)
+        return queue_path, queue_path.parent / "memory_review_audit.jsonl"
+
+    data_dir_value = str(getattr(settings, "data_dir", "") or "").strip()
+    queue_path_value = str(getattr(settings, "memory_review_queue_path", "") or "").strip()
+    data_dir = Path(data_dir_value).expanduser().resolve() if data_dir_value else None
+    if queue_path_value:
+        queue_path = Path(queue_path_value).expanduser().resolve()
+    elif data_dir is not None:
+        queue_path = data_dir / "memory_review_queue.jsonl"
+    else:
+        queue_path = memory_review_queue_path(PROJECT_ROOT)
+
+    audit_dir = data_dir if data_dir is not None else queue_path.parent
+    return queue_path, audit_dir / "memory_review_audit.jsonl"
 
 
 def _safe_item(item) -> MemoryReviewItemResponse:

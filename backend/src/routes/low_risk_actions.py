@@ -9,9 +9,12 @@ from backend.src.schemas import (
     LowRiskActionApprovalResponse,
     LowRiskActionExecuteRequest,
     LowRiskActionExecutionResponse,
+    LowRiskActionProposalListItemResponse,
     LowRiskActionProposalListResponse,
     LowRiskActionProposalRequest,
     LowRiskActionProposalResponse,
+    LowRiskActionRecoveryResponse,
+    LowRiskActionRetryRequest,
     LowRiskActionUndoRequest,
 )
 from backend.src.services.container import BackendServices
@@ -26,7 +29,7 @@ def list_low_risk_action_proposals(
     services: BackendServices = Depends(get_services),
 ) -> LowRiskActionProposalListResponse:
     rows = services.low_risk_actions.list_proposals(limit=limit)
-    items = [_proposal_response(row) for row in rows]
+    items = [_proposal_list_response(row) for row in rows]
     return LowRiskActionProposalListResponse(total=len(items), items=items)
 
 
@@ -96,20 +99,44 @@ def execute_low_risk_action_proposal(
     return LowRiskActionExecutionResponse(**row)
 
 
-@router.post("/actions/executions/{execution_id}/undo", response_model=LowRiskActionExecutionResponse)
+@router.post("/actions/executions/{execution_id}/retry", response_model=LowRiskActionRecoveryResponse)
+def retry_low_risk_action_execution(
+    execution_id: str,
+    payload: LowRiskActionRetryRequest,
+    request: Request,
+    services: BackendServices = Depends(get_services),
+) -> LowRiskActionRecoveryResponse:
+    if not payload.confirm:
+        raise HTTPException(status_code=409, detail="Explicit execution retry confirmation is required")
+    try:
+        row = services.low_risk_actions.retry_execution(
+            execution_id=execution_id,
+            user_id=_user_id(request),
+            session_id=payload.session_id,
+        )
+    except LowRiskActionError as exc:
+        raise _action_error(exc) from exc
+    return _execution_recovery_response(row)
+
+
+@router.post("/actions/executions/{execution_id}/undo", response_model=LowRiskActionRecoveryResponse)
 def undo_low_risk_action_execution(
     execution_id: str,
     payload: LowRiskActionUndoRequest,
     request: Request,
     services: BackendServices = Depends(get_services),
-) -> LowRiskActionExecutionResponse:
+) -> LowRiskActionRecoveryResponse:
     if not payload.confirm:
         raise HTTPException(status_code=409, detail="Explicit undo confirmation is required")
     try:
-        row = services.low_risk_actions.undo(execution_id=execution_id, user_id=_user_id(request))
+        row = services.low_risk_actions.undo(
+            execution_id=execution_id,
+            user_id=_user_id(request),
+            session_id=payload.session_id,
+        )
     except LowRiskActionError as exc:
         raise _action_error(exc) from exc
-    return LowRiskActionExecutionResponse(**row)
+    return _execution_recovery_response(row)
 
 
 def _proposal_response(row: dict) -> LowRiskActionProposalResponse:
@@ -121,6 +148,40 @@ def _proposal_response(row: dict) -> LowRiskActionProposalResponse:
         target=str(row["target"]),
         redacted_summary=str(row["redacted_summary"]),
         payload_hash=str(row["payload_hash"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _proposal_list_response(row: dict) -> LowRiskActionProposalListItemResponse:
+    return LowRiskActionProposalListItemResponse(
+        id=str(row["id"]),
+        operation=str(row["operation"]),
+        status=str(row["status"]),
+        risk_level=str(row["risk_level"]),
+        redacted_summary=str(row["redacted_summary"]),
+        execution_id=str(row.get("execution_id") or ""),
+        execution_status=str(row.get("execution_status") or ""),
+        rollback_status=str(row.get("rollback_status") or "unavailable"),
+        reconciliation_status=str(row.get("reconciliation_status") or "unknown"),
+        reconciliation_required=bool(row.get("reconciliation_required")),
+        retry_available=bool(row.get("retry_available")),
+        undo_available=bool(row.get("undo_available")),
+        recovery_action=str(row.get("recovery_action") or "none"),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _execution_recovery_response(row: dict) -> LowRiskActionRecoveryResponse:
+    return LowRiskActionRecoveryResponse(
+        id=str(row["id"]),
+        proposal_id=str(row["proposal_id"]),
+        operation=str(row["operation"]),
+        status=str(row["status"]),
+        rollback_status=str(row["rollback_status"]),
+        reconciliation_status=str(row.get("reconciliation_status") or "unknown"),
+        reconciliation_required=bool(row.get("reconciliation_required")),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
