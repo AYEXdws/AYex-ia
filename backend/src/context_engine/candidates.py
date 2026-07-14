@@ -79,6 +79,16 @@ def extract_memory_candidates_from_user_text(text: str) -> MemoryCandidateBatch:
     warnings: list[str] = []
     if _contains_secret_marker(normalized):
         warnings.append("secret_like_input_redacted_in_summary")
+    if _contains_sensitive_value(source):
+        warnings.append("sensitive_content_suppressed")
+        return MemoryCandidateBatch(
+            source_kind=CandidateSourceKind.USER_MESSAGE,
+            input_summary="[sensitive content suppressed]",
+            candidates=[],
+            discarded_reason_codes=["sensitive_content_suppressed"],
+            warnings=warnings,
+            summary_counts=_summary_counts([]),
+        )
 
     candidates: list[MemoryCandidate] = []
     candidates.extend(_stable_identity_candidates(source, normalized))
@@ -130,21 +140,52 @@ def summarize_memory_candidate_batch(batch: MemoryCandidateBatch) -> dict[str, A
 
 
 def normalize_candidate_statement(statement: str) -> str:
-    return _collapse(_redact_unsafe_public_text(statement))
+    safe = _collapse(_redact_unsafe_public_text(statement))
+    normalized = _normalize(safe)
+    aliases = (
+        (
+            ("ahmet", "prefer", "technical", "step"),
+            "Ahmet prefers technical explanations to be clear, concrete, and step-by-step when useful.",
+        ),
+        (
+            ("ahmet", "prefer", "concise", "direct"),
+            "Ahmet prefers responses to be concise and direct.",
+        ),
+        (
+            ("ayex-ia", "project", "backend", "finish"),
+            "AYEX-IA project state update: backend completed.",
+        ),
+        (
+            ("ayex-ia", "project", "backend", "complete"),
+            "AYEX-IA project state update: backend completed.",
+        ),
+        (
+            ("toolyflow", "project", "seo", "begin"),
+            "Toolyflow project state update: SEO phase started.",
+        ),
+        (
+            ("toolyflow", "project", "seo", "start"),
+            "Toolyflow project state update: SEO phase started.",
+        ),
+    )
+    for markers, canonical in aliases:
+        if all(marker in normalized for marker in markers):
+            return canonical
+    return safe
 
 
 def classify_candidate_type(text: str) -> MemoryCandidateType:
     normalized = _normalize(text)
     if _stable_identity_candidates(text, normalized):
         return MemoryCandidateType.STABLE_IDENTITY
-    if _behavioral_pattern_candidates(text, normalized):
-        return MemoryCandidateType.BEHAVIORAL_PATTERN
     if _project_knowledge_candidates(text, normalized):
         return MemoryCandidateType.PROJECT_KNOWLEDGE
-    if _temporal_context_candidates(text, normalized):
-        return MemoryCandidateType.TEMPORAL_CONTEXT
     if _adaptive_preference_candidates(text, normalized):
         return MemoryCandidateType.ADAPTIVE_PREFERENCE
+    if _behavioral_pattern_candidates(text, normalized):
+        return MemoryCandidateType.BEHAVIORAL_PATTERN
+    if _temporal_context_candidates(text, normalized):
+        return MemoryCandidateType.TEMPORAL_CONTEXT
     return MemoryCandidateType.UNKNOWN
 
 
@@ -169,7 +210,16 @@ def classify_candidate_disposition(candidate_type: MemoryCandidateType, text: st
 
 def _stable_identity_candidates(source: str, normalized: str) -> list[MemoryCandidate]:
     candidates: list[MemoryCandidate] = []
-    if _has_any(normalized, ("bana ayex diye hitap et", "bana ayex de", "ayex diye hitap")):
+    if _has_any(
+        normalized,
+        (
+            "bana ayex diye hitap et",
+            "bana ayex de",
+            "ayex diye hitap",
+            "bana ayex diyebilirsin",
+            "hitap ederken ayex de",
+        ),
+    ):
         candidates.append(
             _candidate(
                 MemoryCandidateType.STABLE_IDENTITY,
@@ -182,7 +232,7 @@ def _stable_identity_candidates(source: str, normalized: str) -> list[MemoryCand
                 reason_codes=["explicit_addressing_preference", "stable_identity_candidate"],
             )
         )
-    if _has_any(normalized, ("bana ahmetim de", "ahmetim diye hitap")):
+    if _has_any(normalized, ("bana ahmetim de", "ahmetim diye hitap", "ahmetim diyebilirsin")):
         candidates.append(
             _candidate(
                 MemoryCandidateType.STABLE_IDENTITY,
@@ -193,6 +243,19 @@ def _stable_identity_candidates(source: str, normalized: str) -> list[MemoryCand
                 importance=CandidateImportance.MEDIUM,
                 sensitivity=SensitivityLevel.LOW,
                 reason_codes=["explicit_addressing_preference", "stable_identity_candidate"],
+            )
+        )
+    if _has_any(normalized, ("benim adim ahmet", "benim adım ahmet", "adim ahmet", "adım ahmet", "ismim ahmet")):
+        candidates.append(
+            _candidate(
+                MemoryCandidateType.STABLE_IDENTITY,
+                MemoryCandidateDisposition.REVIEW_REQUIRED,
+                "The user stated that their name is Ahmet.",
+                source,
+                confidence=0.94,
+                importance=CandidateImportance.HIGH,
+                sensitivity=SensitivityLevel.LOW,
+                reason_codes=["explicit_name", "stable_identity_candidate"],
             )
         )
     amasya_match = re.search(r"\bben\s+amasya'?da\s+yasiyorum\b|\bben\s+amasya'?da\s+yaşıyorum\b", normalized)
@@ -213,9 +276,11 @@ def _stable_identity_candidates(source: str, normalized: str) -> list[MemoryCand
 
 
 def _adaptive_preference_candidates(source: str, normalized: str) -> list[MemoryCandidate]:
-    markers = (
+    step_markers = (
         "adim adim",
         "adım adım",
+        "adimlarla",
+        "adımlarla",
         "net anlat",
         "net konus",
         "net konuş",
@@ -223,24 +288,48 @@ def _adaptive_preference_candidates(source: str, normalized: str) -> list[Memory
         "teknik ama açık",
         "sonuc gormek",
         "sonuç görmek",
-        "fazla uzatma",
         "yuzeysel de olma",
         "yüzeysel de olma",
     )
-    if not _has_any(normalized, markers):
+    concise_markers = (
+        "kisa ve net",
+        "kısa ve net",
+        "oz ve net",
+        "öz ve net",
+        "dogrudan cevap",
+        "doğrudan cevap",
+        "fazla uzatma",
+    )
+    detailed_markers = (
+        "detayli anlat",
+        "detaylı anlat",
+        "derinlemesine anlat",
+        "yuzeysel olma",
+        "yüzeysel olma",
+    )
+    if not _has_any(normalized, (*step_markers, *concise_markers, *detailed_markers)):
         return []
     durable = _has_any(normalized, ("bana", "benim icin", "benim için", "daha iyi", "tercih", "istiyorum"))
     disposition = MemoryCandidateDisposition.REVIEW_REQUIRED if durable else MemoryCandidateDisposition.SESSION_ONLY
+    if _has_any(normalized, step_markers):
+        statement = "Ahmet prefers technical explanations to be clear, concrete, and step-by-step when useful."
+        reason_code = "technical_explanation_preference"
+    elif _has_any(normalized, concise_markers):
+        statement = "Ahmet prefers responses to be concise and direct."
+        reason_code = "concise_response_preference"
+    else:
+        statement = "Ahmet prefers thorough explanations when the topic is complex."
+        reason_code = "detailed_explanation_preference"
     return [
         _candidate(
             MemoryCandidateType.ADAPTIVE_PREFERENCE,
             disposition,
-            "Ahmet prefers technical explanations to be clear, concrete, and step-by-step when useful.",
+            statement,
             source,
             confidence=0.72 if durable else 0.58,
             importance=CandidateImportance.MEDIUM,
             sensitivity=SensitivityLevel.LOW,
-            reason_codes=["working_preference_signal", "technical_explanation_preference"],
+            reason_codes=["working_preference_signal", reason_code],
         )
     ]
 
@@ -321,9 +410,24 @@ def _project_knowledge_candidates(source: str, normalized: str) -> list[MemoryCa
             "seo",
             "backend",
             "memory",
+            "karar verdik",
+            "kararlastirdik",
+            "kararlaştırdık",
+            "decided",
+            "kullanacagiz",
+            "kullanacağız",
+            "sectik",
+            "seçtik",
         ),
     ):
         return []
+    decision_signal = _has_any(
+        normalized,
+        ("karar verdik", "kararlastirdik", "kararlaştırdık", "decided", "kullanacagiz", "kullanacağız", "sectik", "seçtik"),
+    )
+    reason_codes = ["project_state_signal", "project_id_detected", "review_required"]
+    if decision_signal:
+        reason_codes.insert(1, "project_decision_signal")
     return [
         _candidate(
             MemoryCandidateType.PROJECT_KNOWLEDGE,
@@ -333,7 +437,7 @@ def _project_knowledge_candidates(source: str, normalized: str) -> list[MemoryCa
             confidence=0.74,
             importance=CandidateImportance.HIGH if project_id == "ayex-ia" else CandidateImportance.MEDIUM,
             sensitivity=SensitivityLevel.LOW,
-            reason_codes=["project_state_signal", "project_id_detected", "review_required"],
+            reason_codes=reason_codes,
             detected_project_id=project_id,
         )
     ]
@@ -347,6 +451,18 @@ def _project_statement(project_id: str, normalized: str) -> str:
         "mindbloom": "MindBloom",
         "hal": "HAL",
     }.get(project_id, project_id)
+    decision_signal = _has_any(
+        normalized,
+        ("karar verdik", "kararlastirdik", "kararlaştırdık", "decided", "kullanacagiz", "kullanacağız", "sectik", "seçtik"),
+    )
+    if decision_signal:
+        if "sqlite" in normalized:
+            return f"{display} project decision: SQLite is the canonical state store."
+        if _has_any(normalized, ("local-first", "local first", "yerel oncelikli", "yerel öncelikli")):
+            return f"{display} project decision: local-first operation is required."
+        if _has_any(normalized, ("onay", "approval")):
+            return f"{display} project decision: persistent mutations require explicit approval."
+        return f"{display} project decision recorded."
     if "seo" in normalized:
         return f"{display} project state update: SEO phase started."
     if "backend" in normalized and _has_any(normalized, ("bitti", "tamamlandi", "tamamlandı")):
@@ -441,6 +557,17 @@ def _redact_unsafe_public_text(value: str) -> str:
     text = re.sub(r"(?i)(api[_-]?key|token|password|secret)\s*[:=]\s*[^\s]+", r"\1=[redacted]", text)
     text = text.replace(".env", "[env_file]")
     return text
+
+
+def _contains_sensitive_value(value: str) -> bool:
+    text = str(value or "")
+    patterns = (
+        r"(?i)authorization\s*:\s*bearer\s+[^\s]{4,}",
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|pass|secret|jwt[_-]?secret)\s*[:=]\s*[^\s]{4,}",
+        r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        r"\bsk-[A-Za-z0-9_-]{12,}\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
 
 
 def _contains_secret_marker(normalized: str) -> bool:

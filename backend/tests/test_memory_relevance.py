@@ -125,3 +125,108 @@ def test_memory_relevance_non_project_does_not_overprioritize_project_context():
 
     assert out.formatted_context.index("Profil baglami:") < out.formatted_context.index("Hatirlanan baglam:")
     assert out.formatted_context.index("Hatirlanan baglam:") < out.formatted_context.index("Proje baglami (kisa):")
+
+
+def test_memory_relevance_project_scope_suppresses_other_project_memory():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="AYEX-IA projesinde sıradaki adım ne?",
+            message_mode="project_work",
+            message_domain="project",
+            message_intent="next_step",
+            active_project_id="ayex-ia",
+            core_project_context="Proje durumu:\n- ad=AYEX-IA\n- faz=Memory v1",
+            merged_memory=(
+                "Toolyflow project state update: SEO phase started.\n"
+                "AYEX-IA için onaylı hafıza akışı tasarlanıyor."
+            ),
+        )
+    )
+
+    assert "Proje durumu" in out.formatted_context
+    assert "Toolyflow" not in out.formatted_context
+    assert "onaylı hafıza" in out.formatted_context
+    assert "cross_project_memory" in out.suppressed_reasons
+
+
+def test_memory_relevance_infers_active_project_scope_from_canonical_context():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="Sıradaki proje adımı ne?",
+            message_mode="project_work",
+            message_domain="project",
+            core_project_context="Proje durumu:\n- ad=AYEX-IA\n- siradaki=memory apply",
+            merged_memory="MindBloom project state update: design phase started.",
+        )
+    )
+
+    assert "MindBloom" not in out.formatted_context
+    assert "cross_project_memory" in out.suppressed_reasons
+
+
+def test_memory_relevance_suppresses_stale_irrelevant_recalled_memory():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="AYEX-IA memory apply nasıl ilerliyor?",
+            message_mode="project_work",
+            message_domain="project",
+            active_project_id="ayex-ia",
+            core_project_context="AYEX-IA current phase: Memory v1",
+            merged_memory=(
+                "created_at=2020-01-01 eski kişisel alışveriş notu\n"
+                "AYEX-IA memory apply approval akışı"
+            ),
+        )
+    )
+
+    assert "alışveriş" not in out.formatted_context
+    assert "memory apply approval" in out.formatted_context
+    assert "stale_irrelevant_memory" in out.suppressed_reasons
+
+
+def test_memory_relevance_keeps_old_same_project_fact_behind_canonical_context():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="AYEX-IA kararı neydi?",
+            message_mode="project_work",
+            message_domain="project",
+            active_project_id="ayex-ia",
+            core_project_context="AYEX-IA current phase: Memory v1",
+            merged_memory="AYEX-IA decision created_at=2020-01-01: local-first operation is required.",
+        )
+    )
+
+    assert "local-first" in out.formatted_context
+    assert out.formatted_context.index("Proje baglami:") < out.formatted_context.index("Hatirlanan baglam:")
+
+
+def test_memory_relevance_suppresses_sensitive_recalled_line():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="Proje durumu ne?",
+            message_mode="project_work",
+            message_domain="project",
+            core_project_context="Proje durumu:\n- ad=AYEX-IA",
+            merged_memory="token=placeholder-sensitive-value\nAYEX-IA memory review bekliyor.",
+        )
+    )
+
+    assert "placeholder-sensitive-value" not in out.formatted_context
+    assert "memory review" in out.formatted_context
+    assert "sensitive_content" in out.suppressed_reasons
+
+
+def test_memory_relevance_suppresses_unrelated_live_domain_memory_for_project_work():
+    out = build_memory_relevance(
+        MemoryRelevanceInput(
+            text="Project State sıradaki adımı nedir?",
+            message_mode="project_work",
+            message_domain="project",
+            core_project_context="AYEX-IA Project State canonical source",
+            merged_memory="Bitcoin uzun vadeli fiyat değerlendirmesi\nProject State migration tamamlandı.",
+        )
+    )
+
+    assert "Bitcoin" not in out.formatted_context
+    assert "migration tamamlandı" in out.formatted_context
+    assert "cross_domain_memory" in out.suppressed_reasons

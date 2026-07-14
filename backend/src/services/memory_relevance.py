@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,8 @@ class MemoryRelevanceInput:
     merged_memory: str = ""
     max_profile_chars: int = 1400
     max_memory_chars: int = 1200
+    active_project_id: str = ""
+    stale_after_days: int = 120
 
 
 @dataclass(frozen=True)
@@ -110,8 +113,8 @@ def _build_candidates(text: str, *, source: str, payload: MemoryRelevanceInput, 
         if not key:
             continue
         score, reasons = _score_line(line, source=source, payload=payload)
-        stale_reason = _stale_contamination_reason(line)
-        if stale_reason:
+        suppression_reason = _suppression_reason(line, source=source, payload=payload)
+        if suppression_reason:
             out.append(
                 _MemoryCandidate(
                     source=source,
@@ -120,7 +123,7 @@ def _build_candidates(text: str, *, source: str, payload: MemoryRelevanceInput, 
                     reasons=tuple(reasons),
                     order=order,
                     suppressed=True,
-                    suppressed_reason=stale_reason,
+                    suppressed_reason=suppression_reason,
                 )
             )
             continue
@@ -244,6 +247,122 @@ def _stale_contamination_reason(line: str) -> str:
         if marker in low:
             return reason
     return ""
+
+
+def _suppression_reason(line: str, *, source: str, payload: MemoryRelevanceInput) -> str:
+    if _contains_sensitive_value(line):
+        return "sensitive_content"
+
+    stale_contamination = _stale_contamination_reason(line)
+    if stale_contamination:
+        return stale_contamination
+
+    if source != "recalled_memory":
+        return ""
+
+    active_project_id = _active_project_id(payload)
+    line_project_ids = _project_ids_in_text(line)
+    if active_project_id and line_project_ids and active_project_id not in line_project_ids:
+        return "cross_project_memory"
+
+    if _is_stale_irrelevant_memory(line, payload=payload, active_project_id=active_project_id, line_project_ids=line_project_ids):
+        return "stale_irrelevant_memory"
+
+    if _is_cross_domain_memory(line, payload=payload):
+        return "cross_domain_memory"
+    return ""
+
+
+def _active_project_id(payload: MemoryRelevanceInput) -> str:
+    explicit = _normalize_project_id(payload.active_project_id)
+    if explicit:
+        return explicit
+    context = _line_key(payload.core_project_context)
+    for project_id, aliases in _PROJECT_ALIASES.items():
+        if any(alias in context for alias in aliases):
+            return project_id
+    return ""
+
+
+def _project_ids_in_text(text: str) -> set[str]:
+    normalized = _line_key(text)
+    return {
+        project_id
+        for project_id, aliases in _PROJECT_ALIASES.items()
+        if any(alias in normalized for alias in aliases)
+    }
+
+
+def _normalize_project_id(value: str) -> str:
+    normalized = _line_key(value).replace(" ", "-")
+    for project_id, aliases in _PROJECT_ALIASES.items():
+        if normalized == project_id or any(alias.replace(" ", "-") == normalized for alias in aliases):
+            return project_id
+    return normalized
+
+
+def _is_stale_irrelevant_memory(
+    line: str,
+    *,
+    payload: MemoryRelevanceInput,
+    active_project_id: str,
+    line_project_ids: set[str],
+) -> bool:
+    match = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})(?:[T\s][0-9:.+-Z]+)?", line)
+    if not match:
+        return False
+    try:
+        observed_at = datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)), tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    age_days = (datetime.now(tz=timezone.utc) - observed_at).days
+    stale_after_days = max(1, min(3650, int(payload.stale_after_days or 120)))
+    if age_days <= stale_after_days:
+        return False
+    query_overlap = len(_tokens(payload.text) & _tokens(line))
+    same_project = bool(active_project_id and active_project_id in line_project_ids)
+    return query_overlap < 2 and not same_project
+
+
+def _is_cross_domain_memory(line: str, *, payload: MemoryRelevanceInput) -> bool:
+    project_work = str(payload.message_mode or "").strip().lower() == "project_work"
+    project_domain = str(payload.message_domain or "").strip().lower() == "project"
+    if not (project_work or project_domain):
+        return False
+    if len(_tokens(payload.text) & _tokens(line)) >= 2:
+        return False
+    low = _line_key(line)
+    return _contains_any(
+        low,
+        (
+            "bitcoin",
+            "kripto fiyat",
+            "coin fiyat",
+            "borsa fiyat",
+            "hisse fiyat",
+            "hava durumu",
+            "spor sonucu",
+            "magaza siparisi",
+        ),
+    )
+
+
+def _contains_sensitive_value(line: str) -> bool:
+    patterns = (
+        r"(?i)authorization\s*:\s*bearer\s+[^\s]{4,}",
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|pass|secret|jwt[_-]?secret)\s*[:=]\s*[^\s]{4,}",
+        r"(?i)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        r"\bsk-[A-Za-z0-9_-]{12,}\b",
+    )
+    return any(re.search(pattern, str(line or "")) for pattern in patterns)
+
+
+_PROJECT_ALIASES: dict[str, tuple[str, ...]] = {
+    "ayex-ia": ("ayex ia", "ayexia"),
+    "vadetakip": ("vadetakip", "vade takip"),
+    "toolyflow": ("toolyflow", "tooly flow"),
+    "mindbloom": ("mindbloom", "mind bloom"),
+}
 
 
 def _near_seen(key: str, seen: set[str]) -> bool:
