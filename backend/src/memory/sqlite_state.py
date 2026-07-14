@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import threading
 from datetime import datetime
@@ -148,8 +149,59 @@ class SQLiteStateStore:
                     );
                     CREATE INDEX IF NOT EXISTS idx_action_audit_created
                     ON action_audit(created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version TEXT PRIMARY KEY,
+                        applied_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS project_state (
+                        project_id TEXT PRIMARY KEY,
+                        purpose TEXT DEFAULT '',
+                        current_phase TEXT DEFAULT '',
+                        current_focus TEXT DEFAULT '',
+                        open_loops_json TEXT DEFAULT '[]',
+                        decisions_json TEXT DEFAULT '[]',
+                        risks_json TEXT DEFAULT '[]',
+                        next_actions_json TEXT DEFAULT '[]',
+                        source_refs_json TEXT DEFAULT '[]',
+                        last_reviewed_at TEXT DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        FOREIGN KEY(project_id) REFERENCES projects(id)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS project_state_proposals (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending_review',
+                        proposal_json TEXT NOT NULL,
+                        reason TEXT DEFAULT '',
+                        source TEXT DEFAULT 'user',
+                        created_at TEXT NOT NULL,
+                        reviewed_at TEXT DEFAULT '',
+                        FOREIGN KEY(project_id) REFERENCES projects(id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_project_state_proposals_project
+                    ON project_state_proposals(project_id, created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS project_state_audit (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        before_hash TEXT DEFAULT '',
+                        after_hash TEXT DEFAULT '',
+                        summary TEXT DEFAULT '',
+                        actor TEXT DEFAULT 'system',
+                        metadata_json TEXT DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_project_state_audit_project
+                    ON project_state_audit(project_id, created_at DESC);
                     """
                 )
+                self._migrate_project_state_v1(conn)
                 conn.commit()
             finally:
                 conn.close()
@@ -412,6 +464,17 @@ class SQLiteStateStore:
                         row["updated_at"],
                     ),
                 )
+                state = self._legacy_project_to_state(row)
+                self._insert_project_state(conn, state)
+                self._append_project_state_audit(
+                    conn,
+                    project_id=row["id"],
+                    event_type="project_state_created",
+                    before=None,
+                    after=state,
+                    summary="Canonical project state created with project record.",
+                    actor="project_service",
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -446,6 +509,33 @@ class SQLiteStateStore:
                         project_id,
                     ),
                 )
+                before_state = self._get_project_state_conn(conn, project_id)
+                state_updates = self._legacy_project_to_state(merged)
+                if before_state:
+                    state_updates.update(
+                        {
+                            "current_phase": str(
+                                dict(merged.get("metadata") or {}).get("current_phase")
+                                or before_state["current_phase"]
+                            ),
+                            "open_loops": before_state["open_loops"],
+                            "decisions": before_state["decisions"],
+                            "source_refs": before_state["source_refs"],
+                            "last_reviewed_at": before_state["last_reviewed_at"],
+                            "version": int(before_state["version"] or 1) + 1,
+                            "created_at": before_state["created_at"],
+                        }
+                    )
+                self._upsert_project_state(conn, state_updates)
+                self._append_project_state_audit(
+                    conn,
+                    project_id=project_id,
+                    event_type="legacy_project_sync",
+                    before=before_state,
+                    after=state_updates,
+                    summary="Compatibility project update synchronized to canonical state.",
+                    actor="project_service",
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -477,6 +567,217 @@ class SQLiteStateStore:
             finally:
                 conn.close()
         return [self._project_row_to_dict(row) for row in rows]
+
+    def get_project_state(self, project_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                return self._get_project_state_conn(conn, project_id)
+            finally:
+                conn.close()
+
+    def create_project_state_proposal(
+        self,
+        *,
+        project_id: str,
+        proposal: dict[str, Any],
+        reason: str = "",
+        source: str = "user",
+    ) -> dict[str, Any] | None:
+        if not self.get_project(project_id):
+            return None
+        row = {
+            "id": uuid4().hex[:12],
+            "project_id": project_id,
+            "status": "pending_review",
+            "proposal": dict(proposal or {}),
+            "reason": str(reason or "").strip(),
+            "source": str(source or "user").strip() or "user",
+            "created_at": _utc_now(),
+            "reviewed_at": "",
+        }
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO project_state_proposals(
+                        id, project_id, status, proposal_json, reason, source, created_at, reviewed_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["project_id"],
+                        row["status"],
+                        _json_dump(row["proposal"]),
+                        row["reason"],
+                        row["source"],
+                        row["created_at"],
+                        row["reviewed_at"],
+                    ),
+                )
+                self._append_project_state_audit(
+                    conn,
+                    project_id=project_id,
+                    event_type="project_state_proposal_created",
+                    before=None,
+                    after={"changed_fields": sorted(row["proposal"])},
+                    summary="Project state proposal created; canonical state was not changed.",
+                    actor=row["source"],
+                    metadata={"proposal_id": row["id"]},
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return row
+
+    def _migrate_project_state_v1(self, conn: sqlite3.Connection) -> None:
+        migration_version = "0001_project_state_v1"
+        exists = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (migration_version,),
+        ).fetchone()
+        if exists:
+            return
+
+        rows = conn.execute("SELECT * FROM projects ORDER BY created_at ASC").fetchall()
+        for db_row in rows:
+            project = self._project_row_to_dict(db_row)
+            state = self._legacy_project_to_state(project)
+            self._insert_project_state(conn, state)
+            self._append_project_state_audit(
+                conn,
+                project_id=project["id"],
+                event_type="project_state_migrated",
+                before=None,
+                after=state,
+                summary="Legacy project fields migrated to canonical project state.",
+                actor="schema_migration",
+                metadata={"migration": migration_version},
+            )
+        conn.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+            (migration_version, _utc_now()),
+        )
+
+    def _legacy_project_to_state(self, project: dict[str, Any]) -> dict[str, Any]:
+        metadata = dict(project.get("metadata") or {})
+        created_at = str(project.get("created_at") or _utc_now())
+        updated_at = str(project.get("updated_at") or created_at)
+        return {
+            "project_id": str(project.get("id") or ""),
+            "purpose": str(project.get("goal") or "").strip(),
+            "current_phase": str(metadata.get("current_phase") or "").strip(),
+            "current_focus": str(project.get("current_focus") or "").strip(),
+            "open_loops": self._string_list(metadata.get("open_loops")),
+            "decisions": self._string_list(metadata.get("decisions")),
+            "risks": self._string_list(project.get("blocked_by")) or self._string_list(metadata.get("risks")),
+            "next_actions": self._string_list(project.get("next_actions")),
+            "source_refs": self._string_list(metadata.get("source_refs")),
+            "last_reviewed_at": str(metadata.get("last_reviewed_at") or updated_at),
+            "version": 1,
+            "created_at": created_at,
+            "updated_at": updated_at,
+        }
+
+    def _insert_project_state(self, conn: sqlite3.Connection, state: dict[str, Any]) -> None:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO project_state(
+                project_id, purpose, current_phase, current_focus, open_loops_json, decisions_json,
+                risks_json, next_actions_json, source_refs_json, last_reviewed_at, version, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            self._project_state_values(state),
+        )
+
+    def _upsert_project_state(self, conn: sqlite3.Connection, state: dict[str, Any]) -> None:
+        conn.execute(
+            """
+            INSERT INTO project_state(
+                project_id, purpose, current_phase, current_focus, open_loops_json, decisions_json,
+                risks_json, next_actions_json, source_refs_json, last_reviewed_at, version, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(project_id) DO UPDATE SET
+                purpose=excluded.purpose,
+                current_phase=excluded.current_phase,
+                current_focus=excluded.current_focus,
+                open_loops_json=excluded.open_loops_json,
+                decisions_json=excluded.decisions_json,
+                risks_json=excluded.risks_json,
+                next_actions_json=excluded.next_actions_json,
+                source_refs_json=excluded.source_refs_json,
+                last_reviewed_at=excluded.last_reviewed_at,
+                version=excluded.version,
+                updated_at=excluded.updated_at
+            """,
+            self._project_state_values(state),
+        )
+
+    def _project_state_values(self, state: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            state["project_id"],
+            state.get("purpose", ""),
+            state.get("current_phase", ""),
+            state.get("current_focus", ""),
+            _json_dump(self._string_list(state.get("open_loops"))),
+            _json_dump(self._string_list(state.get("decisions"))),
+            _json_dump(self._string_list(state.get("risks"))),
+            _json_dump(self._string_list(state.get("next_actions"))),
+            _json_dump(self._string_list(state.get("source_refs"))),
+            state.get("last_reviewed_at", ""),
+            max(1, int(state.get("version") or 1)),
+            state.get("created_at") or _utc_now(),
+            state.get("updated_at") or _utc_now(),
+        )
+
+    def _get_project_state_conn(self, conn: sqlite3.Connection, project_id: str) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM project_state WHERE project_id = ?", (project_id,)).fetchone()
+        return self._project_state_row_to_dict(row) if row else None
+
+    def _append_project_state_audit(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        project_id: str,
+        event_type: str,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        summary: str,
+        actor: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO project_state_audit(
+                id, project_id, event_type, before_hash, after_hash, summary, actor, metadata_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                uuid4().hex[:12],
+                project_id,
+                event_type,
+                self._state_hash(before),
+                self._state_hash(after),
+                summary,
+                actor,
+                _json_dump(dict(metadata or {})),
+                _utc_now(),
+            ),
+        )
+
+    @staticmethod
+    def _state_hash(value: dict[str, Any] | None) -> str:
+        if not value:
+            return ""
+        canonical = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _string_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item).strip() for item in value if str(item or "").strip()]
 
     def record_decision(
         self,
@@ -730,6 +1031,9 @@ class SQLiteStateStore:
             "long_term_memory",
             "project_memory",
             "projects",
+            "project_state",
+            "project_state_proposals",
+            "project_state_audit",
             "decision_history",
             "action_audit",
         )
@@ -780,6 +1084,23 @@ class SQLiteStateStore:
             "next_actions": list(_json_load(row["next_actions_json"], [])),
             "blocked_by": list(_json_load(row["blocked_by_json"], [])),
             "metadata": dict(_json_load(row["metadata_json"], {})),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _project_state_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "project_id": row["project_id"],
+            "purpose": row["purpose"],
+            "current_phase": row["current_phase"],
+            "current_focus": row["current_focus"],
+            "open_loops": list(_json_load(row["open_loops_json"], [])),
+            "decisions": list(_json_load(row["decisions_json"], [])),
+            "risks": list(_json_load(row["risks_json"], [])),
+            "next_actions": list(_json_load(row["next_actions_json"], [])),
+            "source_refs": list(_json_load(row["source_refs_json"], [])),
+            "last_reviewed_at": row["last_reviewed_at"],
+            "version": int(row["version"] or 1),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

@@ -27,3 +27,25 @@ class ProjectService:
 
     def list(self, *, limit: int = 24, include_archived: bool = False) -> list[dict[str, Any]]:
         return self.state_store.list_projects(limit=limit, include_archived=include_archived)
+
+    def get_state(self, project_id: str) -> dict[str, Any] | None:
+        project = self.get(project_id)
+        state = self.state_store.get_project_state(project_id)
+        if not project or not state:
+            return None
+        return {**state, "project_name": project["name"], "status": project["status"]}
+
+    def create_state_proposal(
+        self,
+        project_id: str,
+        *,
+        proposal: dict[str, Any],
+        reason: str = "",
+        source: str = "user",
+    ) -> dict[str, Any] | None:
+        return self.state_store.create_project_state_proposal(
+            project_id=project_id,
+            proposal=proposal,
+            reason=reason,
+            source=source,
+        )

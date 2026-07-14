@@ -155,6 +155,52 @@ class ProjectListResponse(BaseModel):
     projects: list[ProjectRecord] = Field(default_factory=list)
 
 
+class ProjectStateResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    project_id: str
+    project_name: str
+    status: str
+    purpose: str = ""
+    current_phase: str = ""
+    current_focus: str = ""
+    open_loops: list[str] = Field(default_factory=list)
+    decisions: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+    source_refs: list[str] = Field(default_factory=list)
+    last_reviewed_at: str = ""
+    freshness: str = "unknown"
+    version: int = 1
+    created_at: str
+    updated_at: str
+
+
+class ProjectStateProposalRequest(BaseModel):
+    purpose: Optional[str] = Field(default=None, max_length=1000)
+    current_phase: Optional[str] = Field(default=None, max_length=240)
+    current_focus: Optional[str] = Field(default=None, max_length=500)
+    open_loops: Optional[list[str]] = None
+    decisions: Optional[list[str]] = None
+    risks: Optional[list[str]] = None
+    next_actions: Optional[list[str]] = None
+    source_refs: Optional[list[str]] = None
+    reason: str = Field(default="", max_length=500)
+    source: str = Field(default="user", max_length=80)
+
+
+class ProjectStateProposalResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = False
+    proposal_only: bool = True
+    id: str
+    project_id: str
+    status: str = "pending_review"
+    changed_fields: list[str] = Field(default_factory=list)
+    summary: str
+    created_at: str
+
+
 class ProjectCockpitItemResponse(BaseModel):
     id: str
     name: str

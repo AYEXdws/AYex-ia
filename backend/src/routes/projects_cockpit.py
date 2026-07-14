@@ -70,16 +70,37 @@ def _read_project_rows() -> list[dict[str, Any]]:
     try:
         rows = conn.execute(
             """
-            SELECT id, name, goal, status, priority, current_focus, next_actions_json,
-                   blocked_by_json, metadata_json, created_at, updated_at
-            FROM projects
-            ORDER BY priority DESC, updated_at DESC
+            SELECT p.id, p.name, p.goal, p.status, p.priority, p.current_focus, p.next_actions_json,
+                   p.blocked_by_json, p.metadata_json, p.created_at, p.updated_at,
+                   ps.purpose AS state_purpose,
+                   ps.current_phase AS state_current_phase,
+                   ps.current_focus AS state_current_focus,
+                   ps.open_loops_json AS state_open_loops_json,
+                   ps.decisions_json AS state_decisions_json,
+                   ps.risks_json AS state_risks_json,
+                   ps.next_actions_json AS state_next_actions_json,
+                   COALESCE(NULLIF(ps.last_reviewed_at, ''), ps.updated_at, p.updated_at) AS state_updated_at
+            FROM projects p
+            LEFT JOIN project_state ps ON ps.project_id = p.id
+            ORDER BY p.priority DESC, state_updated_at DESC
             LIMIT ?
             """,
             (MAX_PROJECTS,),
         ).fetchall()
     except sqlite3.Error:
-        return []
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, name, goal, status, priority, current_focus, next_actions_json,
+                       blocked_by_json, metadata_json, created_at, updated_at
+                FROM projects
+                ORDER BY priority DESC, updated_at DESC
+                LIMIT ?
+                """,
+                (MAX_PROJECTS,),
+            ).fetchall()
+        except sqlite3.Error:
+            return []
     finally:
         conn.close()
     return [dict(row) for row in rows]
@@ -111,23 +132,41 @@ def _read_decision_counts() -> dict[str, int]:
 
 def _safe_project_item(row: dict[str, Any], *, decision_counts: dict[str, int]) -> ProjectCockpitItemResponse:
     metadata = _json_dict(row.get("metadata_json"))
-    next_actions = _json_list(row.get("next_actions_json"))
-    blocked_by = _json_list(row.get("blocked_by_json"))
+    state_available = row.get("state_updated_at") is not None
+    next_actions = _json_list(
+        row.get("state_next_actions_json") if state_available else row.get("next_actions_json")
+    )
+    risks = _json_list(row.get("state_risks_json") if state_available else row.get("blocked_by_json"))
+    open_loops = _json_list(row.get("state_open_loops_json")) if state_available else []
+    state_decisions = _json_list(row.get("state_decisions_json")) if state_available else []
     project_id = str(row.get("id") or "")
     name = _redact_text(str(row.get("name") or "Untitled project"), limit=80)
-    focus = _redact_text(str(row.get("current_focus") or row.get("goal") or ""), limit=MAX_TEXT_CHARS)
+    phase = _redact_text(str(row.get("state_current_phase") or ""), limit=80)
+    focus = _redact_text(
+        str(
+            row.get("state_current_focus")
+            or row.get("current_focus")
+            or row.get("state_purpose")
+            or row.get("goal")
+            or ""
+        ),
+        limit=MAX_TEXT_CHARS,
+    )
     next_note = _redact_text(str(next_actions[0]) if next_actions else "", limit=MAX_TEXT_CHARS)
-    summary = focus or f"{name} icin proje ozeti henuz zayif."
+    summary = " · ".join(part for part in (phase, focus) if part) or f"{name} icin proje ozeti henuz zayif."
     return ProjectCockpitItemResponse(
         id=project_id,
         name=name,
         status=_redact_text(str(row.get("status") or "unknown"), limit=40),
         priority=int(row.get("priority") or 3),
-        updated_at=str(row.get("updated_at") or ""),
+        updated_at=str(row.get("state_updated_at") or row.get("updated_at") or ""),
         summary=summary,
-        open_loops_count=_count_metadata_items(metadata, "open_loops", "open_loop_ids"),
-        decisions_count=max(decision_counts.get(project_id, 0), _count_metadata_items(metadata, "decisions", "decision_ids")),
-        risks_count=max(len(blocked_by), _count_metadata_items(metadata, "risks", "risk_ids")),
+        open_loops_count=len(open_loops) if state_available else _count_metadata_items(metadata, "open_loops", "open_loop_ids"),
+        decisions_count=max(
+            decision_counts.get(project_id, 0),
+            len(state_decisions) if state_available else _count_metadata_items(metadata, "decisions", "decision_ids"),
+        ),
+        risks_count=len(risks) if state_available else _count_metadata_items(metadata, "risks", "risk_ids"),
         next_actions_count=len(next_actions),
         redacted_note=next_note or "Ham proje notu gosterilmiyor.",
     )
