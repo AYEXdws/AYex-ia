@@ -298,6 +298,7 @@ class SQLiteStateStore:
                 )
                 self._migrate_project_state_v1(conn)
                 self._migrate_memory_reconciliation_v1(conn)
+                self._migrate_low_risk_action_reconciliation_v1(conn)
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0002_memory_records_v1", _utc_now()),
@@ -313,6 +314,10 @@ class SQLiteStateStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0005_memory_reconciliation_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0006_low_risk_action_reconciliation_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -919,6 +924,404 @@ class SQLiteStateStore:
                 conn.close()
         return row
 
+    def prepare_low_risk_action_execution(
+        self,
+        *,
+        execution_id: str,
+        operation_id: str,
+        audit_event_id: str,
+        proposal_id: str,
+        approval_id: str,
+        operation: str,
+        target: str,
+        result_hash: str,
+    ) -> dict[str, Any]:
+        """Reserve one approval-bound execution and its audit row atomically."""
+
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+                if existing:
+                    conn.commit()
+                    return self._low_risk_action_execution_row_to_dict(existing)
+                proposal = conn.execute(
+                    "SELECT status FROM low_risk_action_proposals WHERE id=?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal:
+                    raise ValueError("action_proposal_not_found")
+                if str(proposal["status"]) != "approval_pending":
+                    raise ValueError("action_proposal_not_executable")
+                conn.execute(
+                    """
+                    INSERT INTO low_risk_action_executions(
+                        id, proposal_id, approval_id, operation, status, target,
+                        result_hash, rollback_status, operation_id,
+                        reconciliation_status, audit_event_id, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, 'preparing', ?, ?, 'unavailable', ?,
+                             'file_write_required', ?, ?, ?)
+                    """,
+                    (
+                        execution_id,
+                        proposal_id,
+                        approval_id,
+                        operation,
+                        target,
+                        result_hash,
+                        operation_id,
+                        audit_event_id,
+                        now,
+                        now,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE low_risk_action_proposals SET status='executing', updated_at=? WHERE id=?",
+                    (now, proposal_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO action_audit(
+                        id, action_type, target, scope, status, approval_state,
+                        summary, metadata_json, created_at
+                    ) VALUES(?, ?, ?, 'docs/operator-output', 'prepared', 'pending', ?, ?, ?)
+                    """,
+                    (
+                        audit_event_id,
+                        operation,
+                        target,
+                        "Approved operator document execution prepared.",
+                        _json_dump(
+                            {
+                                "operation_id": operation_id,
+                                "proposal_id": proposal_id,
+                                "execution_id": execution_id,
+                                "reconciliation_status": "file_write_required",
+                            }
+                        ),
+                        now,
+                    ),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id) or {}
+
+    def get_low_risk_action_execution_by_operation(self, operation_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._low_risk_action_execution_row_to_dict(row) if row else None
+
+    def record_low_risk_action_file_result(self, execution_id: str) -> dict[str, Any]:
+        """Commit file-created state, proposal state and audit state together."""
+
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id=?",
+                    (execution_id,),
+                ).fetchone()
+                if not row:
+                    raise ValueError("action_execution_not_found")
+                if (
+                    str(row["status"]) != "preparing"
+                    or str(row["reconciliation_status"]) != "file_write_required"
+                ):
+                    raise ValueError("action_execution_state_invalid")
+                conn.execute(
+                    """
+                    UPDATE low_risk_action_executions
+                    SET status='executed', rollback_status='available',
+                        reconciliation_status='approval_sync_required', updated_at=?
+                    WHERE id=?
+                    """,
+                    (now, execution_id),
+                )
+                conn.execute(
+                    "UPDATE low_risk_action_proposals SET status='executed', updated_at=? WHERE id=?",
+                    (now, row["proposal_id"]),
+                )
+                conn.execute(
+                    """
+                    UPDATE action_audit
+                    SET status='reconciliation_required', approval_state='pending',
+                        summary=?, metadata_json=?
+                    WHERE id=?
+                    """,
+                    (
+                        "Operator document created; approval ledger synchronization required.",
+                        _json_dump(
+                            {
+                                "operation_id": row["operation_id"],
+                                "proposal_id": row["proposal_id"],
+                                "execution_id": execution_id,
+                                "reconciliation_status": "approval_sync_required",
+                            }
+                        ),
+                        row["audit_event_id"],
+                    ),
+                )
+                if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("action_audit_event_missing")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id) or {}
+
+    def mark_low_risk_action_consistent(self, execution_id: str) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id=?",
+                    (execution_id,),
+                ).fetchone()
+                if not row:
+                    raise ValueError("action_execution_not_found")
+                if str(row["status"]) != "executed" or str(row["reconciliation_status"]) not in {
+                    "approval_sync_required",
+                    "consistent",
+                }:
+                    raise ValueError("action_execution_state_invalid")
+                conn.execute(
+                    "UPDATE low_risk_action_executions SET reconciliation_status='consistent', updated_at=? WHERE id=?",
+                    (now, execution_id),
+                )
+                conn.execute(
+                    """
+                    UPDATE action_audit
+                    SET status='ok', approval_state='used', summary=?, metadata_json=?
+                    WHERE id=?
+                    """,
+                    (
+                        "Approved operator document created.",
+                        _json_dump(
+                            {
+                                "operation_id": row["operation_id"],
+                                "proposal_id": row["proposal_id"],
+                                "execution_id": execution_id,
+                                "reconciliation_status": "consistent",
+                            }
+                        ),
+                        row["audit_event_id"],
+                    ),
+                )
+                if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("action_audit_event_missing")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id) or {}
+
+    def set_low_risk_action_reconciliation_status(
+        self,
+        execution_id: str,
+        status: str,
+    ) -> dict[str, Any] | None:
+        allowed = {"file_missing", "content_mismatch", "state_sync_required"}
+        if status not in allowed:
+            raise ValueError("invalid_action_reconciliation_status")
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id=?",
+                    (execution_id,),
+                ).fetchone()
+                if not row:
+                    conn.commit()
+                    return None
+                conn.execute(
+                    "UPDATE low_risk_action_executions SET reconciliation_status=?, updated_at=? WHERE id=?",
+                    (status, now, execution_id),
+                )
+                conn.execute(
+                    """
+                    UPDATE action_audit
+                    SET status='reconciliation_required', summary=?, metadata_json=?
+                    WHERE id=?
+                    """,
+                    (
+                        "Operator action requires manual reconciliation.",
+                        _json_dump(
+                            {
+                                "operation_id": row["operation_id"],
+                                "proposal_id": row["proposal_id"],
+                                "execution_id": execution_id,
+                                "reconciliation_status": status,
+                            }
+                        ),
+                        row["audit_event_id"],
+                    ),
+                )
+                if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("action_audit_event_missing")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id)
+
+    def prepare_low_risk_action_undo(
+        self,
+        execution_id: str,
+        *,
+        undo_operation_id: str,
+        undo_audit_event_id: str,
+        actor: str,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id=?",
+                    (execution_id,),
+                ).fetchone()
+                if not row:
+                    raise ValueError("action_execution_not_found")
+                if str(row["status"]) == "undone":
+                    conn.commit()
+                    return self._low_risk_action_execution_row_to_dict(row)
+                if str(row["status"]) != "executed" or str(row["rollback_status"]) != "available":
+                    raise ValueError("action_rollback_not_available")
+                if str(row["reconciliation_status"]) not in {"consistent", "undo_pending"}:
+                    raise ValueError("action_reconciliation_required")
+                conn.execute(
+                    """
+                    UPDATE low_risk_action_executions
+                    SET reconciliation_status='undo_pending', undo_operation_id=?, updated_at=?
+                    WHERE id=?
+                    """,
+                    (undo_operation_id, now, execution_id),
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO action_audit(
+                        id, action_type, target, scope, status, approval_state,
+                        summary, metadata_json, created_at
+                    ) VALUES(?, 'document.undo', ?, 'docs/operator-output', 'prepared',
+                             'operator_confirmed', ?, ?, ?)
+                    """,
+                    (
+                        undo_audit_event_id,
+                        row["target"],
+                        "Operator document rollback prepared.",
+                        _json_dump(
+                            {
+                                "operation_id": undo_operation_id,
+                                "execution_id": execution_id,
+                                "actor": str(actor or "operator")[:80],
+                                "reconciliation_status": "undo_pending",
+                            }
+                        ),
+                        now,
+                    ),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id) or {}
+
+    def complete_low_risk_action_undo(
+        self,
+        execution_id: str,
+        *,
+        undo_audit_event_id: str,
+        actor: str,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id=?",
+                    (execution_id,),
+                ).fetchone()
+                if not row:
+                    raise ValueError("action_execution_not_found")
+                if str(row["status"]) == "undone":
+                    conn.commit()
+                    return self._low_risk_action_execution_row_to_dict(row)
+                if str(row["reconciliation_status"]) != "undo_pending":
+                    raise ValueError("action_undo_not_prepared")
+                conn.execute(
+                    """
+                    UPDATE low_risk_action_executions
+                    SET status='undone', rollback_status='used',
+                        reconciliation_status='consistent', updated_at=?
+                    WHERE id=?
+                    """,
+                    (now, execution_id),
+                )
+                conn.execute(
+                    "UPDATE low_risk_action_proposals SET status='undone', updated_at=? WHERE id=?",
+                    (now, row["proposal_id"]),
+                )
+                conn.execute(
+                    """
+                    UPDATE action_audit
+                    SET status='ok', summary=?, metadata_json=?
+                    WHERE id=?
+                    """,
+                    (
+                        "Operator-created document rolled back.",
+                        _json_dump(
+                            {
+                                "operation_id": row["undo_operation_id"],
+                                "execution_id": execution_id,
+                                "actor": str(actor or "operator")[:80],
+                                "reconciliation_status": "consistent",
+                            }
+                        ),
+                        undo_audit_event_id,
+                    ),
+                )
+                if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                    raise ValueError("action_undo_audit_event_missing")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id) or {}
+
     def get_low_risk_action_execution(self, execution_id: str) -> dict[str, Any] | None:
         with self._lock:
             conn = self._connect()
@@ -929,7 +1332,7 @@ class SQLiteStateStore:
                 ).fetchone()
             finally:
                 conn.close()
-        return dict(row) if row else None
+        return self._low_risk_action_execution_row_to_dict(row) if row else None
 
     def mark_low_risk_action_undone(self, execution_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -1317,6 +1720,30 @@ class SQLiteStateStore:
             conn.execute(
                 "ALTER TABLE memory_records ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'unknown'"
             )
+
+    def _migrate_low_risk_action_reconciliation_v1(self, conn: sqlite3.Connection) -> None:
+        columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(low_risk_action_executions)").fetchall()
+        }
+        additions = {
+            "operation_id": "TEXT NOT NULL DEFAULT ''",
+            "reconciliation_status": "TEXT NOT NULL DEFAULT 'unknown'",
+            "audit_event_id": "TEXT NOT NULL DEFAULT ''",
+            "undo_operation_id": "TEXT NOT NULL DEFAULT ''",
+        }
+        for name, declaration in additions.items():
+            if name not in columns:
+                conn.execute(
+                    f"ALTER TABLE low_risk_action_executions ADD COLUMN {name} {declaration}"
+                )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_low_risk_action_executions_operation
+            ON low_risk_action_executions(operation_id)
+            WHERE operation_id <> ''
+            """
+        )
 
     def _legacy_project_to_state(self, project: dict[str, Any]) -> dict[str, Any]:
         metadata = dict(project.get("metadata") or {})
@@ -1877,6 +2304,16 @@ class SQLiteStateStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    def _low_risk_action_execution_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        result = dict(row)
+        reconciliation_status = str(result.get("reconciliation_status") or "unknown")
+        result["operation_id"] = str(result.get("operation_id") or "")
+        result["audit_event_id"] = str(result.get("audit_event_id") or "")
+        result["undo_operation_id"] = str(result.get("undo_operation_id") or "")
+        result["reconciliation_status"] = reconciliation_status
+        result["reconciliation_required"] = reconciliation_status != "consistent"
+        return result
 
     def _repo_observation_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

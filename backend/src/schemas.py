@@ -324,6 +324,19 @@ class LowRiskActionExecutionResponse(BaseModel):
     status: str
     target: str
     rollback_status: str
+    operation_id: str = ""
+    audit_event_id: str = ""
+    reconciliation_status: Literal[
+        "unknown",
+        "file_write_required",
+        "approval_sync_required",
+        "consistent",
+        "undo_pending",
+        "file_missing",
+        "content_mismatch",
+        "state_sync_required",
+    ] = "unknown"
+    reconciliation_required: bool = False
     created_at: str
     updated_at: str
 

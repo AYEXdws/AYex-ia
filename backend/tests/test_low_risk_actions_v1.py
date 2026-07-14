@@ -85,7 +85,24 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
     )
     assert execution.status == "executed"
     assert execution.rollback_status == "available"
+    assert execution.operation_id.startswith("actop_")
+    assert execution.audit_event_id.startswith("actaudit_")
+    assert execution.reconciliation_status == "consistent"
+    assert execution.reconciliation_required is False
     assert target.exists()
+    assert services.state.counts()["low_risk_action_executions"] == 1
+
+    repeated = execute_low_risk_action_proposal(
+        proposal.id,
+        LowRiskActionExecuteRequest(
+            approval_id=approval.approval_id,
+            session_id="session-1",
+            confirm=True,
+        ),
+        _request(),
+        services=services,
+    )
+    assert repeated.id == execution.id
     assert services.state.counts()["low_risk_action_executions"] == 1
 
     undone = undo_low_risk_action_execution(
@@ -97,6 +114,15 @@ def test_document_action_requires_exact_approval_then_supports_undo(tmp_path):
     assert undone.status == "undone"
     assert undone.rollback_status == "used"
     assert not target.exists()
+
+    repeated_undo = undo_low_risk_action_execution(
+        execution.id,
+        LowRiskActionUndoRequest(confirm=True),
+        _request(),
+        services=services,
+    )
+    assert repeated_undo.id == execution.id
+    assert repeated_undo.status == "undone"
 
 
 def test_wrong_session_cannot_use_action_approval(tmp_path):

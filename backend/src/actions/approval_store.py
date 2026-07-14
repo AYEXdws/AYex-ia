@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import os
+import tempfile
 import uuid
-import base64
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+import fcntl
 
 from backend.src.actions.audit_log import redact_action_text_preview
 from backend.src.actions.boundary import ActionBoundaryDecision
@@ -24,6 +28,18 @@ DEFAULT_PATCH_PROPOSAL_DIR = Path(".ayex/patch_proposals")
 
 
 class PatchBindingError(ValueError):
+    pass
+
+
+class ApprovalStoreError(RuntimeError):
+    pass
+
+
+class ApprovalStoreCorruptError(ApprovalStoreError):
+    pass
+
+
+class ApprovalTransitionError(ApprovalStoreError):
     pass
 
 
@@ -144,9 +160,10 @@ def build_approval_contract_v1(record: dict, boundary: ActionBoundaryDecision) -
 
 def append_approval_event(path: str | Path, event: dict) -> None:
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(_jsonable(event), ensure_ascii=False, sort_keys=True) + "\n")
+    with _approval_store_lock(target):
+        events = _read_events_unlocked(target, strict=True)
+        _validate_event_transition(events, event)
+        _append_approval_event_unlocked(target, event)
 
 
 def create_pending_approval(
@@ -219,12 +236,19 @@ def validate_approval(
     now: datetime | None = None,
     expected_patch_binding: dict | None = None,
 ) -> dict:
-    record = load_approval_state(path, approval_id)
+    try:
+        record = _load_approval_state_strict(path, approval_id)
+    except ApprovalStoreCorruptError:
+        return _validation(False, "approval_store_corrupt", approval_id=approval_id)
     if not record:
         return _validation(False, "approval_not_found", approval_id=approval_id)
     if record.get("status") != "pending":
         return _validation(False, f"approval_not_pending:{record.get('status')}", record=record)
-    if _parse_time(str(record.get("expires_at") or "")) <= (now or utc_now()):
+    try:
+        expired = approval_is_expired(record, now=now)
+    except (TypeError, ValueError):
+        return _validation(False, "approval_expiry_invalid", record=record)
+    if expired:
         return _validation(False, "approval_expired", record=record)
     if str(record.get("user_id") or "") != str(user_id or "default"):
         return _validation(False, "approval_user_mismatch", record=record)
@@ -256,16 +280,20 @@ def validate_approval(
 
 
 def mark_approval_used(path: str | Path, record: dict, *, now: datetime | None = None) -> dict:
-    used_at = now or utc_now()
-    event = {
-        **record,
-        "event": "used",
-        "status": "used",
-        "used_at": _iso(used_at),
-    }
-    event["approval_signature"] = approval_signature(event)
-    append_approval_event(path, event)
-    return event
+    target = Path(path)
+    with _approval_store_lock(target):
+        events = _read_events_unlocked(target, strict=True)
+        current = _latest_event(events, str(record.get("approval_id") or ""))
+        _validate_pending_transition_source(current, record, now=now)
+        event = {
+            **current,
+            "event": "used",
+            "status": "used",
+            "used_at": _iso(now or utc_now()),
+        }
+        event["approval_signature"] = approval_signature(event)
+        _append_approval_event_unlocked(target, event)
+        return event
 
 
 def approval_is_expired(record: dict, now: datetime | None = None) -> bool:
@@ -425,12 +453,19 @@ def validate_patch_apply_approval(
         approval_id = str(approval_id_or_record or "")
         if approval_path is None:
             return _validation(False, "approval_path_required", approval_id=approval_id)
-        record = load_approval_state(approval_path, approval_id)
+        try:
+            record = _load_approval_state_strict(approval_path, approval_id)
+        except ApprovalStoreCorruptError:
+            return _validation(False, "approval_store_corrupt", approval_id=approval_id)
     if not record:
         return _validation(False, "approval_not_found", approval_id=approval_id)
     if record.get("status") != "pending":
         return _validation(False, f"approval_not_pending:{record.get('status')}", record=record)
-    if _parse_time(str(record.get("expires_at") or "")) <= (now or utc_now()):
+    try:
+        expired = approval_is_expired(record, now=now)
+    except (TypeError, ValueError):
+        return _validation(False, "approval_expiry_invalid", record=record)
+    if expired:
         return _validation(False, "approval_expired", record=record)
     if str(record.get("user_id") or "") != str(user_id or "default"):
         return _validation(False, "approval_user_mismatch", record=record)
@@ -700,18 +735,156 @@ def _validation(ok: bool, reason: str, *, record: dict | None = None, approval_i
 
 
 def _read_events(path: str | Path) -> list[dict]:
+    return _read_events_unlocked(Path(path), strict=False)
+
+
+def _read_events_unlocked(path: str | Path, *, strict: bool) -> list[dict]:
     target = Path(path)
     if not target.exists():
         return []
-    events = []
-    for line in target.read_text(encoding="utf-8").splitlines():
+    try:
+        payload = target.read_bytes()
+        text = payload.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        if strict:
+            raise ApprovalStoreCorruptError("approval_store_unreadable") from exc
+        return []
+    if strict and payload and not payload.endswith(b"\n"):
+        raise ApprovalStoreCorruptError("approval_store_partial_line")
+    events: list[dict] = []
+    for line in text.splitlines():
         if not line.strip():
             continue
         try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if strict:
+                raise ApprovalStoreCorruptError("approval_store_malformed_json") from exc
             continue
+        if not isinstance(event, dict):
+            if strict:
+                raise ApprovalStoreCorruptError("approval_store_event_invalid")
+            continue
+        events.append(event)
     return events
+
+
+def _load_approval_state_strict(path: str | Path, approval_id: str) -> dict | None:
+    return _latest_event(_read_events_unlocked(path, strict=True), approval_id)
+
+
+def _latest_event(events: list[dict], approval_id: str) -> dict | None:
+    latest: dict | None = None
+    expected = str(approval_id or "")
+    for event in events:
+        if str(event.get("approval_id") or "") == expected:
+            latest = event
+    return latest
+
+
+@contextmanager
+def _approval_store_lock(target: Path) -> Iterator[None]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.with_name(f"{target.name}.lock")
+    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+
+def _validate_event_transition(events: list[dict], event: dict) -> None:
+    if not isinstance(event, dict):
+        raise ApprovalStoreError("approval_event_invalid")
+    approval_id = str(event.get("approval_id") or "").strip()
+    if not approval_id:
+        raise ApprovalStoreError("approval_id_required")
+    event_type = str(event.get("event") or "")
+    status = str(event.get("status") or "")
+    current = _latest_event(events, approval_id)
+    if event_type == "created" and status == "pending":
+        if current is not None:
+            raise ApprovalTransitionError("approval_id_already_exists")
+        if not hmac.compare_digest(str(event.get("approval_signature") or ""), approval_signature(event)):
+            raise ApprovalTransitionError("approval_signature_mismatch")
+        return
+    if (event_type, status) not in {("used", "used"), ("revoked", "revoked")}:
+        raise ApprovalTransitionError("approval_transition_unsupported")
+    _validate_pending_transition_source(current, event)
+
+
+def _validate_pending_transition_source(current: dict | None, source: dict, *, now: datetime | None = None) -> None:
+    approval_id = str(source.get("approval_id") or "")
+    if current is None:
+        raise ApprovalTransitionError("approval_not_found")
+    current_status = str(current.get("status") or "")
+    if current_status != "pending":
+        raise ApprovalTransitionError(f"approval_not_pending:{current_status}")
+    try:
+        expired = approval_is_expired(current, now=now)
+    except (TypeError, ValueError) as exc:
+        raise ApprovalTransitionError("approval_expiry_invalid") from exc
+    if expired:
+        raise ApprovalTransitionError("approval_expired")
+    if current.get("single_use") is not True:
+        raise ApprovalTransitionError("approval_single_use_required")
+    if str(current.get("approval_id") or "") != approval_id:
+        raise ApprovalTransitionError("approval_id_mismatch")
+    current_signature = str(current.get("approval_signature") or "")
+    source_signature = str(source.get("approval_signature") or "")
+    if not hmac.compare_digest(current_signature, approval_signature(current)):
+        raise ApprovalTransitionError("approval_signature_mismatch")
+    if not hmac.compare_digest(source_signature, approval_signature(source)):
+        raise ApprovalTransitionError("approval_signature_mismatch")
+    if _signature_payload(current) != _signature_payload(source):
+        raise ApprovalTransitionError("approval_transition_binding_mismatch")
+
+
+def _append_approval_event_unlocked(target: Path, event: dict) -> None:
+    try:
+        existing = target.read_bytes() if target.exists() else b""
+    except OSError as exc:
+        raise ApprovalStoreError("approval_store_read_failed") from exc
+    if existing and not existing.endswith(b"\n"):
+        raise ApprovalStoreCorruptError("approval_store_partial_line")
+    serialized = json.dumps(_jsonable(event), ensure_ascii=False, sort_keys=True).encode("utf-8") + b"\n"
+    _replace_approval_store_bytes_unlocked(target, existing + serialized)
+
+
+def _replace_approval_store_bytes_unlocked(target: Path, payload: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.exists():
+            os.chmod(temporary_path, target.stat().st_mode & 0o777)
+        else:
+            os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, target)
+        temporary_path = None
+        _fsync_directory(target.parent)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def _fsync_directory(path: Path) -> None:
+    directory_fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
 
 
 def _parse_time(value: str) -> datetime:
