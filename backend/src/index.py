@@ -41,14 +41,14 @@ FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_INDEX = FRONTEND_DIST / "index.html"
 API_PREFIXES = ("/auth", "/chat", "/action", "/actions", "/events", "/health", "/sessions", "/profile", "/public", "/projects", "/self", "/operator", "/memory", "/insights", "/usage", "/audio", "/voice", "/tts", "/event", "/intel")
 
-app = FastAPI(title="AYEX Backend", version="0.2.0")
+app = FastAPI(title="AYEX Backend", version="1.0.0")
 app.add_middleware(RequestMetricsMiddleware)
 app.add_middleware(AuthMiddleware)
 app.state.services = build_services()
 log_event(
     logger,
     "app_init",
-    version="0.2.0",
+    version="1.0.0",
     web_mvp_only=app.state.services.settings.web_mvp_only,
     frontend_dist_exists=FRONTEND_DIST.exists(),
 )

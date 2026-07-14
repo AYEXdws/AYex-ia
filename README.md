@@ -23,7 +23,21 @@ Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlü
 - Primary interaction surfaces: `/chat` and `/action`
 - Self-observation: bounded, read-only repo metadata and proposal previews
 
-Current release line: `v0.3 Truth Baseline`.
+Current release line: `v1.0 local operator candidate`.
+
+## V1 Capability Map
+
+- Operator truth: `GET /operator/snapshot`
+- Canonical project state: `GET /projects/{id}/state`
+- Proposal-only project updates: `POST /projects/{id}/state-proposals`
+- Normal and NDJSON chat: `POST /chat`, `POST /chat/stream`
+- Reviewed memory lifecycle: approve, reject, apply and undo
+- Approval-bound low-risk actions: proposal, exact approval, execute and undo
+- Repo Intelligence: bounded observation and proposal-only architecture direction
+
+Chat context precedence is fixed: current message, recent session, active project, approved memory, profile, then optional repo/intel metadata. Project state and approved memory are canonical; old conversation similarity cannot override them.
+
+Repo observation is on demand. Normal login does not scan the repository. Model-assisted Reader/Architect reasoning is optional through `use_model=true`; deterministic bounded metadata is the default and fallback.
 
 ## Bu Repo Simdi Ne Iceriyor
 
@@ -75,6 +89,23 @@ Bu reset sonrasinda cekirdek disi sayilan alanlar:
 5. Safe Actions v1
 6. Repo Reader ve Architect proposal katmanı
 7. v1 hardening
+
+All seven v1 steps are implemented on the local integration branch. Release/push is a separate owner decision.
+
+## Safety Boundary
+
+- Memory writes require reviewed state, explicit apply confirmation, audit and undo.
+- Low-risk document creation requires a persisted proposal, session-bound signed approval and separate execute confirmation.
+- The legacy generic filesystem write path is fail-closed.
+- Repo Intelligence never returns `.env*`, `.ayex`, raw file contents, private payloads or diffs.
+- Self-change output is proposal-only; patch apply, commit and push are not exposed.
+
+## Known Limits
+
+- `/chat/stream` provides immediate status events and streamed transport chunks; provider-native token streaming is not yet implemented.
+- Repo sanitization is deterministic allowlist/regex defense, not a complete DLP product.
+- Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
+- Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
 
 Üç ajanlı geliştirmede State & Trust, Cognition ve Product alanları ayrı worktree/branch sahiplikleriyle yürütülür. Hiçbir ajan kullanıcı onayı olmadan kalıcı memory, patch apply, commit push veya dış sistem mutation'ı yapmaz.
 

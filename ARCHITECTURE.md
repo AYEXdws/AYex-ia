@@ -1,6 +1,6 @@
 # AYEX-IA — ARCHITECTURE
 
-Last Updated: 2026-03-22
+Last Updated: 2026-07-14
 
 ---
 
@@ -168,6 +168,8 @@ Role:
 - `/operator/snapshot` üzerinden canonical safe operator packet
 - SQLite project/session/decision/permission state
 - reviewed memory ve approval-bound action boundaries
+- canonical `ProjectState`, `ChatContextPacket`, `MemoryRecord`, `ActionProposal` and `SystemSnapshot` contracts
+- bounded repo observation jobs and proposal-only self-change records
 
 ### Frontend
 Path: `frontend/src/*`
@@ -177,6 +179,16 @@ Role:
 - login, session continuity and active project selection
 - daily operator briefing and chat command surface
 - developer/self-observation details loaded as deferred secondary state
+- repo scanning is explicit/on-demand; login never launches the legacy scanner fan-out
+
+### V1 Trust Contracts
+
+- `SystemSnapshot`: health, focus, pending work, repo state, performance and freshness
+- `ProjectState`: purpose, phase, focus, loops, decisions, risks and next actions
+- `ChatContextPacket`: fixed source precedence with canonical project and approved memory
+- `MemoryRecord`: reviewed apply version, audit state and rollback lifecycle
+- `ActionProposal`: bounded intent, exact approval binding, execution and undo state
+- `RepoObservation`: redacted metadata, fingerprint, deterministic/model-assisted reasoning mode
 
 ### Compatibility Layer
 Path: `src/ayex_api/server.py`
@@ -216,6 +228,14 @@ Role:
 4. Cognitive core analyzes with fixed source precedence
 5. Read-only response or explicit proposal is produced
 6. Any mutation passes approval, audit and rollback boundaries
+
+### Repo Intelligence Flow
+1. User explicitly starts an observation
+2. Scanner excludes `.env*`, `.ayex`, generated and private runtime trees
+3. Deterministic Reader creates bounded metadata summaries
+4. Optional model adapters receive only allowlisted metadata and fail soft
+5. Architect returns proposal-only direction
+6. No diff, patch, apply, commit or push path is exposed
 
 ### Operator Truth Flow
 1. Project, memory, action and repo sources expose safe metadata

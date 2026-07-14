@@ -1,8 +1,8 @@
 # AYEX-IA — PROJECT STATE
 
-Last Updated: 2026-04-28
+Last Updated: 2026-07-14
 Owner: Ahmet / AYEXdws
-Status: Active
+Status: V1 local operator candidate
 Project Type: Layered cognitive system with physical, personal, and public surfaces
 
 ---
@@ -165,8 +165,9 @@ Sistem, çekirdekten dış halkalara doğru büyütülecek.
 - Canonical operator packet: `GET /operator/snapshot`
 - Session continuity: chat JSONL + SQLite fallback
 - Project, decision, permission and action state: SQLite + audited local metadata
-- Memory candidate review: approve/reject mevcut; durable apply/undo v1 çalışmasıdır
-- Self-observation: deterministic, read-only repo scanner; model-backed reader henüz bağlı değildir
+- Memory lifecycle: candidate review, approve/reject, explicit apply, audit and undo çalışır
+- Safe Actions v1: `document.create` proposal, exact session-bound approval, execute and hash-guarded undo çalışır
+- Self-observation: bounded on-demand repo observation, optional model-assisted Reader/Architect and proposal-only change direction çalışır
 
 ### Important Top-Level Folders
 - `backend/src` → API, routes, services, middleware, intel-style logic
@@ -228,29 +229,28 @@ Sistem şu alanlarda rol alabilmeli:
 
 ## 9. Current Problems
 
-- operator, insight, project ve action kaynakları tek canonical packet üstünden çalışmaya yeni geçiyor
-- aktif project state güncelliği zayıf; mevcut kayıt canlı geliştirme fazının gerisinde
+- compatibility operator yüzeyleri korunuyor; yeni ürün akışı `SystemSnapshot` etrafında çalışıyor
+- active project state güncelliği kullanıcı girdisine bağlıdır; stale state hâlâ yanlış yönlendirme riski taşır
 - session, long memory, project memory ve review queue farklı persistence yollarında
-- chat bağlamı eski doküman ingestion'ı ile canlı state arasında tutarsızlaşabiliyor
-- frontend kritik operator yüzeyi ile geliştirici/self-observation detaylarını fazla yakın taşıyor
-- durable memory apply/undo lifecycle tamamlanmadı
-- model-backed Reader/Architect ve verified self-edit loop henüz proposal sözleşmesi seviyesinde
+- compatibility JSONL kaynakları ile canonical SQLite arasında geçiş borcu tamamen bitmedi
+- provider-native token streaming yok; NDJSON taşıma akışı tam cevap sonrası delta parçaları üretir
+- model-assisted Reader/Architect opsiyoneldir ve deterministic sanitization tam DLP değildir
+- self-edit proposal seviyesindedir; patch apply/commit/push bilinçli olarak kapalıdır
 
 ---
 
 ## 10. Current Priority
 
 Immediate priority:
-- `SystemSnapshot` sözleşmesini tek operator gerçeği yapmak
-- pending sayaçları ve freshness'i kaynaklar arasında tutarlı tutmak
-- Project State v1 veri modelini ve migration'ını kurmak
-- chat context precedence'i canlı project state lehine sabitlemek
-- frontend ilk yükünü tek operator snapshot çevresinde sadeleştirmek
+- v1 local candidate'ı gerçek kullanıcı verisiyle kabul testinden geçirmek
+- active project state'i Ahmet'in güncel ana projesiyle doldurmak
+- browser smoke sonuçlarını gerçek runtime üzerinde tekrar doğrulamak
+- release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
 
 Near-term priority:
-- approved memory için apply/audit/undo zinciri
-- düşük riskli approval-bound action yüzeyi
-- model-backed repo reader ve architect proposal katmanı
+- provider-native streaming veya daha iyi first-token deneyimi
+- memory/action lifecycle için daha açık audit geçmişi ve recovery UX
+- repo observation performansını cache/fingerprint ile iyileştirmek
 
 Later priority:
 - n8n orchestration
@@ -262,13 +262,11 @@ Later priority:
 
 ## 11. Next Actions
 
-1. v0.3 Truth Baseline entegre edilecek
-2. canonical Project State v1 migration'ı uygulanacak
-3. Chat Quality v1 ve streaming kurulacak
-4. Memory v1 lifecycle tamamlanacak
-5. Safe Actions v1 ürün yüzeyine bağlanacak
-6. Repo Intelligence read-only proposal seviyesine çıkarılacak
-7. full-suite, browser, privacy ve performance hardening sonrası v1 yayın kararı alınacak
+1. Ahmet gerçek runtime üzerinde login, session restore ve aktif proje kabulünü doğrular
+2. Secret/history cleanup kararı release öncesi kesinleştirilir
+3. Local integration branch için release commit/push kararı alınır
+4. Goals, routines ve tasks domain'leri proposal-first tasarlanır
+5. Provider streaming ve repo observation cache performans fazına alınır
 
 ---
 
