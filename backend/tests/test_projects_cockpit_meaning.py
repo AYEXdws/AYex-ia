@@ -32,9 +32,9 @@ def test_project_meaning_reports_stale_state_instead_of_completed_cockpit_phase(
 
     summary, next_step, risk = _project_meaning([project], project)
 
-    assert "Proje durumu guncel degil" in summary
-    assert "mevcut fazini" in next_step
-    assert "gorunurlugunu tamamla" not in next_step
+    assert "Proje durumu güncel değil" in summary
+    assert "mevcut fazını" in next_step
+    assert "görünürlüğünü tamamla" not in next_step
     assert risk == "warning"
 
 
@@ -44,8 +44,8 @@ def test_project_meaning_uses_current_state_counts_when_fresh():
 
     summary, next_step, risk = _project_meaning([project], project)
 
-    assert "1 acik dongu, 1 karar, 1 risk ve 1 siradaki aksiyon" in summary
-    assert "en yuksek oncelikli" in next_step
+    assert "1 açık döngü, 1 karar, 1 risk ve 1 sıradaki aksiyon" in summary
+    assert "en yüksek öncelikli" in next_step
     assert risk == "low"
 
 

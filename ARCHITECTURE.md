@@ -238,7 +238,7 @@ Role:
 6. Canonical state, compatibility projection, proposal status ve audit tek transaction içinde güncellenir
 7. Replay, yanlış proje, stale version ve doğrulanamayan içerik fail-closed davranır
 
-Bu akış auditlidir fakat Project State için ayrı undo endpoint'i henüz yoktur. Bu nedenle apply düşük frekanslı, insan-onaylı bir operatör işlemi olarak kalır.
+Apply öncesi canonical state snapshot ve integrity hash saklanır. `POST /projects/{id}/state-proposals/{proposal_id}/undo`; açık neden, exact canonical version ve değişmemiş applied state ister. Undo state sürümünü geri saymaz; önceki içeriği yeni bir canonical version olarak yazar. Başka bir state mutation araya girdiyse eski teklif fail-closed kalır ve yeni proposal gerekir.
 
 ### Repo Intelligence Flow
 1. User explicitly starts an observation

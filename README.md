@@ -109,7 +109,7 @@ v0.3-v0.8 uygulama dilimleri ve v1 hardening local integration branch üzerinde 
 - Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
 - Repo observation bütçe nedeniyle bilinçli olarak `partial` olabilir; eski fingerprint kullanan kayıtlar stale kabul edilir.
 - Action execution genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu destekler.
-- Project State apply auditlidir fakat ayrı bir undo endpoint'i henüz yoktur; yanlış bir onay yeni bir düzeltme teklifiyle giderilir.
+- Project State apply, hash doğrulamalı önceki-state snapshot'ı ile geri alınabilir; undo yalnız exact applied version hâlâ canonical ise çalışır.
 - Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
 
 ## Yerel Release Gate

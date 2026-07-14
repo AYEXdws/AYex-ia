@@ -182,7 +182,7 @@ def _safe_project_item(row: dict[str, Any], *, decision_counts: dict[str, int]) 
         ),
         risks_count=len(risks) if state_available else _count_metadata_items(metadata, "risks", "risk_ids"),
         next_actions_count=len(next_actions),
-        redacted_note=next_note or "Ham proje notu gosterilmiyor.",
+        redacted_note=next_note or "Ham proje notu gösterilmiyor.",
     )
 
 
@@ -192,45 +192,45 @@ def _project_meaning(
 ) -> tuple[str, str, str]:
     if not projects:
         return (
-            "Kayitli proje yok; once bir ana proje tanimlanmali.",
-            "Once tek bir ana proje kaydi olustur; sonra odak, next action ve risk alanlarini doldur.",
+            "Kayıtlı proje yok; önce bir ana proje tanımlanmalı.",
+            "Önce tek bir ana proje kaydı oluştur; sonra odak, sıradaki aksiyon ve risk alanlarını doldur.",
             "warning",
         )
     if not active:
         return (
-            "Proje kayitlari var ama aktif proje secimi net degil.",
-            "Once aktif projeyi belirginlestir; sonra project cockpit alanlarini tamamla.",
+            "Proje kayıtları var ama aktif proje seçimi net değil.",
+            "Önce aktif projeyi belirginleştir; sonra proje kokpiti alanlarını tamamla.",
             "warning",
         )
 
     counts = (
-        f"{active.open_loops_count} acik dongu, {active.decisions_count} karar, "
-        f"{active.risks_count} risk ve {active.next_actions_count} siradaki aksiyon"
+        f"{active.open_loops_count} açık döngü, {active.decisions_count} karar, "
+        f"{active.risks_count} risk ve {active.next_actions_count} sıradaki aksiyon"
     )
     if active.freshness in {"stale", "unknown"}:
         return (
-            f"Aktif proje {active.name}; {counts} kayitli. Proje durumu guncel degil.",
-            "Once aktif projenin mevcut fazini ve bugunku tek hamlesini guncelle.",
+            f"Aktif proje {active.name}; {counts} kayıtlı. Proje durumu güncel değil.",
+            "Önce aktif projenin mevcut fazını ve bugünkü tek hamlesini güncelle.",
             "warning",
         )
 
     missing = []
     if active.open_loops_count == 0:
-        missing.append("acik dongu")
+        missing.append("açık döngü")
     if active.decisions_count == 0:
         missing.append("karar")
     if active.next_actions_count == 0:
-        missing.append("siradaki aksiyon")
+        missing.append("sıradaki aksiyon")
     if missing:
         return (
-            f"Aktif proje {active.name}; {counts} kayitli. {', '.join(missing)} alani zayif.",
-            "Eksik proje state alanlarini tamamla ve bugunku tek hamleyi sec.",
+            f"Aktif proje {active.name}; {counts} kayıtlı. {', '.join(missing)} alanı zayıf.",
+            "Eksik proje durumu alanlarını tamamla ve bugünkü tek hamleyi seç.",
             "attention",
         )
 
     return (
-        f"Aktif proje {active.name}; {counts} kayitli.",
-        "Aktif projenin en yuksek oncelikli siradaki aksiyonini bugunku tek hamle olarak sec.",
+        f"Aktif proje {active.name}; {counts} kayıtlı.",
+        "Aktif projenin en yüksek öncelikli sıradaki aksiyonunu bugünkü tek hamle olarak seç.",
         "low",
     )
 

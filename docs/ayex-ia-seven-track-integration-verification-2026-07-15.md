@@ -20,8 +20,9 @@ AYEX-IA'nın State & Trust, Cognition ve Product katmanları aynı canonical ope
 - `GET /projects/{id}/state-proposals`
 - `POST /projects/{id}/state-proposals/{proposal_id}/apply`
 - `POST /projects/{id}/state-proposals/{proposal_id}/reject`
+- `POST /projects/{id}/state-proposals/{proposal_id}/undo`
 
-Apply; pending status, project binding, canonical version, sensitive-looking content ve private local reference kontrollerinden geçer. Canonical state, compatibility projection, proposal status ve audit aynı SQLite transaction içinde güncellenir. Replay ve stale version fail-closed davranır.
+Apply; pending status, project binding, canonical version, sensitive-looking content ve private local reference kontrollerinden geçer. Canonical state, compatibility projection, proposal status ve audit aynı SQLite transaction içinde güncellenir. Undo; hash doğrulamalı apply öncesi snapshot, açık neden ve exact applied version ister. Replay ve stale version fail-closed davranır.
 
 ## Live Acceptance
 
@@ -31,13 +32,13 @@ Apply; pending status, project binding, canonical version, sensitive-looking con
 - Intent negative: kişisel ders odağı sorusu cockpit status cevabına dönüşmedi.
 - Cockpit-aware chat: sistem durumu sorusu canonical odak, risk, pending counts ve tek sonraki adımı döndürdü.
 - Session persistence: canlı test mesajları reload sonrasında hem konuşmada hem session listesinde kaldı.
-- Project review: bekleyen teklif redacted alanlarla göründü; owner onayı olmadığı için apply/reject çalıştırılmadı.
+- Project review: eski `v0.4` teklifi reddedildi; doğrulanmış v1 operator state'i uygulandı, gerçek runtime'da undo edildi ve yeni teklif olarak yeniden uygulandı. Final canonical kayıt `v4`, pending sayısı `0`.
 - Browser console: doğrulanan akışta error/warn yoktu.
 
 ## Automated Verification
 
-- Backend full suite: `798 passed` hedefi son entegrasyon çalıştırmasıyla doğrulanır.
-- Frontend suite: `50 passed`.
+- Backend full suite: `811 passed`, deprecation warning yok.
+- Frontend suite: `56 passed`.
 - Frontend production build: başarılı; ayrı lazy workspace chunk korunuyor.
 - `git diff --check`: temiz.
 - Sensitive/private Project State create ve apply regresyon testleri: başarılı.
@@ -52,13 +53,12 @@ Apply; pending status, project binding, canonical version, sensitive-looking con
 
 ## Remaining Risks
 
-1. Mevcut AYEX-IA canonical Project State eskidir; bir bekleyen teklif owner kararı bekliyor.
-2. Eski session mesajlarında önceki yanlış model/self-knowledge cevapları tarihsel kayıt olarak görünür; yeni routing'i temsil etmez.
-3. Project State apply auditlidir ancak ayrı undo endpoint'i yoktur.
-4. `/chat/stream` provider-native first-token streaming değildir.
-5. JSONL compatibility ve SQLite canonical store tek fiziksel transaction değildir.
-6. Legacy intel alanında `datetime.utcnow()` deprecation uyarıları sürüyor.
+1. Eski session mesajları korunur ancak artık tek bir arşiv bildirimi ve `Arşiv` metasıyla güncel gerçeklikten ayrılır.
+2. Project State undo yalnız uygulanan sürüm hâlâ canonical ise çalışır; araya başka mutation girdiyse yeni proposal gerekir.
+3. `/chat/stream` provider-native first-token streaming değildir.
+4. JSONL compatibility ve SQLite canonical store tek fiziksel transaction değildir.
+5. Secret history ve remote release kararı bu entegrasyonun dışında kalır.
 
 ## Next Safe Move
 
-Ahmet bekleyen Project State teklifini içerik açısından inceleyip apply veya reject etmeli; gerekiyorsa güncel faz, bugünkü odak ve tek sonraki hamle için yeni teklif oluşturulmalı. Ardından memory/action recovery owner acceptance ve secret/history release kararı tamamlanmalıdır.
+Project State recovery kapısı tamamlandı. Sıradaki güvenli iş, memory/action recovery owner acceptance ve secret/history release kararını tamamlamaktır; provider-native streaming bundan sonra ayrı performans fazı olabilir.

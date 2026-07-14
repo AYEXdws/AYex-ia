@@ -245,9 +245,8 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- 15 Temmuz canlı acceptance sonucunu kullanarak eski canonical AYEX-IA fazını açık bir Project State teklifiyle düzeltmek
-- bekleyen Project State teklifini içerik sahibi olarak Ahmet'in apply veya reject etmesi; sistemin kendiliğinden karar vermemesi
-- memory/action gerçek mutation recovery senaryolarını owner acceptance ile doğrulamak
+- güncellenmiş AYEX-IA Project State v4 üzerinden memory/action gerçek mutation recovery senaryolarını owner acceptance ile doğrulamak
+- Project State freshness ve exact-version undo sinyallerini operator snapshot içinde izlemeyi sürdürmek
 - release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
 
 Near-term priority:
@@ -266,10 +265,10 @@ Later priority:
 ## 11. Next Actions
 
 1. Ahmet gerçek runtime üzerinde login, session restore, aktif proje, memory ve action recovery kabulünü doğrular
-2. Bekleyen eski Project State teklifi açıkça uygulanır veya reddedilir; canonical kayıt güncel gerçeklikle yeniden teklif edilir
-3. Secret/history cleanup kararı release öncesi kesinleştirilir
-4. Local integration branch için release commit/push kararı alınır
-5. Goals, routines ve tasks domain'leri proposal-first tasarlanır; provider-native streaming ayrı performans fazında ele alınır
+2. Secret/history cleanup kararı release öncesi kesinleştirilir
+3. Local integration branch için release commit/push kararı alınır
+4. Goals, routines ve tasks domain'leri proposal-first tasarlanır
+5. Provider-native streaming ve latency ölçümü ayrı performans fazında ele alınır
 
 ---
 
