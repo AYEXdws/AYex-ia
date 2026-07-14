@@ -574,6 +574,19 @@ class SQLiteStateStore:
                 conn.close()
         return self._memory_record_row_to_dict(row) if row else None
 
+    def list_memory_records(self, *, limit: int = 20, include_rolled_back: bool = True) -> list[dict[str, Any]]:
+        where = "" if include_rolled_back else "WHERE lifecycle_status = 'active'"
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"SELECT * FROM memory_records {where} ORDER BY updated_at DESC LIMIT ?",
+                    (max(1, min(100, int(limit or 20))),),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._memory_record_row_to_dict(row) for row in rows]
+
     def undo_memory_record(self, memory_id: str, *, actor: str = "operator") -> tuple[dict[str, Any] | None, str]:
         with self._lock:
             conn = self._connect()

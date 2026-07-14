@@ -20,6 +20,8 @@ from backend.src.routes.deps import get_services
 from backend.src.schemas import (
     MemoryApplyRequest,
     MemoryLifecycleResponse,
+    MemoryRecordItemResponse,
+    MemoryRecordListResponse,
     MemoryReviewDecisionRequest,
     MemoryReviewDecisionResponse,
     MemoryReviewItemResponse,
@@ -44,14 +46,39 @@ def memory_review() -> MemoryReviewResponse:
     path = memory_review_queue_path(PROJECT_ROOT)
     items, _malformed_count, _exists = read_memory_review_queue_items(path)
     pending = [item for item in items if item.review_status == MemoryReviewStatus.PENDING_REVIEW]
+    approved = [item for item in items if item.review_status == MemoryReviewStatus.APPROVED_FOR_PERSISTENCE]
     pending.sort(key=lambda item: item.created_at or "", reverse=True)
+    approved.sort(key=lambda item: item.reviewed_at or item.created_at or "", reverse=True)
 
     return MemoryReviewResponse(
         ok=True,
         read_only=True,
         total_pending=len(pending),
+        total_approved_pending_apply=len(approved),
         items=[_safe_item(item) for item in pending[:MAX_ITEMS]],
+        approved_items=[_safe_item(item) for item in approved[:MAX_ITEMS]],
     )
+
+
+@router.get("/memory/records", response_model=MemoryRecordListResponse)
+def list_memory_records(services: BackendServices = Depends(get_services)) -> MemoryRecordListResponse:
+    rows = services.state.list_memory_records(limit=20, include_rolled_back=True)
+    items = [
+        MemoryRecordItemResponse(
+            id=str(row["id"]),
+            review_item_id=str(row["review_item_id"]),
+            memory_type=str(row["memory_type"]),
+            project_id=str(row["project_id"]),
+            confidence=round(float(row["confidence"] or 0.0), 3),
+            lifecycle_status=str(row["lifecycle_status"]),
+            applied_version=int(row["applied_version"] or 1),
+            redacted_summary=_redacted_summary(str(row["redacted_summary"])),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+        for row in rows
+    ]
+    return MemoryRecordListResponse(total=len(items), items=items)
 
 
 @router.post("/memory/review/{item_id}/approve", response_model=MemoryReviewDecisionResponse)

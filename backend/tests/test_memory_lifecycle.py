@@ -62,6 +62,11 @@ def _setup(tmp_path, monkeypatch, items):
 def test_approved_memory_apply_and_undo_lifecycle(tmp_path, monkeypatch):
     services, queue_path = _setup(tmp_path, monkeypatch, [_item("review-1")])
 
+    review = memory_route.memory_review()
+    assert review.total_pending == 0
+    assert review.total_approved_pending_apply == 1
+    assert review.approved_items[0].id == "review-1"
+
     applied = memory_route.apply_memory_review_item(
         "review-1",
         _request(),
@@ -74,6 +79,11 @@ def test_approved_memory_apply_and_undo_lifecycle(tmp_path, monkeypatch):
     assert services.state.counts()["memory_records"] == 1
     assert services.state.counts()["memory_record_audit"] == 1
     assert services.state.search_long_term_memory(query="concise technical")
+    records = memory_route.list_memory_records(services=services)
+    assert records.total == 1
+    assert records.items[0].id == applied.id
+    assert records.items[0].lifecycle_status == "active"
+    assert not hasattr(records.items[0], "content")
     queue_items, malformed, _exists = read_memory_review_queue_items(queue_path)
     assert malformed == 0
     assert queue_items[0].review_status == MemoryReviewStatus.APPLIED_TO_MEMORY

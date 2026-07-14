@@ -697,7 +697,9 @@ class MemoryReviewResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
     total_pending: int = 0
+    total_approved_pending_apply: int = 0
     items: list[MemoryReviewItemResponse] = Field(default_factory=list)
+    approved_items: list[MemoryReviewItemResponse] = Field(default_factory=list)
 
 
 class MemoryReviewDecisionRequest(BaseModel):
@@ -735,6 +737,26 @@ class MemoryLifecycleResponse(BaseModel):
     applied_version: int = 1
     audit_event_type: str
     reason: str = ""
+
+
+class MemoryRecordItemResponse(BaseModel):
+    id: str
+    review_item_id: str
+    memory_type: str
+    project_id: str = ""
+    confidence: float = 0.0
+    lifecycle_status: str
+    applied_version: int = 1
+    redacted_summary: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class MemoryRecordListResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total: int = 0
+    items: list[MemoryRecordItemResponse] = Field(default_factory=list)
 
 
 class ActionReviewApprovalItemResponse(BaseModel):
