@@ -221,6 +221,16 @@ class _FakeServices:
         self.long_memory = _FakeLongMemory()
 
 
+class _FakeLowRiskActions:
+    def __init__(self):
+        self.proposals = []
+
+    def propose_document(self, *, title, content, user_id):
+        row = {"id": f"proposal-{len(self.proposals) + 1}", "title": title, "content": content, "user_id": user_id}
+        self.proposals.append(row)
+        return row
+
+
 class _FakeRequest:
     def __init__(self):
         self.state = SimpleNamespace(user_id="ayex")
@@ -234,6 +244,38 @@ def test_chat_returns_guard_reason_when_blocked():
 
     assert out.reply == "limit"
     assert out.metrics.get("source") == "guard"
+
+
+def test_chat_explicit_document_request_creates_proposal_without_execution():
+    services = _FakeServices()
+    services.low_risk_actions = _FakeLowRiskActions()
+
+    out = asyncio.run(
+        chat(
+            ChatRequest(text="Belge oluştur: Haftalık plan\nİçerik: Üç ana önceliği sırala."),
+            _FakeRequest(),
+            services=services,
+        )
+    )
+
+    assert len(services.low_risk_actions.proposals) == 1
+    assert out.metrics["source"] == "action_proposal"
+    assert out.metrics["action_proposal_created"] is True
+    assert out.metrics["action_executed"] is False
+    assert "henüz hiçbir dosya yazılmadı" in out.reply
+
+
+def test_chat_unsupported_action_request_fails_closed_without_model_call():
+    services = _FakeServices(model_text="Bu cevap kullanılmamalı.")
+    services.low_risk_actions = _FakeLowRiskActions()
+
+    out = asyncio.run(chat(ChatRequest(text="Bu dosyayı sil"), _FakeRequest(), services=services))
+
+    assert services.low_risk_actions.proposals == []
+    assert out.metrics["source"] == "action_guard"
+    assert out.metrics["action_proposal_created"] is False
+    assert out.metrics["action_executed"] is False
+    assert "Bu talebi uygulamadım" in out.reply
 
 
 def test_chat_success_persists_user_and_assistant_messages():

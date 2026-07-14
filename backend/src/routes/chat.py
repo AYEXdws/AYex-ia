@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
+from backend.src.actions.intent import extract_action_proposal_draft
 from backend.src.context_engine.bootstrap import load_default_seed_context_bundle
 from backend.src.context_engine.candidates import extract_memory_candidates_from_user_text, summarize_memory_candidate_batch
 from backend.src.context_engine.prompt import format_context_packet_for_prompt
@@ -38,6 +39,7 @@ from backend.src.self_observation.repo_scanner import (
 )
 from backend.src.services.container import BackendServices
 from backend.src.services.live_feed_status import build_live_inventory, render_live_inventory_reply
+from backend.src.services.intent_router import classify_chat_mode
 from backend.src.services.market_decision import (
     build_decision_prompt_block,
     build_market_decision,
@@ -589,6 +591,96 @@ def _build_quick_local_chat_response(
             **memory_review_enqueue_metrics,
             **understanding_metrics,
             **answer_specificity_metrics,
+        },
+    )
+
+
+def _build_action_request_chat_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    text: str,
+    user_id: str,
+    project_metrics: dict[str, Any],
+    memory_candidate_metrics: dict[str, Any],
+    memory_review_enqueue_metrics: dict[str, Any],
+    understanding_metrics: dict[str, Any],
+    answer_specificity_metrics: dict[str, Any],
+) -> ChatResponse:
+    decision = extract_action_proposal_draft(text)
+    proposal = None
+    if decision.draft is not None:
+        service = getattr(services, "low_risk_actions", None)
+        if service is not None:
+            try:
+                proposal = service.propose_document(
+                    title=decision.draft.title,
+                    content=decision.draft.content,
+                    user_id=user_id,
+                )
+            except Exception:
+                proposal = None
+
+    if proposal:
+        reply = (
+            "Belge teklifi hazırlandı; henüz hiçbir dosya yazılmadı. "
+            "Action Review alanında riski ve hedefi kontrol edip önce onaylayabilir, sonra ayrı bir kararla çalıştırabilirsin."
+        )
+        source = "action_proposal"
+        ok = True
+        proposal_id = str(proposal.get("id") or "")
+        reason = str(decision.reason or "explicit_low_risk_document_create")
+    else:
+        reply = (
+            "Bu talebi uygulamadım. Güvenli aksiyon pilotu şu an yalnızca başlığı ve içeriği açıkça verilen yeni belge "
+            "tekliflerini kabul ediyor; silme, düzenleme, patch, shell ve dış sistem işlemleri kapalı."
+        )
+        source = "action_guard"
+        ok = False
+        proposal_id = ""
+        reason = str(decision.reason or "action_request_not_supported")
+
+    response_metrics = {
+        "ok": ok,
+        "source": source,
+        "intent": "action_request",
+        "response_mode": "action_request",
+        "action_proposal_id": proposal_id,
+        "action_proposal_created": bool(proposal_id),
+        "action_requires_approval": True,
+        "action_executed": False,
+        "action_reason": reason,
+        **project_metrics,
+        **memory_candidate_metrics,
+        **memory_review_enqueue_metrics,
+        **understanding_metrics,
+        **answer_specificity_metrics,
+    }
+    assistant_message = services.chat_store.append_message(
+        session_id,
+        role="assistant",
+        text=reply,
+        source=source,
+        latency_ms=0,
+        metrics=response_metrics,
+    )
+    append_state_message(
+        services,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        response_mode="action_request",
+        metadata={"source": source, "message_id": assistant_message.get("id", ""), **project_metrics},
+    )
+    return ChatResponse(
+        reply=reply,
+        session_id=session_id,
+        metrics={
+            "message_id": assistant_message.get("id", ""),
+            "latency_ms": 0,
+            "response_style": "action_guarded",
+            "route": "local_action_proposal",
+            **response_metrics,
         },
     )
 
@@ -1471,6 +1563,7 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
     memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
     self_observation_query = _is_self_observation_query(text)
     cockpit_status_query = _is_cockpit_status_query(text)
+    chat_mode = classify_chat_mode(text)[0]
     project_work_turn = message_understanding.mode == "project_work"
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
 
@@ -1502,6 +1595,18 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
         content=text,
         metadata={"source": "chat", **project_metrics},
     )
+    if chat_mode == "action_request":
+        return _build_action_request_chat_response(
+            services=services,
+            session_id=session.id,
+            text=text,
+            user_id=user_id,
+            project_metrics=project_metrics,
+            memory_candidate_metrics=memory_candidate_metrics,
+            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+            understanding_metrics=understanding_metrics,
+            answer_specificity_metrics=answer_specificity_metrics,
+        )
     quick_reply = "" if cockpit_status_query or self_observation_query else _quick_local_reply(text)
     if quick_reply:
         return _build_quick_local_chat_response(
