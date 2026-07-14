@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import MemoryLifecyclePanel from './MemoryLifecyclePanel';
 
 function Dot({ active, color }) {
   return (
@@ -32,6 +33,9 @@ export default function StatusPanel({
   selfProposalPreview,
   operatorStatus,
   memoryReview,
+  memoryRecords,
+  memoryCommandState,
+  onMemoryCommand,
   actionReview,
   projectCockpit,
   insightOverview,
@@ -123,7 +127,7 @@ export default function StatusPanel({
           ]}
         />
         <div className="mt-3 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
-          Hafıza: {review.total_pending ?? operator.memory_review_pending_count ?? 0} aday sadece izleniyor; ham içerik gösterilmiyor.
+          Hafıza: {review.total_pending ?? operator.memory_review_pending_count ?? 0} aday inceleme akışında; ham içerik gösterilmiyor.
         </div>
         <div className="mt-2 rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-2 text-sm leading-6 text-[var(--muted)]">
           Aksiyon: {actionsReview.approvals_count ?? operator.action_approval_count ?? 0} onay, {actionsReview.patch_proposals_count ?? operator.patch_proposal_count ?? 0} kod teklifi izleniyor.
@@ -147,9 +151,12 @@ export default function StatusPanel({
       </Panel>
 
       <Panel title="MEMORY REVIEW">
-        <MemoryReviewPanel
+        <MemoryLifecyclePanel
           memoryReview={memoryReview}
+          memoryRecords={memoryRecords}
           operatorPending={operator.memory_review_pending_count}
+          commandState={memoryCommandState}
+          onCommand={onMemoryCommand}
         />
       </Panel>
 
@@ -426,64 +433,6 @@ function InsightCard({ card }) {
       </div>
       <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
         {card.suggested_direction || 'Yon onerisi yok.'}
-      </div>
-    </div>
-  );
-}
-
-function MemoryReviewPanel({ memoryReview, operatorPending }) {
-  const items = Array.isArray(memoryReview?.items) ? memoryReview.items.slice(0, 5) : [];
-  const pending = memoryReview?.total_pending ?? operatorPending ?? 0;
-  const loaded = Boolean(memoryReview);
-  const emptyText = !loaded
-    ? 'Hafıza izleme yüzeyi henüz yüklenmedi; varsa sadece operator özeti kullanılıyor.'
-    : pending > 0
-      ? 'Bekleyen aday var ama güvenli özet henüz dönmedi.'
-      : 'Bekleyen hafıza adayı yok.';
-  return (
-    <div className="space-y-3">
-      <EndpointState loaded={loaded} ok={memoryReview?.ok} readOnly={memoryReview?.read_only} label="Hafıza" />
-      <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-strong)]">Bekleyen hafıza</div>
-        <div className="mt-2 text-2xl font-semibold text-[var(--text)]">{pending}</div>
-        <div className="mt-1 text-sm leading-6 text-[var(--muted)]">
-          Adaylar sadece izlenir; ham mesaj, kanıt metni ve kalıcı yazım bu ekranda gösterilmez.
-        </div>
-      </div>
-      {items.length ? (
-        <div className="space-y-2">
-          {items.map((item) => (
-            <MemoryReviewItem key={item.id} item={item} />
-          ))}
-        </div>
-      ) : (
-        <EmptyCard text={emptyText} />
-      )}
-    </div>
-  );
-}
-
-function MemoryReviewItem({ item }) {
-  return (
-    <div className="rounded-lg border border-[var(--line)] bg-white/[0.02] px-3 py-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="break-words text-sm font-medium text-[var(--text)]">
-            {humanizeMemoryType(item.suggested_memory_type)}
-          </div>
-          <div className="mt-1 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
-            {humanizeTechnicalValue(item.status || 'inceleme bekliyor')} · {humanizeTechnicalValue(item.source_type || 'kaynak bilinmiyor')}
-          </div>
-        </div>
-        <div className="shrink-0 rounded-full border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--accent-strong)]">
-          {item.confidence ?? '-'}
-        </div>
-      </div>
-      <div className="mt-3 text-sm leading-6 text-[var(--text)]">
-        {humanizeTechnicalValue(item.redacted_summary || 'Güvenli özet yok.')}
-      </div>
-      <div className="mt-2 text-sm leading-6 text-[var(--muted)]">
-        {humanizeTechnicalValue(item.reason || 'İnceleme gerekiyor.')}
       </div>
     </div>
   );

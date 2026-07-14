@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import BackgroundFX from '../components/BackgroundFX';
 import ChatPanel from '../components/ChatPanel';
@@ -41,6 +41,9 @@ export default function SystemPage() {
   const [selfProposalPreview, setSelfProposalPreview] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
+  const [memoryRecords, setMemoryRecords] = useState(null);
+  const [memoryCommandState, setMemoryCommandState] = useState({ busyKey: '', error: '', notice: '' });
+  const memoryBusyRef = useRef('');
   const [actionReview, setActionReview] = useState(null);
   const [projectCockpit, setProjectCockpit] = useState(null);
   const [insightOverview, setInsightOverview] = useState(null);
@@ -92,6 +95,8 @@ export default function SystemPage() {
     setSelfProposalPreview(null);
     setOperatorStatus(null);
     setMemoryReview(null);
+    setMemoryRecords(null);
+    setMemoryCommandState({ busyKey: '', error: '', notice: '' });
     setActionReview(null);
     setProjectCockpit(null);
     setInsightOverview(null);
@@ -196,6 +201,7 @@ export default function SystemPage() {
     const results = await Promise.allSettled([
       api.get('/operator/status'),
       api.get('/memory/review'),
+      api.get('/memory/records'),
       api.get('/actions/review'),
       api.get('/projects/cockpit'),
       api.get('/insights/overview'),
@@ -204,11 +210,95 @@ export default function SystemPage() {
     const values = results.map(settledValue);
     if (values[0]) setOperatorStatus(values[0]);
     if (values[1]) setMemoryReview(values[1]);
-    if (values[2]) setActionReview(values[2]);
-    if (values[3]) setProjectCockpit(values[3]);
-    if (values[4]) setInsightOverview(values[4]);
-    if (values[5]) setOperatorToday(values[5]);
+    if (values[2]) setMemoryRecords(values[2]);
+    if (values[3]) setActionReview(values[3]);
+    if (values[4]) setProjectCockpit(values[4]);
+    if (values[5]) setInsightOverview(values[5]);
+    if (values[6]) setOperatorToday(values[6]);
   }, [api, token]);
+
+  const refreshMemoryLifecycle = useCallback(async () => {
+    const results = await Promise.allSettled([
+      api.get('/memory/review'),
+      api.get('/memory/records'),
+      api.get('/operator/snapshot'),
+      api.get('/operator/status')
+    ]);
+    const [reviewResult, recordsResult, snapshotResult, operatorResult] = results;
+    const reviewData = settledValue(reviewResult);
+    const recordsData = settledValue(recordsResult);
+    const snapshotData = settledValue(snapshotResult);
+    const operatorData = settledValue(operatorResult);
+
+    if (reviewData) setMemoryReview(reviewData);
+    if (recordsData) setMemoryRecords(recordsData);
+    if (operatorData) setOperatorStatus(operatorData);
+    if (snapshotData) {
+      setSystemSnapshot(snapshotData);
+      applySnapshotAdapters(snapshotData, projects, {
+        setOperatorStatus,
+        setInsightOverview,
+        setProjectCockpit,
+        setOperatorToday
+      });
+    }
+    return results.every((result) => result.status === 'fulfilled');
+  }, [api, projects]);
+
+  const handleMemoryCommand = useCallback(async (command, item) => {
+    const itemId = String(item?.id || '').trim();
+    if (!itemId || memoryBusyRef.current) return;
+
+    let path = '';
+    let body = {};
+    let confirmation = '';
+    let successNotice = '';
+    if (command === 'approve') {
+      path = `/memory/review/${encodeURIComponent(itemId)}/approve`;
+      confirmation = 'Bu güvenli özeti kalıcı hafızaya hazırlamak için onaylıyor musun? Henüz hafızaya yazılmayacak.';
+      successNotice = 'Hafıza adayı onaylandı ve uygulama bekliyor.';
+    } else if (command === 'reject') {
+      path = `/memory/review/${encodeURIComponent(itemId)}/reject`;
+      confirmation = 'Bu hafıza adayını reddetmek istediğine emin misin?';
+      successNotice = 'Hafıza adayı reddedildi.';
+    } else if (command === 'apply') {
+      path = `/memory/review/${encodeURIComponent(itemId)}/apply`;
+      body = { confirm: true };
+      confirmation = 'Onaylı bu özeti kalıcı hafızaya uygulamak istediğine emin misin? İşlem denetim kaydı oluşturur.';
+      successNotice = 'Onaylı kayıt kalıcı hafızaya uygulandı.';
+    } else if (command === 'undo') {
+      const reason = window.prompt('Geri alma nedenini kısa ve açık yaz.');
+      if (!reason?.trim()) return;
+      path = `/memory/${encodeURIComponent(itemId)}/undo`;
+      body = { confirm: true, reason: reason.trim() };
+      confirmation = 'Bu hafıza kaydını geri almak istediğine emin misin? Geri alma işlemi denetim kaydına yazılır.';
+      successNotice = 'Hafıza kaydı geri alındı.';
+    } else {
+      return;
+    }
+
+    if (!window.confirm(confirmation)) return;
+    const busyKey = `${command}:${itemId}`;
+    memoryBusyRef.current = busyKey;
+    setMemoryCommandState({ busyKey, error: '', notice: '' });
+    try {
+      await api.post(path, body);
+      const fullyRefreshed = await refreshMemoryLifecycle();
+      setMemoryCommandState({
+        busyKey: '',
+        error: fullyRefreshed ? '' : 'İşlem tamamlandı; bazı sayaçlar henüz yenilenemedi.',
+        notice: successNotice
+      });
+    } catch {
+      setMemoryCommandState({
+        busyKey: '',
+        error: 'Hafıza komutu tamamlanamadı. Mevcut kayıtlar değiştirilmeden ekranda tutuldu.',
+        notice: ''
+      });
+    } finally {
+      memoryBusyRef.current = '';
+    }
+  }, [api, refreshMemoryLifecycle]);
 
   const loadHeavySurface = useCallback(async () => {
     if (!token) return;
@@ -476,6 +566,9 @@ export default function SystemPage() {
                 selfProposalPreview={selfProposalPreview}
                 operatorStatus={operatorStatus}
                 memoryReview={memoryReview}
+                memoryRecords={memoryRecords}
+                memoryCommandState={memoryCommandState}
+                onMemoryCommand={handleMemoryCommand}
                 actionReview={actionReview}
                 projectCockpit={projectCockpit}
                 insightOverview={insightOverview}
