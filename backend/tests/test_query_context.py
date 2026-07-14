@@ -250,3 +250,73 @@ def test_build_query_context_can_disable_intel_calls():
 
     assert project_decision_phrase_out.response_mode == "analysis"
     assert "net edge" not in project_decision_phrase_out.response_policy.lower()
+
+
+def test_build_query_context_places_canonical_project_before_legacy_recall():
+    services = SimpleNamespace(
+        profile=SimpleNamespace(load=lambda: {"feedback_style": "net"}, prompt_context=lambda: "PROFILE"),
+        style=SimpleNamespace(detect=lambda text, profile_style="": SimpleNamespace(style="normal")),
+        intents=SimpleNamespace(
+            route=lambda text: SimpleNamespace(category="chat", mode="project_work")
+        ),
+        chat_store=SimpleNamespace(
+            model_context=lambda session_id, turns: [
+                {"role": "assistant", "content": "Current-session context"},
+                {"role": "user", "content": "AYEX-IA hangi fazda?"},
+            ],
+            recall_context_text=lambda **kwargs: "OLD CROSS-SESSION CLAIM: phase zero",
+        ),
+        long_memory=SimpleNamespace(
+            build_context=lambda **kwargs: SimpleNamespace(
+                as_text=lambda: "OLD LEGACY MEMORY CLAIM: phase one",
+                conversation_hits=[{"id": "legacy"}],
+                event_hits=[],
+            )
+        ),
+        projects=SimpleNamespace(
+            list=lambda **kwargs: [{"id": "p1", "status": "active"}],
+            get_state=lambda project_id: {
+                "project_id": project_id,
+                "project_name": "AYEX-IA",
+                "status": "active",
+                "purpose": "Personal operating system",
+                "current_phase": "CANONICAL PHASE FIVE",
+                "current_focus": "Context precedence",
+                "open_loops": [],
+                "decisions": ["Canonical state wins"],
+                "risks": [],
+                "next_actions": ["Wire chat packet"],
+                "version": 5,
+                "updated_at": "2026-07-14T10:00:00+00:00",
+            },
+        ),
+        state=SimpleNamespace(
+            search_long_term_memory=lambda **kwargs: [
+                {
+                    "id": "m1",
+                    "category": "decision",
+                    "content": "Approved memory follows project state.",
+                    "project_id": "p1",
+                }
+            ]
+        ),
+        intel=SimpleNamespace(),
+    )
+
+    out = build_query_context(
+        services,
+        text="AYEX-IA hangi fazda?",
+        session_id="s1",
+        user_id="ahmet",
+        include_intel=False,
+    )
+
+    assert out.chat_mode == "project_work"
+    assert "CANONICAL PHASE FIVE" in out.active_project_context
+    assert "Approved memory follows project state" in out.approved_memory_context
+    assert out.merged_memory.index("CANONICAL PHASE FIVE") < out.merged_memory.index("OLD CROSS-SESSION CLAIM")
+    assert out.merged_memory.index("Approved memory follows project state") < out.merged_memory.index(
+        "OLD LEGACY MEMORY CLAIM"
+    )
+    assert "CURRENT_MESSAGE" in out.context_packet_text
+    assert "RECENT_SESSION" in out.context_packet_text

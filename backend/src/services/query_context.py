@@ -5,12 +5,15 @@ from types import SimpleNamespace
 from typing import Any
 
 from backend.src.intel.intel_service import get_intel_summary, select_relevant_intel_context
+from backend.src.services.chat_context_packet import ChatContextPacket, build_chat_context_packet
+from backend.src.services.intent_router import ChatMode, classify_chat_mode
 from backend.src.services.market_decision import is_market_decision_query
 
 
 @dataclass(frozen=True)
 class QueryContextBundle:
     intent_category: str
+    chat_mode: ChatMode
     response_style: str
     response_mode: str
     profile_data: dict[str, Any]
@@ -24,6 +27,10 @@ class QueryContextBundle:
     response_policy: str
     memory_preview: tuple[str, ...]
     intel_preview: tuple[str, ...]
+    context_packet: ChatContextPacket
+    context_packet_text: str
+    active_project_context: str
+    approved_memory_context: str
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,7 @@ def build_query_context(
     use_profile: bool = True,
     max_intel_events: int = 6,
     include_intel: bool = True,
+    active_project_id: str = "",
 ) -> QueryContextBundle:
     profile_data = {}
     profile_context = ""
@@ -96,6 +104,17 @@ def build_query_context(
     else:
         intent_result = SimpleNamespace(category="chat")
     intent_category = str(getattr(intent_result, "category", "chat") or "chat")
+    detected_mode, _, _ = classify_chat_mode(text)
+    chat_mode = getattr(intent_result, "mode", detected_mode)
+    if chat_mode not in {
+        "smalltalk",
+        "personal",
+        "project_work",
+        "operator_status",
+        "action_request",
+        "live_data",
+    }:
+        chat_mode = detected_mode
     message_understanding = classify_message_v0(text)
     response_mode = detect_response_mode(
         text,
@@ -186,8 +205,25 @@ def build_query_context(
         intel_parts.append(f"Guncel brief:\n{daily_intel[:1000]}")
     intel_context_text = "\n\n".join([part for part in intel_parts if part.strip()])
 
-    merged_memory = "\n\n".join([x for x in [memory_context, long_memory_text] if x.strip()])
-    memory_preview = _memory_preview(memory_context, long_memory_text)
+    context_packet = build_chat_context_packet(
+        services,
+        current_message=text,
+        session_id=session_id,
+        user_id=user_id,
+        mode=chat_mode,
+        profile_context=profile_context,
+        active_project_id=active_project_id,
+        repo_intel_context=intel_context_text if include_intel else "",
+    )
+    active_project_context = context_packet.active_project.as_text() if context_packet.active_project else ""
+    approved_memory_context = "\n".join(item.as_text() for item in context_packet.approved_memory)
+    canonical_memory = context_packet.canonical_memory_text()
+    legacy_memory = "\n\n".join([x for x in [memory_context, long_memory_text] if x.strip()])
+    if legacy_memory:
+        legacy_memory = "Legacy recalled context (lowest precedence):\n" + legacy_memory
+    merged_memory = "\n\n".join([x for x in [canonical_memory, legacy_memory] if x.strip()])
+    memory_hits += len(context_packet.approved_memory)
+    memory_preview = _memory_preview(approved_memory_context, legacy_memory)
     intel_preview = _intel_preview(intel_context)
     response_policy = build_response_policy(
         text,
@@ -202,6 +238,7 @@ def build_query_context(
 
     return QueryContextBundle(
         intent_category=intent_category,
+        chat_mode=chat_mode,
         response_style=response_style,
         response_mode=response_mode,
         profile_data=profile_data,
@@ -215,6 +252,10 @@ def build_query_context(
         response_policy=response_policy,
         memory_preview=memory_preview,
         intel_preview=intel_preview,
+        context_packet=context_packet,
+        context_packet_text=context_packet.render(),
+        active_project_context=active_project_context,
+        approved_memory_context=approved_memory_context,
     )
 
 
