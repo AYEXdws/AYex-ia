@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -13,7 +13,7 @@ class SelfModelService:
         counts = self.state_store.counts()
         projects = self.state_store.list_projects(limit=50, include_archived=True)
         stale_projects = 0
-        now = datetime.utcnow()
+        now = datetime.now(UTC).replace(tzinfo=None)
         for row in projects:
             ts = str(row.get("updated_at") or "").strip()
             try:
