@@ -72,6 +72,7 @@ def _read_project_rows() -> list[dict[str, Any]]:
             """
             SELECT p.id, p.name, p.goal, p.status, p.priority, p.current_focus, p.next_actions_json,
                    p.blocked_by_json, p.metadata_json, p.created_at, p.updated_at,
+                   ps.project_id AS state_project_id,
                    ps.purpose AS state_purpose,
                    ps.current_phase AS state_current_phase,
                    ps.current_focus AS state_current_focus,
@@ -132,7 +133,7 @@ def _read_decision_counts() -> dict[str, int]:
 
 def _safe_project_item(row: dict[str, Any], *, decision_counts: dict[str, int]) -> ProjectCockpitItemResponse:
     metadata = _json_dict(row.get("metadata_json"))
-    state_available = row.get("state_updated_at") is not None
+    state_available = bool(row.get("state_project_id"))
     next_actions = _json_list(
         row.get("state_next_actions_json") if state_available else row.get("next_actions_json")
     )
@@ -141,25 +142,38 @@ def _safe_project_item(row: dict[str, Any], *, decision_counts: dict[str, int]) 
     state_decisions = _json_list(row.get("state_decisions_json")) if state_available else []
     project_id = str(row.get("id") or "")
     name = _redact_text(str(row.get("name") or "Untitled project"), limit=80)
-    phase = _redact_text(str(row.get("state_current_phase") or ""), limit=80)
+    purpose_value = row.get("state_purpose") if state_available else row.get("goal")
+    phase_value = row.get("state_current_phase") if state_available else ""
+    focus_value = row.get("state_current_focus") if state_available else row.get("current_focus")
+    updated_at_value = row.get("state_updated_at") if state_available else row.get("updated_at")
+    purpose = _redact_text(
+        str(purpose_value or ""),
+        limit=240,
+    )
+    phase = _redact_text(str(phase_value or ""), limit=80)
     focus = _redact_text(
-        str(
-            row.get("state_current_focus")
-            or row.get("current_focus")
-            or row.get("state_purpose")
-            or row.get("goal")
-            or ""
-        ),
+        str(focus_value or ""),
         limit=MAX_TEXT_CHARS,
     )
     next_note = _redact_text(str(next_actions[0]) if next_actions else "", limit=MAX_TEXT_CHARS)
-    summary = " · ".join(part for part in (phase, focus) if part) or f"{name} icin proje ozeti henuz zayif."
+    updated_at = str(updated_at_value or "")
+    freshness = _project_state_freshness(updated_at) if state_available else "unknown"
+    summary = _redact_text(
+        " · ".join(part for part in (phase, focus, purpose) if part)
+        or f"{name} icin proje ozeti henuz zayif.",
+        limit=240,
+    )
     return ProjectCockpitItemResponse(
         id=project_id,
         name=name,
         status=_redact_text(str(row.get("status") or "unknown"), limit=40),
         priority=int(row.get("priority") or 3),
-        updated_at=str(row.get("state_updated_at") or row.get("updated_at") or ""),
+        updated_at=updated_at,
+        purpose=purpose,
+        current_phase=phase,
+        current_focus=focus,
+        freshness=freshness,
+        next_action=next_note,
         summary=summary,
         open_loops_count=len(open_loops) if state_available else _count_metadata_items(metadata, "open_loops", "open_loop_ids"),
         decisions_count=max(
@@ -193,7 +207,7 @@ def _project_meaning(
         f"{active.open_loops_count} acik dongu, {active.decisions_count} karar, "
         f"{active.risks_count} risk ve {active.next_actions_count} siradaki aksiyon"
     )
-    if _project_state_is_stale(active.updated_at):
+    if active.freshness in {"stale", "unknown"}:
         return (
             f"Aktif proje {active.name}; {counts} kayitli. Proje durumu guncel degil.",
             "Once aktif projenin mevcut fazini ve bugunku tek hamlesini guncelle.",
@@ -222,17 +236,37 @@ def _project_meaning(
 
 
 def _project_state_is_stale(updated_at: str, *, now: datetime | None = None, max_age_days: int = 30) -> bool:
+    return _project_state_freshness(
+        updated_at,
+        now=now,
+        fresh_days=max_age_days,
+        aging_days=max_age_days,
+    ) in {"stale", "unknown"}
+
+
+def _project_state_freshness(
+    updated_at: str,
+    *,
+    now: datetime | None = None,
+    fresh_days: int = 7,
+    aging_days: int = 30,
+) -> str:
     raw = str(updated_at or "").strip()
     if not raw:
-        return True
+        return "unknown"
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
-        return True
+        return "unknown"
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     current = now or datetime.now(timezone.utc)
-    return parsed < current - timedelta(days=max_age_days)
+    age = current - parsed
+    if age <= timedelta(days=fresh_days):
+        return "fresh"
+    if age <= timedelta(days=aging_days):
+        return "aging"
+    return "stale"
 
 
 def _active_project(projects: list[ProjectCockpitItemResponse]) -> ProjectCockpitItemResponse | None:
@@ -293,7 +327,10 @@ def _redact_text(value: str, *, limit: int = MAX_TEXT_CHARS) -> str:
     replacements = (
         (r"(?i)(authorization:\s*bearer\s+)[^\s]+", r"\1[redacted]"),
         (r"(?i)\b(bearer)\s+[a-z0-9._~+/=-]{12,}", r"\1 [redacted]"),
-        (r"(?i)\b(api[_-]?key|apikey|token|password|secret|credential)\s*[:=]\s*[^\s,;]+", r"\1=[redacted]"),
+        (
+            r"(?i)\b([a-z0-9_]*(?:api[_-]?key|token|password|pass|secret|credential)[a-z0-9_]*)\s*[:=]\s*[^\s,;]+",
+            r"\1=[redacted]",
+        ),
         (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[email]"),
         (r"https?://[^\s]+", "[url]"),
         (r"(?<!\w)(?:/|~/)[^\s]+", "[path]"),
@@ -301,7 +338,7 @@ def _redact_text(value: str, *, limit: int = MAX_TEXT_CHARS) -> str:
     )
     for pattern, replacement in replacements:
         text = re.sub(pattern, replacement, text)
-    text = text.replace(".env", "[env_file]")
+    text = re.sub(r"(?i)(?:\.env|\.ayex)(?:[/\\][^\s]*)?", "[private_data]", text)
     if len(text) <= limit:
         return text
     return f"{text[: limit - 1]}…"

@@ -32,16 +32,16 @@ def operator_today() -> OperatorTodayResponse:
     changed = int(getattr(operator, "changed_entries", 0) or 0)
 
     focus_items = [
-        str(getattr(insight, "today_focus", "") or getattr(insight, "next_best_step", "") or "Bugunku odak hesaplanamadi."),
+        str(getattr(insight, "today_focus", "") or getattr(insight, "next_best_step", "") or "Bugünkü odak hesaplanamadı."),
         f"Aktif proje: {active_name}",
     ]
     blockers = [
         item
         for item in (
-            f"{changed} changed entry repo hygiene dikkati istiyor." if changed > 0 else "",
-            f"{memory_pending} memory review adayi bekliyor." if memory_pending else "",
-            f"{approvals} approval bekliyor." if approvals else "",
-            f"{patches} patch proposal bekliyor." if patches else "",
+            f"Çalışma ağacındaki {changed} değişiklik depo düzeni dikkati istiyor." if changed > 0 else "",
+            f"{memory_pending} hafıza adayı inceleme bekliyor." if memory_pending else "",
+            f"{approvals} açık onay bekliyor." if approvals else "",
+            f"{patches} yama teklifi inceleme bekliyor." if patches else "",
         )
         if item
     ]
@@ -56,8 +56,11 @@ def operator_today() -> OperatorTodayResponse:
         ok=True,
         read_only=True,
         date_label=datetime.now(tz=timezone.utc).strftime("%Y-%m-%d"),
-        title=str(getattr(insight, "decision_label", "") or "Daily operator loop"),
-        summary=str(getattr(insight, "decision_reason", "") or "AYEX bugunku operator ozetini read-only kaynaklardan uretti."),
+        title=str(getattr(insight, "decision_label", "") or "Günlük operatör döngüsü"),
+        summary=str(
+            getattr(insight, "decision_reason", "")
+            or "AYEX bugünkü operatör özetini salt okunur kaynaklardan üretti."
+        ),
         focus_items=focus_items[:4],
         blockers=blockers[:5],
         recommended_sequence=recommended_sequence[:5],
@@ -74,13 +77,23 @@ def _safe_call(fn):
 def _sequence(*, changed_entries: int, memory_pending: int, approvals: int, patches: int, next_step: str) -> list[str]:
     steps: list[str] = []
     if changed_entries > 0:
-        steps.append("Once repo durumunu temiz commit gruplariyla sabitle.")
-    if approvals or patches:
-        steps.append("Action Review kayitlarini incele; yan etkili execution islerini ayri karara birak.")
+        steps.append("Önce depo durumunu temiz ve mantıksal commit gruplarıyla sabitle.")
+    if approvals:
+        steps.append(
+            "Bekleyen onayın niyetini, riskini ve etki alanını incele; yalnızca izin verilen düşük riskli belge "
+            "aksiyonunu açık onayla çalıştır."
+        )
+    if patches:
+        steps.append(
+            "Yama tekliflerinin redakte özetlerini incele; yama uygulama ve geri yüklemeyi ürün arayüzünde kapalı tut."
+        )
     if memory_pending:
-        steps.append("Memory Review adaylarini sadece tip, confidence ve redacted summary seviyesinde incele.")
+        steps.append(
+            "Hafıza adaylarını tür, güven puanı ve redakte özet üzerinden incele; uygun adayı açıkça onayla, "
+            "ayrı uygulama adımıyla kaydet ve gerektiğinde geri al."
+        )
     if next_step:
         steps.append(next_step)
     if not steps:
-        steps.append("Aktif proje icin tek next action sec ve tamamla.")
+        steps.append("Aktif proje için tek bir sıradaki aksiyon seç ve tamamla.")
     return steps

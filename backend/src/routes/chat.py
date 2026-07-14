@@ -26,6 +26,7 @@ from backend.src.context_engine.retrieval import ContextRetrievalRequest, retrie
 from backend.src.context_engine.review_queue import enqueue_memory_review_candidates
 from backend.src.context_engine.store import ContextStoreError
 from backend.src.routes.deps import get_services
+from backend.src.routes.operator_snapshot import operator_snapshot
 from backend.src.schemas import ChatRequest, ChatResponse
 from backend.src.self_observation.repo_scanner import (
     build_architect_review,
@@ -285,6 +286,7 @@ class _CockpitChatSummary:
     memory_pending: int
     approvals: int
     patch_proposals: int
+    freshness_note: str
     source_status: dict[str, bool]
 
 
@@ -519,6 +521,56 @@ def _safe_int(value: Any) -> int:
         return 0
 
 
+def _safe_mapping(value: Any) -> dict[str, Any]:
+    try:
+        if isinstance(value, dict):
+            return dict(value)
+        if hasattr(value, "model_dump"):
+            dumped = value.model_dump()
+            return dict(dumped) if isinstance(dumped, dict) else {}
+        if hasattr(value, "__dict__"):
+            return dict(vars(value))
+    except Exception:
+        return {}
+    return {}
+
+
+def _safe_snapshot_text(value: Any, fallback: str = "", *, limit: int = 320) -> str:
+    """Bound and redact the small text fields allowed into cockpit replies."""
+    try:
+        text = " ".join(str(value or "").split())
+    except Exception:
+        text = ""
+    if not text:
+        text = fallback
+    text = re.sub(r"(?i)authorization\s*:\s*bearer\s+\S+", "[hassas değer gizlendi]", text)
+    text = re.sub(
+        r"(?i)(api[_-]?key|token|password|passwd|pass|secret|credential|jwt[_-]?secret)\s*[:=]\s*\S+",
+        "[hassas değer gizlendi]",
+        text,
+    )
+    text = re.sub(r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----", "[hassas değer gizlendi]", text)
+    text = re.sub(r"(?<!\w)(?:/Users|/home|/var|/private|/tmp)/[^\s,;]+", "[özel yol gizlendi]", text)
+    text = re.sub(r"(?i)(?<!\w)\.(?:env|ayex)(?:/[^\s,;]+|\.[^\s,;]+)?", "[özel kaynak gizlendi]", text)
+    text = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[hassas değer gizlendi]", text)
+    return text[: max(40, min(500, int(limit or 320)))].strip()
+
+
+def _snapshot_source_labels(values: Any) -> list[str]:
+    labels = {
+        "operator": "operator durumu",
+        "today": "günlük odak",
+        "projects": "proje durumu",
+        "project_state": "proje durumu",
+        "memory": "hafıza incelemesi",
+        "actions": "aksiyon incelemesi",
+        "performance": "yanıt performansı",
+    }
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    return list(dict.fromkeys(labels[item] for item in values if isinstance(item, str) and item in labels))
+
+
 def _quick_local_reply(text: str) -> str:
     normalized = _normalize_cockpit_intent_text(text)
     if not normalized:
@@ -686,87 +738,123 @@ def _build_action_request_chat_response(
 
 
 def _build_cockpit_chat_summary() -> _CockpitChatSummary:
-    source_status = {"insights": False, "operator": False, "projects": False, "memory": False, "actions": False}
+    source_status = {
+        "insights": False,
+        "operator": False,
+        "projects": False,
+        "memory": False,
+        "actions": False,
+        "operator_snapshot": False,
+    }
     try:
-        from backend.src.routes.actions_review import review_actions
-        from backend.src.routes.insights import insights_overview
-        from backend.src.routes.memory_review import memory_review
-        from backend.src.routes.operator import operator_status
-        from backend.src.routes.projects_cockpit import projects_cockpit
+        snapshot = operator_snapshot()
     except Exception:
         return _CockpitChatSummary(
             ok=False,
-            system_state="Operator verisi şu an okunamadı.",
-            primary_focus="Mevcut bağlama göre odak cockpit görünürlüğünü güvenli tutmak.",
-            top_risk="Cockpit kaynakları import edilemedi.",
-            next_best_step="Önce read-only cockpit kaynaklarını tek tek doğrula.",
-            pending_attention="Bekleyenler şu an okunamadı.",
-            project_summary="Project cockpit kaynağı okunamadı.",
+            system_state="Sistem durumu doğrulanamadı.",
+            primary_focus="Tek güvenilir operatör özetini yeniden doğrulamak.",
+            top_risk="Güncel operatör verisi olmadan kesin durum hükmü verilemez.",
+            next_best_step="Operatör durum kaynağını doğrula ve durum sorusunu yeniden dene.",
+            pending_attention="Bekleyen kayıt sayıları şu an doğrulanamadı.",
+            project_summary="Aktif proje özeti şu an doğrulanamadı.",
             health_label="Bilinmiyor",
             risk_level="warning",
             memory_pending=0,
             approvals=0,
             patch_proposals=0,
+            freshness_note="Ana operatör özeti şu an kullanılamıyor.",
             source_status=source_status,
         )
 
-    insights: Any = None
-    operator: Any = None
-    projects: Any = None
-    memory: Any = None
-    actions: Any = None
+    snapshot_data = _safe_mapping(snapshot)
+    read_only = snapshot_data.get("read_only") is True
+    if not read_only:
+        return _CockpitChatSummary(
+            ok=False,
+            system_state="Sistem durumu güvenli biçimde doğrulanamadı.",
+            primary_focus="Salt okunur operatör kaynağını yeniden doğrulamak.",
+            top_risk="Kaynağın salt okunur sınırı doğrulanamadı.",
+            next_best_step="Operatör durum özetinin güvenlik sözleşmesini doğrula.",
+            pending_attention="Bekleyen kayıt sayıları gösterilmiyor.",
+            project_summary="Aktif proje özeti gösterilmiyor.",
+            health_label="Bilinmiyor",
+            risk_level="warning",
+            memory_pending=0,
+            approvals=0,
+            patch_proposals=0,
+            freshness_note="Güvenli durum özeti sözleşmesi doğrulanamadı.",
+            source_status=source_status,
+        )
 
-    try:
-        insights = insights_overview()
-        source_status["insights"] = bool(getattr(insights, "read_only", False))
-    except Exception:
-        insights = None
-    try:
-        operator = operator_status()
-        source_status["operator"] = bool(getattr(operator, "read_only", False))
-    except Exception:
-        operator = None
-    try:
-        projects = projects_cockpit()
-        source_status["projects"] = bool(getattr(projects, "read_only", False))
-    except Exception:
-        projects = None
-    try:
-        memory = memory_review()
-        source_status["memory"] = bool(getattr(memory, "read_only", False))
-    except Exception:
-        memory = None
-    try:
-        actions = review_actions()
-        source_status["actions"] = bool(getattr(actions, "read_only", False))
-    except Exception:
-        actions = None
+    source_status["operator_snapshot"] = True
+    health = _safe_mapping(snapshot_data.get("health"))
+    focus = _safe_mapping(snapshot_data.get("focus"))
+    pending_data = _safe_mapping(snapshot_data.get("pending"))
+    freshness = _safe_mapping(snapshot_data.get("freshness"))
 
-    memory_pending = _safe_int(getattr(memory, "total_pending", 0))
-    approvals = _safe_int(getattr(actions, "approvals_count", 0))
-    patch_proposals = _safe_int(getattr(actions, "patch_proposals_count", 0))
-    ok = any(source_status.values())
-    project_summary = _safe_text(getattr(projects, "project_summary", ""), "Project cockpit özeti okunamadı.")
+    memory_pending = _safe_int(pending_data.get("memory"))
+    approvals = _safe_int(pending_data.get("approvals"))
+    patch_proposals = _safe_int(pending_data.get("patch_proposals"))
+    health_label = _safe_snapshot_text(health.get("label"), "Bilinmiyor", limit=80)
+    health_reason = _safe_snapshot_text(
+        health.get("reason"),
+        "Sistem sağlık gerekçesi henüz üretilmedi.",
+        limit=240,
+    )
+    active_project = _safe_snapshot_text(focus.get("active_project_name"), "", limit=100)
+    today_focus = _safe_snapshot_text(focus.get("today_focus"), "", limit=240)
+    project_summary = _safe_snapshot_text(
+        focus.get("project_summary"),
+        "Aktif proje özeti henüz üretilmedi.",
+        limit=280,
+    )
+    if active_project and active_project.casefold() not in project_summary.casefold():
+        project_summary = f"Aktif proje {active_project}. {project_summary}"[:320].strip()
+    primary_focus = today_focus or (
+        f"{active_project} projesinin mevcut durumunu netleştirmek." if active_project else "Bugünkü odağı netleştirmek."
+    )
+
+    freshness_parts: list[str] = []
+    stale_labels = _snapshot_source_labels(freshness.get("stale_sources"))
+    degraded_labels = _snapshot_source_labels(freshness.get("degraded_sources"))
+    project_age_days = freshness.get("project_age_days")
+    if "proje durumu" in stale_labels:
+        if isinstance(project_age_days, int) and project_age_days >= 0:
+            freshness_parts.append(f"Proje durumu {project_age_days} gündür güncellenmemiş olabilir.")
+        else:
+            freshness_parts.append("Proje durumu güncelliğini yitirmiş olabilir.")
+    elif stale_labels:
+        freshness_parts.append(f"Güncelliğini yitirmiş kaynaklar: {', '.join(stale_labels)}.")
+    if degraded_labels:
+        freshness_parts.append(f"Kısmi çalışan kaynaklar: {', '.join(degraded_labels)}.")
+    freshness_note = " ".join(freshness_parts)
+
+    risk_level_raw = str(health.get("risk_level") or "unknown").strip().lower()
+    risk_level = risk_level_raw if risk_level_raw in {"low", "warning", "high", "critical", "unknown"} else "unknown"
+    system_state = f"{health_label}. {health_reason}".strip()
 
     return _CockpitChatSummary(
-        ok=ok,
-        system_state=_safe_text(getattr(insights, "system_state", ""), _safe_text(getattr(operator, "health_label", ""), "Operator verisi şu an okunamadı.")),
-        primary_focus=_safe_text(getattr(insights, "primary_focus", ""), "Ana odak cockpit görünürlüğünü güvenli tutmak."),
-        top_risk=_safe_text(getattr(insights, "top_risk", ""), _safe_text(getattr(operator, "health_reason", ""), "Risk özeti okunamadı.")),
-        next_best_step=_safe_text(
-            getattr(insights, "next_best_step", ""),
-            _safe_text(getattr(operator, "recommended_next_step", ""), "Read-only cockpit kaynaklarını doğrula."),
+        ok=bool(snapshot_data.get("ok", True)),
+        system_state=system_state,
+        primary_focus=primary_focus,
+        top_risk=_safe_snapshot_text(focus.get("top_risk"), health_reason, limit=240),
+        next_best_step=_safe_snapshot_text(
+            focus.get("next_step"),
+            "Önce güncel operatör durumunu doğrula.",
+            limit=240,
         ),
-        pending_attention=_safe_text(
-            getattr(insights, "pending_attention", ""),
-            f"Bekleyenler: {memory_pending} memory, {approvals} approval, {patch_proposals} patch proposal.",
+        pending_attention=(
+            f"{memory_pending} hafıza adayı, {approvals} onay ve {patch_proposals} yama teklifi bekliyor."
+            if memory_pending or approvals or patch_proposals
+            else "Bekleyen operatör kaydı görünmüyor."
         ),
         project_summary=project_summary,
-        health_label=_safe_text(getattr(operator, "health_label", ""), "Bilinmiyor"),
-        risk_level=_safe_text(getattr(operator, "risk_level", ""), _safe_text(getattr(projects, "risk_level", ""), "unknown")),
+        health_label=health_label,
+        risk_level=risk_level,
         memory_pending=memory_pending,
         approvals=approvals,
         patch_proposals=patch_proposals,
+        freshness_note=freshness_note,
         source_status=source_status,
     )
 
@@ -956,21 +1044,19 @@ def _build_self_observation_chat_response(
 
 
 def _render_cockpit_chat_reply(summary: _CockpitChatSummary) -> str:
-    prefix = "" if summary.ok else "Operator verisi şu an okunamadı, ama mevcut bağlama göre: "
-    pending_attention = summary.pending_attention.strip()
-    if pending_attention.lower().startswith("bekleyenler:"):
-        pending_attention = pending_attention.split(":", 1)[1].strip()
-    pending_counts = f"{summary.memory_pending} memory, {summary.approvals} approval, {summary.patch_proposals} patch proposal"
-    pending = f"{pending_attention or 'Bekleyen operator kaydı görünmüyor.'} ({pending_counts})"
+    snapshot_available = bool(summary.source_status.get("operator_snapshot"))
+    prefix = "" if snapshot_available else "Ana operatör özeti şu an okunamadı. Güvenli sınırlı yanıt: "
     lines = [
         f"{prefix}Kısa hüküm: {summary.system_state}",
         f"Bugünkü ana odak: {summary.primary_focus}",
         f"Kritik risk: {summary.top_risk}",
-        f"Bekleyenler: {pending}",
+        f"Bekleyenler: {summary.pending_attention}",
         f"Tek sonraki hamle: {summary.next_best_step}",
     ]
     if summary.project_summary:
         lines.insert(2, f"Proje zemini: {summary.project_summary}")
+    if summary.freshness_note:
+        lines.insert(-1, f"Veri güncelliği: {summary.freshness_note}")
     return "\n\n".join(line for line in lines if line.strip())
 
 

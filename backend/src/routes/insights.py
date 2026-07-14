@@ -75,10 +75,10 @@ def _safe_operator_status() -> OperatorStatusResponse:
             read_only=True,
             system_health_verdict="unknown",
             health_label="Bilinmiyor",
-            health_reason="Operator status kaynagi okunamadi.",
-            recommended_next_step="Read-only kaynaklari tek tek dogrula.",
+            health_reason="Operatör durumu kaynağı okunamadı.",
+            recommended_next_step="Salt okunur kaynakları tek tek doğrula.",
             risk_level="warning",
-            pending_summary="Operator pending ozeti okunamadi.",
+            pending_summary="Bekleyen operatör kayıtlarının özeti okunamadı.",
         )
 
 
@@ -103,8 +103,8 @@ def _safe_projects_cockpit() -> ProjectCockpitResponse:
         return ProjectCockpitResponse(
             ok=False,
             read_only=True,
-            project_summary="Project cockpit kaynagi okunamadi.",
-            recommended_next_step="Proje kaynaklarini read-only olarak dogrula.",
+            project_summary="Proje kokpiti kaynağı okunamadı.",
+            recommended_next_step="Proje kaynaklarını salt okunur olarak doğrula.",
             risk_level="warning",
         )
 
@@ -120,44 +120,52 @@ def _system_state(health_label: str, verdict: str) -> str:
 def _primary_focus(active_project: str) -> str:
     if active_project:
         return f"Aktif odak: {active_project}"
-    return "Aktif proje yok; once ana proje odagi netlesmeli."
+    return "Aktif proje yok; önce ana proje odağı netleşmeli."
 
 
 def _top_risk(changed_entries: int, patch_proposals: int, memory_pending: int, project_risk: str) -> str:
     if changed_entries > 100:
-        return f"Worktree cok kirli: {changed_entries} changed entry operator kararlarini bulandirabilir."
+        return f"Çalışma ağacı çok kirli: {changed_entries} değişiklik operatör kararlarını belirsizleştirebilir."
     if patch_proposals:
-        return f"Patch proposal bekliyor: {patch_proposals} proposal action safety dikkati gerektiriyor."
+        return (
+            f"{patch_proposals} yama teklifi bekliyor; özetler incelenmeli, "
+            "yama uygulama ve geri yükleme ürün arayüzünde kapalı kalmalı."
+        )
     if memory_pending:
-        return f"Memory review bekliyor: {memory_pending} aday kalici hafizaya donusmeden incelenmeli."
+        return f"{memory_pending} hafıza adayı bekliyor; kalıcı hafızaya uygulanmadan önce açıkça incelenmeli."
     if project_risk in {"warning", "critical"}:
-        return "Project cockpit proje alanlarinda eksik veya zayif sinyal bildiriyor."
-    return "Dusuk risk: stabilize and continue."
+        return "Proje kokpiti, proje alanlarında eksik veya zayıf sinyal bildiriyor."
+    return "Düşük risk: sistemi kararlı tut ve aktif projede ilerle."
 
 
 def _next_best_step(active_project: str, changed_entries: int, patch_proposals: int, memory_pending: int) -> str:
     if changed_entries > 100:
-        return "Once repo hygiene planini uygula; sonra cockpit panellerindeki pending kayitlari sirayla incele."
+        return "Önce depo düzeni planını uygula; ardından kokpitteki bekleyen kayıtları risk sırasıyla incele."
     if patch_proposals:
-        return "Patch proposal ozetlerini read-only incele; yan etkili execution akisini yeni bir faza birak."
+        return (
+            "Yama tekliflerinin redakte özetlerini incele; ürün arayüzünde yama uygulama ve geri yüklemeyi kapalı tut."
+        )
     if memory_pending:
-        return "Memory Review panelinde bekleyen adaylari icerik acmadan siniflandir; kalici hafiza yazimini yeni bir faza birak."
+        return (
+            "Hafıza İncelemesi'ndeki adayı redakte özet üzerinden değerlendir; uygunsa açıkça onayla, "
+            "ayrı uygulama adımıyla kaydet ve gerektiğinde geri al."
+        )
     if active_project and active_project.lower() == "ayex-ia":
-        return "AYEX-IA icin operator/productization cizgisini surdur; siradaki adim cockpit karar yuzeyini sadeleştirmek."
+        return "AYEX-IA için operatör ürünleşmesini sürdür; sıradaki adım kokpit karar yüzeyini sadeleştirmek."
     if active_project:
-        return "Aktif proje icin next action, risk ve karar sayaclarini temiz tut."
-    return "Once bir ana proje odagi belirle; sonra operator cockpit kararlarini o projeye bagla."
+        return "Aktif proje için sıradaki aksiyon, risk ve karar sayaçlarını güncel tut."
+    return "Önce bir ana proje odağı belirle; ardından operatör kokpiti kararlarını o projeye bağla."
 
 
 def _pending_attention(memory_pending: int, approvals: int, patch_proposals: int) -> str:
     parts = [
-        f"{memory_pending} memory candidate" if memory_pending else "",
-        f"{approvals} approval" if approvals else "",
-        f"{patch_proposals} patch proposal" if patch_proposals else "",
+        f"{memory_pending} hafıza adayı" if memory_pending else "",
+        f"{approvals} onay" if approvals else "",
+        f"{patch_proposals} yama teklifi" if patch_proposals else "",
     ]
     visible = [part for part in parts if part]
     if not visible:
-        return "Bekleyen operator kaydi gorunmuyor."
+        return "Bekleyen operatör kaydı görünmüyor."
     return "Bekleyenler: " + ", ".join(visible) + "."
 
 
@@ -172,44 +180,50 @@ def _decision_surface(
 ) -> dict[str, str]:
     if changed_entries > 100:
         return {
-            "decision_label": "Once stabilize et",
-            "decision_reason": "Worktree cok kirli oldugunda yeni capability eklemek review ve deploy riskini buyutur.",
-            "today_focus": "Degisiklikleri commit/alan gruplarina ayir ve cockpit karar yuzeyini temiz tut.",
-            "avoid_now": "Yeni write-capable memory/action davranisi ekleme.",
+            "decision_label": "Önce sistemi kararlı hale getir",
+            "decision_reason": "Çalışma ağacı çok kirliyken yeni yetenek eklemek inceleme ve yayınlama riskini büyütür.",
+            "today_focus": "Değişiklikleri mantıksal commit gruplarına ayır ve kokpit karar yüzeyini temiz tut.",
+            "avoid_now": "Mevcut onay zincirini atlayan yeni hafıza veya aksiyon davranışı ekleme.",
         }
     if patch_proposals or approvals:
         return {
-            "decision_label": "Action safety'yi incele",
-            "decision_reason": "Bekleyen approval veya patch proposal varken once risk ve niyet netlestirilmeli.",
-            "today_focus": "Action Review ozetlerini oku; yan etkili execution akisini ayri fazda tut.",
-            "avoid_now": "Tek tik execution veya otomatik onay ekleme.",
+            "decision_label": "Aksiyon güvenliğini incele",
+            "decision_reason": "Bekleyen onay veya yama teklifi varken önce niyet, risk ve etki alanı netleştirilmeli.",
+            "today_focus": (
+                "Bekleyen onayları ve yama tekliflerinin redakte özetlerini incele; yalnızca izin verilen "
+                "düşük riskli belge aksiyonlarını açık onayla çalıştır."
+            ),
+            "avoid_now": "Yama uygulama veya geri yüklemeyi ürün yüzeyine açma; açık onayı atlama.",
         }
     if memory_pending:
         return {
-            "decision_label": "Memory review'e odaklan",
-            "decision_reason": "Kalici hafiza guven siniridir; pending adaylar truth kabul edilmeden incelenmeli.",
-            "today_focus": "Memory adaylarini tip, confidence ve redacted summary seviyesinde siniflandir.",
-            "avoid_now": "Raw evidence gostermek veya otomatik kalici hafiza yazmak.",
+            "decision_label": "Hafıza incelemesine odaklan",
+            "decision_reason": "Kalıcı hafıza bir güven sınırıdır; bekleyen adaylar gerçek kabul edilmeden incelenmeli.",
+            "today_focus": (
+                "Hafıza adaylarını tür, güven puanı ve redakte özet üzerinden değerlendir; uygun adayı açıkça "
+                "onayla, ayrı uygulama adımıyla kaydet ve gerektiğinde geri al."
+            ),
+            "avoid_now": "Ham kanıt göstermek, otomatik onay vermek veya incelemeden kalıcı hafıza yazmak.",
         }
     if project_risk in {"warning", "critical"}:
         return {
-            "decision_label": "Project state'i netlestir",
-            "decision_reason": "Proje alanlari zayifsa AYEX-IA siradaki adimi dogru baglama oturtamaz.",
-            "today_focus": "Aktif proje icin open loop, risk, karar ve next action alanlarini tamamla.",
-            "avoid_now": "Public/physical genislemeye gecme.",
+            "decision_label": "Proje durumunu netleştir",
+            "decision_reason": "Proje alanları zayıfsa AYEX-IA sıradaki adımı doğru bağlama oturtamaz.",
+            "today_focus": "Aktif proje için açık döngü, risk, karar ve sıradaki aksiyon alanlarını tamamla.",
+            "avoid_now": "Kamusal veya fiziksel genişlemeye geçme.",
         }
     if active_project:
         return {
-            "decision_label": "Uretime devam et",
-            "decision_reason": "Buyuk pending veya safety riski gorunmuyor; aktif proje uzerinden ilerlemek mantikli.",
-            "today_focus": f"{active_project} icin en yakin next action'i tamamla.",
-            "avoid_now": "Cekirdege baglanmayan yeni yan ozellik ekleme.",
+            "decision_label": "Üretime devam et",
+            "decision_reason": "Büyük bir bekleyen kayıt veya güvenlik riski görünmüyor; aktif proje üzerinden ilerlemek mantıklı.",
+            "today_focus": f"{active_project} için en yakın sıradaki aksiyonu tamamla.",
+            "avoid_now": "Çekirdeğe bağlanmayan yeni yan özellik ekleme.",
         }
     return {
-        "decision_label": "Ana odagi sec",
-        "decision_reason": "Aktif proje yoksa cockpit sayilari karar uretmek icin yeterli baglama sahip degil.",
-        "today_focus": "Once tek ana proje odagini belirle.",
-        "avoid_now": "Ayni anda public, physical ve automation katmanlarini buyutme.",
+        "decision_label": "Ana odağı seç",
+        "decision_reason": "Aktif proje yoksa kokpit sayaçları karar üretmek için yeterli bağlama sahip değildir.",
+        "today_focus": "Önce tek ana proje odağını belirle.",
+        "avoid_now": "Kamusal, fiziksel ve otomasyon katmanlarını aynı anda büyütme.",
     }
 
 
@@ -229,11 +243,11 @@ def _insight_cards(
             InsightCardResponse(
                 id="worktree-hygiene",
                 type="operator",
-                title="Repo hygiene once geliyor",
+                title="Önce depo düzeni",
                 severity="warning",
-                summary=f"Worktree {changed_entries} changed entry ile cok kirli.",
-                why_it_matters="Bu kadar degisiklik varken product kararlarini ve review siralamasini ayirmak zorlasir.",
-                suggested_direction="Yeni write-capable ozellik eklemeden once degisiklikleri alanlara ayir.",
+                summary=f"Çalışma ağacında {changed_entries} değişiklik var.",
+                why_it_matters="Bu kadar değişiklik varken ürün kararlarını ve inceleme sırasını ayırmak zorlaşır.",
+                suggested_direction="Mevcut onay zincirini genişletmeden önce değişiklikleri mantıksal alanlara ayır.",
             )
         )
     if memory_pending:
@@ -241,11 +255,13 @@ def _insight_cards(
             InsightCardResponse(
                 id="memory-review-pending",
                 type="memory",
-                title="Memory review bekliyor",
+                title="Hafıza incelemesi bekliyor",
                 severity="attention",
-                summary=f"{memory_pending} memory adayi pending durumda.",
-                why_it_matters="Kalici hafiza operator guven siniridir; adaylar review olmadan truth kabul edilmemeli.",
-                suggested_direction="Adaylari read-only panelde sayi ve tip olarak izle; kalici hafiza yazimi sonraki fazda kalsin.",
+                summary=f"{memory_pending} hafıza adayı inceleme bekliyor.",
+                why_it_matters="Kalıcı hafıza bir operatör güven sınırıdır; adaylar incelenmeden gerçek kabul edilmemeli.",
+                suggested_direction=(
+                    "Redakte özeti incele; uygun adayı açıkça onayla, ayrı uygulama adımıyla kaydet ve gerektiğinde geri al."
+                ),
             )
         )
     if patch_proposals or approvals:
@@ -253,11 +269,16 @@ def _insight_cards(
             InsightCardResponse(
                 id="action-safety-attention",
                 type="action",
-                title="Action safety dikkat istiyor",
+                title="Aksiyon güvenliği dikkat istiyor",
                 severity="warning",
-                summary=f"{approvals} approval ve {patch_proposals} patch proposal gorunuyor.",
-                why_it_matters="Patch ve approval kayitlari yan etki riski tasir; gorunurluk ile execution ayni faza karistirilmamali.",
-                suggested_direction="Ozetleri incele, fakat yan etkili execution butonlarini ayri tasarim fazina birak.",
+                summary=f"{approvals} onay ve {patch_proposals} yama teklifi görünüyor.",
+                why_it_matters=(
+                    "Yama teklifleri ile düşük riskli belge aksiyonları farklı güvenlik sınırlarına sahiptir."
+                ),
+                suggested_direction=(
+                    "Redakte özetleri incele; yalnızca izin verilen düşük riskli belge aksiyonlarını açık onayla "
+                    "çalıştır, yama uygulama ve geri yüklemeyi kapalı tut."
+                ),
             )
         )
     if active_project:
@@ -265,11 +286,11 @@ def _insight_cards(
             InsightCardResponse(
                 id="active-project-focus",
                 type="project",
-                title="Aktif proje odagi var",
+                title="Aktif proje odağı var",
                 severity="info" if project_risk not in {"warning", "critical"} else "warning",
                 summary=project_summary or f"Aktif proje {active_project}.",
-                why_it_matters="Operator cockpit karar uretmek icin proje odagini sistem durumu ile baglamali.",
-                suggested_direction="Project Cockpit sayaclarini roadmap kararindan once guncel ve okunur tut.",
+                why_it_matters="Operatör kokpiti karar üretmek için proje odağını sistem durumuyla bağlamalı.",
+                suggested_direction="Proje kokpiti sayaçlarını yol haritası kararından önce güncel ve okunur tut.",
             )
         )
     if not cards:
@@ -277,11 +298,11 @@ def _insight_cards(
             InsightCardResponse(
                 id="stabilize-and-continue",
                 type="system",
-                title="Stabilize and continue",
+                title="Kararlı biçimde ilerle",
                 severity="low",
-                summary="Buyuk pending veya safety riski gorunmuyor.",
-                why_it_matters="Dusuk riskli durumda yeni aksiyon eklemek yerine gorunurlugu sade tutmak daha degerli.",
-                suggested_direction="Mevcut cockpit panellerini kullanarak v1 karar akisina gec.",
+                summary="Büyük bir bekleyen kayıt veya güvenlik riski görünmüyor.",
+                why_it_matters="Düşük riskli durumda yeni aksiyon eklemek yerine görünürlüğü sade tutmak daha değerlidir.",
+                suggested_direction="Mevcut kokpit panellerini kullanarak v1 karar akışında ilerle.",
             )
         )
     return cards

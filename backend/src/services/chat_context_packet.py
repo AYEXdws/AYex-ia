@@ -29,6 +29,12 @@ _SENSITIVE_ASSIGNMENT_RE = re.compile(
     r"(?i)\b(api[_-]?key|token|password|secret|credential|authorization)\b\s*[:=]\s*\S+"
 )
 _PRIVATE_PATH_RE = re.compile(r"(?<!\w)(?:/Users/|/home/|/private/|/var/|~/)[^\s]+")
+_SOURCE_TRUST_POLICY = (
+    "Kaynak güveni: Kullanıcının niyetini mevcut mesaj ve yakın oturumdan anla. "
+    "Proje gerçeklerinde canonical Project State authoritative kaynaktır. "
+    "Legacy recalled context onunla çelişirse canonical state'i kullan; eski bilgiyi birleştirme "
+    "veya güncelmiş gibi sunma."
+)
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,10 @@ class ChatContextPacket:
     def precedence(self) -> tuple[ContextSource, ...]:
         return CONTEXT_PRECEDENCE
 
+    @property
+    def source_trust_policy(self) -> str:
+        return _SOURCE_TRUST_POLICY if self.active_project else ""
+
     def ordered_sections(self) -> tuple[ChatContextSection, ...]:
         recent_text = "\n".join(f"{item.role}: {item.content}" for item in self.recent_session)
         project_text = self.active_project.as_text() if self.active_project else ""
@@ -135,6 +145,8 @@ class ChatContextPacket:
 
     def render(self, *, include_empty: bool = False) -> str:
         blocks: list[str] = []
+        if self.source_trust_policy:
+            blocks.append(f"[SOURCE_TRUST]\n{self.source_trust_policy}")
         for section in self.ordered_sections():
             if not section.text and not include_empty:
                 continue
@@ -144,7 +156,7 @@ class ChatContextPacket:
     def canonical_memory_text(self) -> str:
         blocks: list[str] = []
         if self.active_project:
-            blocks.append("Canonical active project state:\n" + self.active_project.as_text())
+            blocks.append("Authoritative canonical Project State:\n" + self.active_project.as_text())
         if self.approved_memory:
             blocks.append("Approved memory:\n" + "\n".join(item.as_text() for item in self.approved_memory))
         return "\n\n".join(blocks)
@@ -308,6 +320,11 @@ def _clean_text(value: Any, *, limit: int) -> str:
     text = _SENSITIVE_ASSIGNMENT_RE.sub("[sensitive-looking value detected]", text)
     text = _PRIVATE_PATH_RE.sub("[private_path]", text)
     return text[: max(1, limit)]
+
+
+def sanitize_context_text(value: Any, *, limit: int) -> str:
+    """Bound and redact context text before it can enter a model prompt."""
+    return _clean_text(value, limit=limit)
 
 
 def _comparable(value: Any) -> str:

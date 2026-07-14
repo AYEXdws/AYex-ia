@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -216,6 +216,11 @@ class ProjectCockpitItemResponse(BaseModel):
     status: str = "unknown"
     priority: int = 3
     updated_at: str = ""
+    purpose: str = ""
+    current_phase: str = ""
+    current_focus: str = ""
+    freshness: Literal["fresh", "aging", "stale", "unknown"] = "unknown"
+    next_action: str = ""
     summary: str = ""
     open_loops_count: int = 0
     decisions_count: int = 0
@@ -755,7 +760,11 @@ class SystemSnapshotFocusResponse(BaseModel):
     active_project_id: str = ""
     active_project_name: str = ""
     project_status: str = "unknown"
+    purpose: str = ""
     current_phase: str = ""
+    current_focus: str = ""
+    project_freshness: Literal["fresh", "aging", "stale", "unknown"] = "unknown"
+    next_action: str = ""
     today_focus: str = ""
     top_risk: str = ""
     next_step: str = ""
@@ -798,6 +807,14 @@ class SystemSnapshotPerformanceResponse(BaseModel):
     status: str = "unavailable"
 
 
+class SystemSnapshotSourceResponse(BaseModel):
+    name: str
+    available: bool = False
+    read_only: bool = True
+    state: Literal["fresh", "stale", "degraded", "unavailable"] = "unavailable"
+    observed_at: str = ""
+
+
 class SystemSnapshotResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
@@ -807,6 +824,7 @@ class SystemSnapshotResponse(BaseModel):
     pending: SystemSnapshotPendingResponse = Field(default_factory=SystemSnapshotPendingResponse)
     repo: SystemSnapshotRepoResponse = Field(default_factory=SystemSnapshotRepoResponse)
     performance: SystemSnapshotPerformanceResponse = Field(default_factory=SystemSnapshotPerformanceResponse)
+    sources: list[SystemSnapshotSourceResponse] = Field(default_factory=list)
     freshness: SystemSnapshotFreshnessResponse = Field(default_factory=SystemSnapshotFreshnessResponse)
 
 

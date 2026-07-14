@@ -140,10 +140,15 @@ def test_project_cockpit_reads_canonical_state_counts(tmp_path, monkeypatch):
     state = SQLiteStateStore(db_path)
     project = state.create_project(
         name="AYEX-IA",
+        goal="Canonical purpose",
         current_focus="Canonical focus",
         next_actions=["One action"],
         blocked_by=["One risk"],
-        metadata={"open_loops": ["One loop"], "decisions": ["One decision"]},
+        metadata={
+            "current_phase": "v0.4 Project State",
+            "open_loops": ["One loop"],
+            "decisions": ["One decision"],
+        },
     )
     monkeypatch.setenv("AYEX_STATE_DB_PATH", str(db_path))
 
@@ -151,8 +156,64 @@ def test_project_cockpit_reads_canonical_state_counts(tmp_path, monkeypatch):
 
     assert response.active_project is not None
     assert response.active_project.id == project["id"]
+    assert response.active_project.purpose == "Canonical purpose"
+    assert response.active_project.current_phase == "v0.4 Project State"
+    assert response.active_project.current_focus == "Canonical focus"
+    assert response.active_project.freshness == "fresh"
+    assert response.active_project.next_action == "One action"
     assert response.active_project.open_loops_count == 1
     assert response.active_project.decisions_count == 1
     assert response.active_project.risks_count == 1
     assert response.active_project.next_actions_count == 1
     assert "Canonical focus" in response.active_project.summary
+
+
+def test_project_cockpit_uses_bounded_redacted_state_without_private_fields(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    state = SQLiteStateStore(db_path)
+    state.create_project(
+        name="Private project",
+        goal="token=example-sensitive-marker",
+        current_focus="/Users/example/private/project",
+        next_actions=["Inspect .ayex/private.json"],
+        metadata={"current_phase": "review"},
+    )
+    monkeypatch.setenv("AYEX_STATE_DB_PATH", str(db_path))
+
+    item = projects_cockpit().active_project
+
+    assert item is not None
+    payload = item.model_dump()
+    serialized = str(payload)
+    assert "example-sensitive-marker" not in serialized
+    assert "/Users/example" not in serialized
+    assert ".ayex/private.json" not in serialized
+    assert "source_refs" not in payload
+    assert "raw_note" not in payload
+    assert "raw_payload" not in payload
+
+
+def test_project_cockpit_keeps_legacy_record_as_unknown_fallback(tmp_path, monkeypatch):
+    db_path = tmp_path / "state.db"
+    state = SQLiteStateStore(db_path)
+    project = state.create_project(
+        name="Legacy project",
+        goal="Legacy purpose",
+        current_focus="Legacy focus",
+        next_actions=["Legacy next action"],
+        metadata={"current_phase": "must-not-leak-as-canonical"},
+    )
+    conn = sqlite3.connect(db_path)
+    conn.execute("DELETE FROM project_state WHERE project_id = ?", (project["id"],))
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("AYEX_STATE_DB_PATH", str(db_path))
+
+    item = projects_cockpit().active_project
+
+    assert item is not None
+    assert item.purpose == "Legacy purpose"
+    assert item.current_phase == ""
+    assert item.current_focus == "Legacy focus"
+    assert item.freshness == "unknown"
+    assert item.next_action == "Legacy next action"

@@ -63,11 +63,79 @@ def test_context_packet_has_fixed_precedence_and_deduplicates_current_message():
     assert len(packet.approved_memory) == 1
 
     rendered = packet.render()
+    assert "canonical Project State authoritative" in packet.source_trust_policy
+    assert "SOURCE_TRUST" in rendered
     assert rendered.index("CURRENT_MESSAGE") < rendered.index("RECENT_SESSION")
     assert rendered.index("RECENT_SESSION") < rendered.index("ACTIVE_PROJECT")
     assert rendered.index("ACTIVE_PROJECT") < rendered.index("APPROVED_MEMORY")
     assert rendered.index("APPROVED_MEMORY") < rendered.index("PROFILE")
     assert rendered.index("PROFILE") < rendered.index("REPO_INTEL")
+
+
+def test_context_packet_loads_explicit_project_without_consulting_active_fallback():
+    selected_calls: list[str] = []
+    memory_projects: list[str] = []
+    services = _services()
+    services.projects.list = lambda **kwargs: (_ for _ in ()).throw(AssertionError("fallback must not run"))
+
+    def get_state(project_id: str):
+        selected_calls.append(project_id)
+        return {
+            "project_id": project_id,
+            "project_name": "Selected Project",
+            "status": "paused",
+            "current_phase": "Selected canonical phase",
+            "version": 2,
+        }
+
+    def search_memory(**kwargs):
+        memory_projects.append(str(kwargs.get("project_id") or ""))
+        return []
+
+    services.projects.get_state = get_state
+    services.state.search_long_term_memory = search_memory
+
+    packet = build_chat_context_packet(
+        services,
+        current_message="Seçili proje ne durumda?",
+        session_id="s1",
+        user_id="ahmet",
+        mode="project_work",
+        active_project_id="selected-project",
+    )
+
+    assert selected_calls == ["selected-project"]
+    assert memory_projects == ["selected-project"]
+    assert packet.active_project is not None
+    assert packet.active_project.project_id == "selected-project"
+    assert packet.active_project.current_phase == "Selected canonical phase"
+
+
+def test_context_packet_selected_project_provider_failure_is_fail_soft():
+    def fail_state(project_id: str):
+        raise RuntimeError(f"state unavailable for {project_id}")
+
+    memory_projects: list[str] = []
+    services = _services()
+    services.projects.list = lambda **kwargs: (_ for _ in ()).throw(AssertionError("fallback must not run"))
+    services.projects.get_state = fail_state
+    services.state.search_long_term_memory = lambda **kwargs: memory_projects.append(
+        str(kwargs.get("project_id") or "")
+    ) or []
+
+    packet = build_chat_context_packet(
+        services,
+        current_message="Seçili proje ne durumda?",
+        session_id="s1",
+        user_id="ahmet",
+        mode="project_work",
+        active_project_id="selected-project",
+    )
+
+    assert packet.active_project is None
+    assert "active_project" in packet.degraded_sources
+    assert memory_projects == ["selected-project"]
+    assert "CURRENT_MESSAGE" in packet.render()
 
 
 def test_context_packet_redacts_sensitive_assignments_and_private_paths():

@@ -320,3 +320,50 @@ def test_build_query_context_places_canonical_project_before_legacy_recall():
     )
     assert "CURRENT_MESSAGE" in out.context_packet_text
     assert "RECENT_SESSION" in out.context_packet_text
+    assert "canonical Project State authoritative" in out.response_policy
+    assert "eski bilgiyi birleştirme" in out.response_policy
+    assert "Authoritative canonical Project State" in out.merged_memory
+    assert "supporting evidence, lowest precedence" in out.merged_memory
+
+
+def test_build_query_context_sanitizes_legacy_recall_without_hiding_canonical_state():
+    services = SimpleNamespace(
+        profile=SimpleNamespace(load=lambda: {}, prompt_context=lambda: ""),
+        style=SimpleNamespace(detect=lambda text, profile_style="": SimpleNamespace(style="normal")),
+        intents=SimpleNamespace(route=lambda text: SimpleNamespace(category="chat", mode="project_work")),
+        chat_store=SimpleNamespace(
+            model_context=lambda session_id, turns: [],
+            recall_context_text=lambda **kwargs: "OLD PHASE token=private-value /Users/example/secret.txt",
+        ),
+        long_memory=SimpleNamespace(
+            build_context=lambda **kwargs: SimpleNamespace(as_text=lambda: "", conversation_hits=[], event_hits=[])
+        ),
+        projects=SimpleNamespace(
+            list=lambda **kwargs: [{"id": "p1", "status": "active"}],
+            get_state=lambda project_id: {
+                "project_id": project_id,
+                "project_name": "AYEX-IA",
+                "status": "active",
+                "current_phase": "CURRENT CANONICAL PHASE",
+                "version": 4,
+            },
+        ),
+        state=SimpleNamespace(search_long_term_memory=lambda **kwargs: []),
+        intel=SimpleNamespace(),
+    )
+
+    out = build_query_context(
+        services,
+        text="AYEX-IA hangi fazda?",
+        session_id="s1",
+        user_id="ahmet",
+        include_intel=False,
+    )
+
+    assert "CURRENT CANONICAL PHASE" in out.merged_memory
+    assert "private-value" not in out.memory_context
+    assert "/Users/" not in out.memory_context
+    assert "private-value" not in out.merged_memory
+    assert "/Users/" not in out.merged_memory
+    assert "sensitive-looking value detected" in out.merged_memory
+    assert "[private_path]" in out.merged_memory

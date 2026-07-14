@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from backend.src.routes.projects_cockpit import _project_meaning, _project_state_is_stale
+from backend.src.routes.projects_cockpit import (
+    _project_meaning,
+    _project_state_freshness,
+    _project_state_is_stale,
+)
 from backend.src.schemas import ProjectCockpitItemResponse
 
 
@@ -13,6 +17,7 @@ def _project(*, updated_at: str, open_loops: int = 1, decisions: int = 1, risks:
         status="active",
         priority=5,
         updated_at=updated_at,
+        freshness=_project_state_freshness(updated_at),
         summary="Operator state",
         open_loops_count=open_loops,
         decisions_count=decisions,
@@ -49,3 +54,7 @@ def test_project_state_freshness_is_bounded():
 
     assert _project_state_is_stale((now - timedelta(days=31)).isoformat(), now=now)
     assert not _project_state_is_stale((now - timedelta(days=1)).isoformat(), now=now)
+    assert _project_state_freshness("", now=now) == "unknown"
+    assert _project_state_freshness((now - timedelta(days=1)).isoformat(), now=now) == "fresh"
+    assert _project_state_freshness((now - timedelta(days=14)).isoformat(), now=now) == "aging"
+    assert _project_state_freshness((now - timedelta(days=31)).isoformat(), now=now) == "stale"

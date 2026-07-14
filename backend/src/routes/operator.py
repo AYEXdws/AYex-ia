@@ -174,14 +174,14 @@ def _operator_meaning(
     recovery_events: int,
 ) -> dict[str, str]:
     pending_summary = (
-        f"{memory_pending} memory, {approvals} approval, {patch_proposals} patch proposal bekliyor. "
-        f"Audit={audit_events}, apply={apply_events}, recovery={recovery_events}."
+        f"{memory_pending} hafıza adayı, {approvals} onay ve {patch_proposals} yama teklifi bekliyor. "
+        f"Denetim={audit_events}, uygulama={apply_events}, geri yükleme={recovery_events}."
     )
     if system_health == "critical":
         return {
             "health_label": "Kritik",
-            "health_reason": "Operator kaynakları kritik durum bildiriyor; yazma veya apply akışına geçilmemeli.",
-            "recommended_next_step": "Önce kritik operator riskini izole et; ardından sadece read-only doğrulama yap.",
+            "health_reason": "Operatör kaynakları kritik durum bildiriyor; yazma veya uygulama akışına geçilmemeli.",
+            "recommended_next_step": "Önce kritik operatör riskini izole et; ardından yalnızca salt okunur doğrulama yap.",
             "risk_level": "critical",
             "pending_summary": pending_summary,
         }
@@ -189,40 +189,45 @@ def _operator_meaning(
         return {
             "health_label": "Dikkat gerekiyor",
             "health_reason": (
-                f"Worktree çok kirli ({changed_entries} changed entry) ve bekleyen operator kayıtları var."
+                f"Çalışma ağacı çok kirli ({changed_entries} değişiklik) ve bekleyen operatör kayıtları var."
             ),
-            "recommended_next_step": "Önce repo hygiene planını uygula; sonra memory review paneline geç.",
+            "recommended_next_step": (
+                "Önce depo düzeni planını uygula; ardından hafıza adaylarını ve aksiyon kayıtlarını risk sırasıyla incele."
+            ),
             "risk_level": "warning",
             "pending_summary": pending_summary,
         }
     if system_health == "attention_needed":
         return {
             "health_label": "İşlem bekliyor",
-            "health_reason": "Memory review veya approval tarafında bekleyen kayıtlar var.",
-            "recommended_next_step": "Bekleyen memory ve approval sayılarını incele; içerik açmadan review yüzeyini planla.",
+            "health_reason": "Hafıza incelemesi veya aksiyon onayı tarafında bekleyen kayıtlar var.",
+            "recommended_next_step": (
+                "Hafıza adaylarını redakte özet üzerinden değerlendir; düşük riskli belge aksiyonlarını yalnızca açık "
+                "onayla çalıştır ve yama tekliflerini salt okunur incele."
+            ),
             "risk_level": "attention",
             "pending_summary": pending_summary,
         }
     if system_health == "stable":
         return {
             "health_label": "Stabil",
-            "health_reason": "Büyük read-only risk görünmüyor; operator görünürlüğü temel olarak temiz.",
-            "recommended_next_step": "Read-only cockpit kapsamını koruyarak memory review görünürlüğünü detaylandır.",
+            "health_reason": "Büyük bir güvenlik riski görünmüyor; operatör görünürlüğü temel olarak temiz.",
+            "recommended_next_step": "Aktif projenin en yakın aksiyonunu tamamla ve kokpit kayıtlarını güncel tut.",
             "risk_level": "stable",
             "pending_summary": pending_summary,
         }
     if system_health == "warning":
         return {
             "health_label": "Uyarı",
-            "health_reason": "Operator kaynakları uyarı durumunda; ayrıntı için git ve runtime sayılarına bakılmalı.",
-            "recommended_next_step": "Yeni write-capable özellik eklemeden önce uyarı kaynağını sınıflandır.",
+            "health_reason": "Operatör kaynakları uyarı durumunda; ayrıntı için Git ve çalışma zamanı sayaçları incelenmeli.",
+            "recommended_next_step": "Mevcut onay zincirini genişletmeden önce uyarı kaynağını sınıflandır.",
             "risk_level": "warning",
             "pending_summary": pending_summary,
         }
     return {
         "health_label": "Bilinmiyor",
-        "health_reason": "Operator durumu yeterli güvenle sınıflandırılamadı.",
-        "recommended_next_step": "Önce read-only status kaynaklarının erişilebilir olduğunu doğrula.",
+        "health_reason": "Operatör durumu yeterli güvenle sınıflandırılamadı.",
+        "recommended_next_step": "Önce salt okunur durum kaynaklarının erişilebilir olduğunu doğrula.",
         "risk_level": "unknown",
         "pending_summary": pending_summary,
     }

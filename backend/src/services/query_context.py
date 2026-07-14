@@ -5,7 +5,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from backend.src.intel.intel_service import get_intel_summary, select_relevant_intel_context
-from backend.src.services.chat_context_packet import ChatContextPacket, build_chat_context_packet
+from backend.src.services.chat_context_packet import (
+    ChatContextPacket,
+    build_chat_context_packet,
+    sanitize_context_text,
+)
 from backend.src.services.intent_router import ChatMode, classify_chat_mode
 from backend.src.services.market_decision import is_market_decision_query
 
@@ -89,6 +93,7 @@ def build_query_context(
             profile_context = str(getattr(services.profile, "prompt_context")() or "").strip()
         except Exception:
             profile_context = ""
+    profile_context = sanitize_context_text(profile_context, limit=1800)
 
     profile_style = str(profile_data.get("response_style") or "")
     style_service = getattr(services, "style", None)
@@ -138,6 +143,7 @@ def build_query_context(
         ).strip()
     except Exception:
         memory_context = ""
+    memory_context = sanitize_context_text(memory_context, limit=2800)
 
     long_memory_text = ""
     long_memory_hits = 0
@@ -150,6 +156,7 @@ def build_query_context(
     except Exception:
         long_memory_text = ""
         long_memory_hits = 0
+    long_memory_text = sanitize_context_text(long_memory_text, limit=2800)
 
     memory_hits = 0 if not memory_context else max(1, memory_context.count("\n"))
     if long_memory_text:
@@ -203,7 +210,10 @@ def build_query_context(
             intel_parts.append(f"Intel sinyalleri: {signals}")
     if daily_intel:
         intel_parts.append(f"Guncel brief:\n{daily_intel[:1000]}")
-    intel_context_text = "\n\n".join([part for part in intel_parts if part.strip()])
+    intel_context_text = sanitize_context_text(
+        "\n\n".join([part for part in intel_parts if part.strip()]),
+        limit=2200,
+    )
 
     context_packet = build_chat_context_packet(
         services,
@@ -220,7 +230,7 @@ def build_query_context(
     canonical_memory = context_packet.canonical_memory_text()
     legacy_memory = "\n\n".join([x for x in [memory_context, long_memory_text] if x.strip()])
     if legacy_memory:
-        legacy_memory = "Legacy recalled context (lowest precedence):\n" + legacy_memory
+        legacy_memory = "Legacy recalled context (supporting evidence, lowest precedence):\n" + legacy_memory
     merged_memory = "\n\n".join([x for x in [canonical_memory, legacy_memory] if x.strip()])
     memory_hits += len(context_packet.approved_memory)
     memory_preview = _memory_preview(approved_memory_context, legacy_memory)
@@ -235,6 +245,8 @@ def build_query_context(
         include_intel=include_intel,
         suppress_market_decision=not include_intel and message_understanding.mode == "project_work",
     )
+    if context_packet.source_trust_policy:
+        response_policy = "\n".join((response_policy, context_packet.source_trust_policy))
 
     return QueryContextBundle(
         intent_category=intent_category,
