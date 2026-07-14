@@ -503,12 +503,31 @@ class RepoObservationReaderItemResponse(BaseModel):
     reasoning_mode: str = "deterministic_fallback"
 
 
+class RepoObservationScanBudgetResponse(BaseModel):
+    files_seen: int = 0
+    files_indexed: int = 0
+    bytes_read: int = 0
+    max_files: int = 0
+    max_bytes: int = 0
+    elapsed_ms: int = 0
+    max_duration_ms: int = 0
+    exhausted: bool = False
+    truncated: bool = False
+
+
 class RepoObservationResponse(BaseModel):
     ok: bool = True
     read_only: bool = True
     observation_id: str
     status: str
     repo_fingerprint: str
+    freshness_status: str = "unknown"
+    freshness_reason: str = "freshness_not_checked"
+    freshness_checked_at: str = ""
+    fingerprint_matches: Optional[bool] = None
+    partial: bool = False
+    partial_reasons: list[str] = Field(default_factory=list)
+    scan_budget: RepoObservationScanBudgetResponse = Field(default_factory=RepoObservationScanBudgetResponse)
     model_mode: str = "deterministic_reader_v1"
     summary: str = ""
     total_files_indexed: int = 0
@@ -549,6 +568,8 @@ class SelfChangeProposalResponse(BaseModel):
     affected_files: list[str] = Field(default_factory=list)
     verification_plan: list[str] = Field(default_factory=list)
     requires_user_approval: bool = True
+    observation_freshness_status: str = "fresh"
+    repo_write_allowed: bool = False
     patch_content_included: bool = False
     created_at: str
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -55,6 +56,11 @@ from backend.src.self_observation.repo_scanner import (
 
 router = APIRouter()
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_SENSITIVE_VALUE_RE = re.compile(
+    r"(?i)(authorization\s*:\s*bearer|api[_-]?key\s*[:=]|token\s*[:=]|"
+    r"password\s*[:=]|secret\s*[:=]|credential\s*[:=]|"
+    r"-----begin [a-z ]*private key-----)"
+)
 
 
 @router.get("/self/repo-map", response_model=SelfRepoMapResponse)
@@ -139,7 +145,7 @@ def create_self_change_proposal(
             created_by=_user_id(request),
         )
     except RepoObservationError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
     proposal = dict(row.get("proposal") or {})
     return SelfChangeProposalResponse(
         id=str(row["id"]),
@@ -153,6 +159,8 @@ def create_self_change_proposal(
         affected_files=list(proposal.get("affected_files") or []),
         verification_plan=list(proposal.get("verification_plan") or []),
         requires_user_approval=bool(proposal.get("requires_user_approval", True)),
+        observation_freshness_status=str(proposal.get("observation_freshness_status") or "fresh"),
+        repo_write_allowed=False,
         patch_content_included=False,
         created_at=str(row["created_at"]),
     )
@@ -205,15 +213,135 @@ def self_next_five_phases() -> NextFivePhasePlanResponse:
 
 def _observation_response(row: dict) -> RepoObservationResponse:
     result = dict(row.get("result") or {})
+    fingerprint = str(row.get("repo_fingerprint") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+        fingerprint = "0" * 64
     return RepoObservationResponse(
         observation_id=str(row["id"]),
-        status=str(row["status"]),
-        repo_fingerprint=str(row["repo_fingerprint"]),
-        model_mode=str(row["model_mode"]),
-        summary=str(row["summary"]),
+        status=_safe_public_text(row.get("status"), 24, "partial"),
+        repo_fingerprint=fingerprint,
+        model_mode=_safe_public_text(row.get("model_mode"), 40, "deterministic_reader_v1"),
+        summary=_safe_public_text(row.get("summary"), 500, "Repository observation metadata is unavailable."),
         created_at=str(row["created_at"]),
-        **result,
+        freshness_status=_safe_reason(result.get("freshness_status"), "unknown"),
+        freshness_reason=_safe_reason(result.get("freshness_reason"), "freshness_not_checked"),
+        freshness_checked_at=str(result.get("freshness_checked_at") or ""),
+        fingerprint_matches=(
+            bool(result.get("fingerprint_matches"))
+            if result.get("fingerprint_matches") is not None
+            else None
+        ),
+        partial=bool(result.get("partial")),
+        partial_reasons=[_safe_reason(item, "") for item in list(result.get("partial_reasons") or [])[:12] if _safe_reason(item, "")],
+        scan_budget=_safe_scan_budget(result.get("scan_budget")),
+        total_files_indexed=_safe_int(result.get("total_files_indexed")),
+        central_files_count=_safe_int(result.get("central_files_count")),
+        reader_summary_count=_safe_int(result.get("reader_summary_count")),
+        risk_count=_safe_int(result.get("risk_count")),
+        area_counts=_safe_counts(result.get("area_counts")),
+        risk_flags=_safe_text_list(result.get("risk_flags"), limit=10, max_chars=240),
+        architecture_label=_safe_public_text(result.get("architecture_label"), 80, "unknown"),
+        strongest_layer=_safe_public_text(result.get("strongest_layer"), 240),
+        weakest_layer=_safe_public_text(result.get("weakest_layer"), 240),
+        next_architecture_move=_safe_public_text(result.get("next_architecture_move"), 320),
+        risk_level=_safe_public_text(result.get("risk_level"), 24, "unknown"),
+        architect_reasoning_mode=_safe_public_text(
+            result.get("architect_reasoning_mode"), 40, "deterministic_fallback"
+        ),
+        architect_why=_safe_public_text(result.get("architect_why"), 320),
+        reader_items=_safe_reader_items(result.get("reader_items")),
     )
+
+
+def _safe_scan_budget(value: object) -> dict[str, int | bool]:
+    source = dict(value) if isinstance(value, dict) else {}
+    return {
+        "files_seen": _safe_int(source.get("files_seen")),
+        "files_indexed": _safe_int(source.get("files_indexed")),
+        "bytes_read": _safe_int(source.get("bytes_read")),
+        "max_files": _safe_int(source.get("max_files")),
+        "max_bytes": _safe_int(source.get("max_bytes")),
+        "elapsed_ms": _safe_int(source.get("elapsed_ms")),
+        "max_duration_ms": _safe_int(source.get("max_duration_ms")),
+        "exhausted": bool(source.get("exhausted")),
+        "truncated": bool(source.get("truncated")),
+    }
+
+
+def _safe_counts(value: object) -> dict[str, int]:
+    source = dict(value) if isinstance(value, dict) else {}
+    return {
+        re.sub(r"[^a-zA-Z0-9_.-]", "_", str(key or ""))[:40]: _safe_int(count)
+        for key, count in list(source.items())[:40]
+        if str(key or "").strip()
+    }
+
+
+def _safe_int(value: object) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_reader_items(value: object) -> list[dict[str, object]]:
+    items = list(value or []) if isinstance(value, list) else []
+    output: list[dict[str, object]] = []
+    for item in items[:12]:
+        if not isinstance(item, dict):
+            continue
+        path = _safe_relative_path(item.get("path"))
+        if not path:
+            continue
+        output.append(
+            {
+                "path": path,
+                "purpose": _safe_public_text(item.get("purpose"), 320),
+                "risks": _safe_text_list(item.get("risks"), limit=6, max_chars=160),
+                "change_sensitivity": _safe_public_text(item.get("change_sensitivity"), 24, "unknown"),
+                "confidence": _safe_public_text(item.get("confidence"), 24, "unknown"),
+                "reasoning_mode": _safe_public_text(
+                    item.get("reasoning_mode"), 40, "deterministic_fallback"
+                ),
+            }
+        )
+    return output
+
+
+def _safe_relative_path(value: object) -> str:
+    raw = str(value or "").strip().replace("\\", "/")
+    if not raw or raw.startswith("/"):
+        return ""
+    path = Path(raw)
+    if ".." in path.parts or any(part in {".ayex", ".git", ".venv", "node_modules"} for part in path.parts):
+        return ""
+    if path.name == ".env" or path.name.startswith(".env."):
+        return ""
+    return path.as_posix()[:240]
+
+
+def _safe_text_list(value: object, *, limit: int, max_chars: int) -> list[str]:
+    values = list(value or []) if isinstance(value, list) else []
+    output = []
+    for item in values[:limit]:
+        clean = _safe_public_text(item, max_chars)
+        if clean:
+            output.append(clean)
+    return output
+
+
+def _safe_public_text(value: object, max_chars: int, default: str = "") -> str:
+    text = " ".join(str(value or "").split())[:max_chars]
+    if not text:
+        return default
+    if _SENSITIVE_VALUE_RE.search(text):
+        return "sensitive-looking value detected"
+    return text
+
+
+def _safe_reason(value: object, default: str) -> str:
+    clean = re.sub(r"[^a-z0-9_]+", "_", str(value or "").strip().lower()).strip("_")[:80]
+    return clean or default
 
 
 def _user_id(request: Request) -> str:

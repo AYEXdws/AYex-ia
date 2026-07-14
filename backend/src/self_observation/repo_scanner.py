@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
+import stat
 import subprocess
+import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 EXCLUDED_DIRS = {
@@ -23,6 +26,9 @@ RUNTIME_DIRS = {".ayex"}
 MAX_FILES = 1200
 MAX_READER_SUMMARIES = 12
 MAX_READER_CHARS = 6000
+MAX_TOTAL_BYTES_READ = 8 * 1024 * 1024
+MAX_FILE_BYTES_READ = 256 * 1024
+MAX_SCAN_DURATION_SECONDS = 3.0
 SENSITIVE_LOOKING_RE = re.compile(
     r"(?i)(api[_-]?key|token|secret|password|passwd|jwt|credential|private[_-]?url)\s*[:=]\s*['\"]?[^'\"\s]{8,}"
 )
@@ -50,9 +56,58 @@ class ObservedFile:
         }
 
 
-def build_repo_map(project_root: str | Path) -> dict[str, Any]:
+@dataclass
+class ScanBudget:
+    root: Path
+    max_files: int = MAX_FILES
+    max_total_bytes: int = MAX_TOTAL_BYTES_READ
+    max_file_bytes: int = MAX_FILE_BYTES_READ
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS
+    started_at: float = field(default_factory=time.monotonic)
+    files_seen: int = 0
+    files_indexed: int = 0
+    bytes_read: int = 0
+    skipped: Counter[str] = field(default_factory=Counter)
+    partial_reasons: set[str] = field(default_factory=set)
+
+    def expired(self) -> bool:
+        if time.monotonic() - self.started_at < self.max_duration_seconds:
+            return False
+        self.partial_reasons.add("duration_limit")
+        return True
+
+    def mark_partial(self, reason: str) -> None:
+        self.partial_reasons.add(str(reason))
+
+    def metadata(self) -> dict[str, Any]:
+        return {
+            "partial": bool(self.partial_reasons),
+            "partial_reasons": sorted(self.partial_reasons),
+            "budget": {
+                "max_files": self.max_files,
+                "max_total_bytes": self.max_total_bytes,
+                "max_file_bytes": self.max_file_bytes,
+                "max_duration_ms": int(self.max_duration_seconds * 1000),
+            },
+            "usage": {
+                "files_seen": self.files_seen,
+                "files_indexed": self.files_indexed,
+                "bytes_read": self.bytes_read,
+            },
+            "skipped": dict(sorted(self.skipped.items())),
+        }
+
+
+def build_repo_map(
+    project_root: str | Path,
+    *,
+    max_files: int = MAX_FILES,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> dict[str, Any]:
     root = Path(project_root).resolve()
-    files = scan_files(root)
+    budget = _new_scan_budget(root, max_files=max_files, max_duration_seconds=max_duration_seconds)
+    files = _scan_observed_files(root, budget=budget)
+    scan = budget.metadata()
     area_counts = Counter(item.area for item in files)
     kind_counts = Counter(item.kind for item in files)
     important = [item for item in files if item.importance in {"central", "high"}]
@@ -61,6 +116,8 @@ def build_repo_map(project_root: str | Path) -> dict[str, Any]:
     return {
         "ok": True,
         "read_only": True,
+        "partial": scan["partial"],
+        "scan": scan,
         "total_files_indexed": len(files),
         "area_counts": dict(sorted(area_counts.items())),
         "kind_counts": dict(sorted(kind_counts.items())),
@@ -71,27 +128,48 @@ def build_repo_map(project_root: str | Path) -> dict[str, Any]:
     }
 
 
-def build_file_catalog(project_root: str | Path) -> dict[str, Any]:
+def build_file_catalog(
+    project_root: str | Path,
+    *,
+    max_files: int = MAX_FILES,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> dict[str, Any]:
     root = Path(project_root).resolve()
-    files = scan_files(root)
+    budget = _new_scan_budget(root, max_files=max_files, max_duration_seconds=max_duration_seconds)
+    files = _scan_observed_files(root, budget=budget)
+    scan = budget.metadata()
     return {
         "ok": True,
         "read_only": True,
+        "partial": scan["partial"],
+        "scan": scan,
         "total_files_indexed": len(files),
         "items": [item.as_dict() for item in files[:MAX_FILES]],
         "excluded": sorted(EXCLUDED_DIRS | RUNTIME_DIRS | SECRET_FILE_NAMES),
     }
 
 
-def build_code_map(project_root: str | Path) -> dict[str, Any]:
+def build_code_map(
+    project_root: str | Path,
+    *,
+    max_files: int = MAX_FILES,
+    max_total_bytes: int = MAX_TOTAL_BYTES_READ,
+    max_file_bytes: int = MAX_FILE_BYTES_READ,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> dict[str, Any]:
     root = Path(project_root).resolve()
+    budget = _new_scan_budget(
+        root,
+        max_files=max_files,
+        max_total_bytes=max_total_bytes,
+        max_file_bytes=max_file_bytes,
+        max_duration_seconds=max_duration_seconds,
+    )
     route_map: list[dict[str, Any]] = []
     module_map: list[dict[str, Any]] = []
-    for path in sorted((root / "backend" / "src").rglob("*.py")):
-        if _is_excluded(path):
-            continue
+    for path in _walk_regular_files(root, budget=budget, start=root / "backend" / "src", suffixes={".py"}):
         rel = _rel(path, root)
-        parsed = _parse_python(path)
+        parsed = _parse_python(path, root=root, budget=budget)
         if parsed is None:
             continue
         functions = [node.name for node in ast.walk(parsed) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -110,18 +188,20 @@ def build_code_map(project_root: str | Path) -> dict[str, Any]:
         for route in routes:
             route_map.append({"path": rel, **route})
     frontend = []
-    for path in sorted((root / "frontend" / "src").rglob("*")):
-        if path.is_file() and not _is_excluded(path):
-            frontend.append(
-                {
-                    "path": _rel(path, root),
-                    "kind": _kind(path),
-                    "component_like": path.suffix in {".jsx", ".tsx"} and path.name[:1].isupper(),
-                }
-            )
+    for path in _walk_regular_files(root, budget=budget, start=root / "frontend" / "src"):
+        frontend.append(
+            {
+                "path": _rel(path, root),
+                "kind": _kind(path),
+                "component_like": path.suffix in {".jsx", ".tsx"} and path.name[:1].isupper(),
+            }
+        )
+    scan = budget.metadata()
     return {
         "ok": True,
         "read_only": True,
+        "partial": scan["partial"],
+        "scan": scan,
         "backend_modules": module_map[:200],
         "routes": route_map[:200],
         "frontend_files": frontend[:200],
@@ -251,23 +331,47 @@ def build_improvement_plan(project_root: str | Path) -> dict[str, Any]:
     }
 
 
-def build_reader_summaries(project_root: str | Path, limit: int = MAX_READER_SUMMARIES) -> dict[str, Any]:
+def build_reader_summaries(
+    project_root: str | Path,
+    limit: int = MAX_READER_SUMMARIES,
+    *,
+    max_total_bytes: int = MAX_TOTAL_BYTES_READ,
+    max_file_bytes: int = MAX_FILE_BYTES_READ,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> dict[str, Any]:
     root = Path(project_root).resolve()
     contract = build_reader_contract(root)
     safe_limit = max(1, min(MAX_READER_SUMMARIES, int(limit or MAX_READER_SUMMARIES)))
+    budget = _new_scan_budget(
+        root,
+        max_files=safe_limit,
+        max_total_bytes=max_total_bytes,
+        max_file_bytes=max_file_bytes,
+        max_duration_seconds=max_duration_seconds,
+    )
     summaries = []
     for rel in list(contract.get("allowed_inputs") or [])[:safe_limit]:
-        path = (root / rel).resolve()
-        if not _path_inside_root(path, root) or not path.exists() or path.is_dir() or _is_excluded(path):
+        if budget.expired():
+            break
+        budget.files_seen += 1
+        path = root / rel
+        if not _is_safe_regular_file(path, root=root, budget=budget):
             continue
         area = _area(Path(rel))
         kind = _kind(path)
         if not _safe_summary_allowed(rel, area=area, kind=kind):
+            budget.skipped["unsafe_summary"] += 1
             continue
-        summaries.append(_build_reader_summary_for_file(path, root=root, rel=rel, area=area, kind=kind))
+        budget.files_indexed += 1
+        summaries.append(
+            _build_reader_summary_for_file(path, root=root, rel=rel, area=area, kind=kind, budget=budget)
+        )
+    scan = budget.metadata()
     return {
         "ok": True,
         "read_only": True,
+        "partial": scan["partial"],
+        "scan": scan,
         "model_role": "deterministic_reader_agent_v0",
         "summary_count": len(summaries),
         "items": summaries,
@@ -710,14 +814,20 @@ def build_next_five_phase_plan(project_root: str | Path) -> dict[str, Any]:
     }
 
 
-def scan_files(project_root: str | Path) -> list[ObservedFile]:
+def scan_files(
+    project_root: str | Path,
+    *,
+    max_files: int = MAX_FILES,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> list[ObservedFile]:
     root = Path(project_root).resolve()
+    budget = _new_scan_budget(root, max_files=max_files, max_duration_seconds=max_duration_seconds)
+    return _scan_observed_files(root, budget=budget)
+
+
+def _scan_observed_files(root: Path, *, budget: ScanBudget) -> list[ObservedFile]:
     out: list[ObservedFile] = []
-    for path in sorted(root.rglob("*")):
-        if len(out) >= MAX_FILES:
-            break
-        if path.is_dir() or _is_excluded(path):
-            continue
+    for path in _walk_regular_files(root, budget=budget, start=root):
         rel = _rel(path, root)
         area = _area(Path(rel))
         kind = _kind(path)
@@ -831,8 +941,16 @@ def _route_decorators(parsed: ast.AST) -> list[dict[str, Any]]:
     return routes
 
 
-def _build_reader_summary_for_file(path: Path, *, root: Path, rel: str, area: str, kind: str) -> dict[str, Any]:
-    text, truncated, sensitive_detected = _safe_read_limited(path)
+def _build_reader_summary_for_file(
+    path: Path,
+    *,
+    root: Path,
+    rel: str,
+    area: str,
+    kind: str,
+    budget: ScanBudget,
+) -> dict[str, Any]:
+    text, truncated, sensitive_detected = _safe_read_limited(path, root=root, budget=budget)
     if sensitive_detected:
         return {
             "path": rel,
@@ -847,7 +965,7 @@ def _build_reader_summary_for_file(path: Path, *, root: Path, rel: str, area: st
     dependencies: list[str] = []
     risks: list[str] = []
     if kind == "python":
-        parsed = _parse_python(path)
+        parsed = _parse_python_text(text, truncated=truncated)
         if parsed is not None:
             interfaces = _python_public_interfaces(parsed)
             dependencies = _python_dependencies(parsed)
@@ -883,14 +1001,25 @@ def _build_reader_summary_for_file(path: Path, *, root: Path, rel: str, area: st
     }
 
 
-def _safe_read_limited(path: Path, max_chars: int = MAX_READER_CHARS) -> tuple[str, bool, bool]:
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return "", False, False
-    sample = text[: max_chars + 1]
-    sensitive_detected = bool(SENSITIVE_LOOKING_RE.search(sample))
-    return sample[:max_chars], len(text) > max_chars, sensitive_detected
+def _safe_read_limited(
+    path: Path,
+    max_chars: int = MAX_READER_CHARS,
+    *,
+    root: Path | None = None,
+    budget: ScanBudget | None = None,
+) -> tuple[str, bool, bool]:
+    safe_root = (root or path.parent).resolve()
+    active_budget = budget or _new_scan_budget(safe_root, max_files=1)
+    text, byte_truncated = _bounded_read_text(
+        path,
+        root=safe_root,
+        budget=active_budget,
+        requested_bytes=max(1, int(max_chars)) * 4,
+    )
+    char_truncated = len(text) > max_chars
+    sample = text[:max_chars]
+    sensitive_detected = bool(SENSITIVE_LOOKING_RE.search(text))
+    return sample, byte_truncated or char_truncated, sensitive_detected
 
 
 def _python_public_interfaces(parsed: ast.AST) -> list[str]:
@@ -999,6 +1128,157 @@ def _proposal_summary_from_title(title: str) -> str:
     return "Improve AYEX-IA through a scoped, approval-gated change."
 
 
+def _new_scan_budget(
+    root: Path,
+    *,
+    max_files: int = MAX_FILES,
+    max_total_bytes: int = MAX_TOTAL_BYTES_READ,
+    max_file_bytes: int = MAX_FILE_BYTES_READ,
+    max_duration_seconds: float = MAX_SCAN_DURATION_SECONDS,
+) -> ScanBudget:
+    return ScanBudget(
+        root=root.resolve(),
+        max_files=min(MAX_FILES, max(0, int(max_files))),
+        max_total_bytes=min(MAX_TOTAL_BYTES_READ, max(0, int(max_total_bytes))),
+        max_file_bytes=min(MAX_FILE_BYTES_READ, max(0, int(max_file_bytes))),
+        max_duration_seconds=min(MAX_SCAN_DURATION_SECONDS, max(0.0, float(max_duration_seconds))),
+    )
+
+
+def _walk_regular_files(
+    root: Path,
+    *,
+    budget: ScanBudget,
+    start: Path,
+    suffixes: set[str] | None = None,
+) -> Iterator[Path]:
+    if budget.expired():
+        return
+    if not root.is_dir() or not _path_inside_root(start, root) or not start.is_dir():
+        budget.mark_partial("scan_root_unavailable")
+        return
+
+    for directory, dir_names, file_names in os.walk(start, topdown=True, followlinks=False):
+        if budget.expired():
+            return
+        current = Path(directory)
+        if current.is_symlink() or not _path_inside_root(current, root):
+            budget.skipped["outside_root_or_symlink_directory"] += 1
+            dir_names[:] = []
+            continue
+
+        allowed_dirs: list[str] = []
+        for name in sorted(dir_names):
+            candidate = current / name
+            if name in EXCLUDED_DIRS or name in RUNTIME_DIRS:
+                budget.skipped["excluded_directories"] += 1
+            elif candidate.is_symlink():
+                budget.skipped["symlinks"] += 1
+            elif not _path_inside_root(candidate, root):
+                budget.skipped["outside_root"] += 1
+            else:
+                allowed_dirs.append(name)
+        dir_names[:] = allowed_dirs
+
+        for name in sorted(file_names):
+            if budget.expired():
+                return
+            budget.files_seen += 1
+            path = current / name
+            if _is_excluded_file_name(name):
+                budget.skipped["excluded_files"] += 1
+                continue
+            if suffixes is not None and path.suffix.lower() not in suffixes:
+                budget.skipped["suffix_filter"] += 1
+                continue
+            if not _is_safe_regular_file(path, root=root, budget=budget):
+                continue
+            if budget.files_indexed >= budget.max_files:
+                budget.mark_partial("file_count_limit")
+                return
+            budget.files_indexed += 1
+            yield path
+
+
+def _is_safe_regular_file(path: Path, *, root: Path, budget: ScanBudget) -> bool:
+    if _is_excluded(path) or _is_excluded_file_name(path.name):
+        budget.skipped["excluded_files"] += 1
+        return False
+    try:
+        info = path.lstat()
+    except OSError:
+        budget.skipped["unreadable"] += 1
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        budget.skipped["symlinks"] += 1
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        budget.skipped["non_regular"] += 1
+        return False
+    if not _path_inside_root(path, root):
+        budget.skipped["outside_root"] += 1
+        return False
+    return True
+
+
+def _bounded_read_text(
+    path: Path,
+    *,
+    root: Path,
+    budget: ScanBudget,
+    requested_bytes: int,
+) -> tuple[str, bool]:
+    if budget.expired() or not _is_safe_regular_file(path, root=root, budget=budget):
+        return "", True
+    remaining = max(0, budget.max_total_bytes - budget.bytes_read)
+    read_limit = min(max(0, int(requested_bytes)), budget.max_file_bytes, remaining)
+    if read_limit <= 0:
+        budget.mark_partial("total_byte_limit")
+        return "", True
+
+    descriptor = -1
+    chunks: list[bytes] = []
+    bytes_read = 0
+    file_size = 0
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            budget.skipped["non_regular"] += 1
+            return "", True
+        file_size = max(0, int(info.st_size))
+        while bytes_read < read_limit:
+            if budget.expired():
+                break
+            chunk = os.read(descriptor, min(65536, read_limit - bytes_read))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            bytes_read += len(chunk)
+    except OSError:
+        budget.skipped["read_error"] += 1
+        return "", True
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+    budget.bytes_read += bytes_read
+    truncated = file_size > bytes_read
+    if truncated:
+        if remaining < min(max(0, int(requested_bytes)), budget.max_file_bytes):
+            budget.mark_partial("total_byte_limit")
+        elif file_size > budget.max_file_bytes and read_limit >= budget.max_file_bytes:
+            budget.mark_partial("per_file_byte_limit")
+        else:
+            budget.mark_partial("bounded_content_limit")
+    return b"".join(chunks).decode("utf-8", errors="replace"), truncated
+
+
+def _is_excluded_file_name(name: str) -> bool:
+    return name in SECRET_FILE_NAMES or name.startswith(".env")
+
+
 def _safe_number(value: Any) -> int:
     try:
         return max(0, int(value or 0))
@@ -1010,7 +1290,7 @@ def _path_inside_root(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
-    except ValueError:
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -1022,10 +1302,29 @@ def _phase_check(check_id: str, passed: bool, detail: Any) -> dict[str, Any]:
     }
 
 
-def _parse_python(path: Path) -> ast.AST | None:
+def _parse_python(
+    path: Path,
+    *,
+    root: Path | None = None,
+    budget: ScanBudget | None = None,
+) -> ast.AST | None:
+    safe_root = (root or path.parent).resolve()
+    active_budget = budget or _new_scan_budget(safe_root, max_files=1)
+    text, truncated = _bounded_read_text(
+        path,
+        root=safe_root,
+        budget=active_budget,
+        requested_bytes=active_budget.max_file_bytes,
+    )
+    return _parse_python_text(text, truncated=truncated)
+
+
+def _parse_python_text(text: str, *, truncated: bool) -> ast.AST | None:
+    if truncated or not text or SENSITIVE_LOOKING_RE.search(text):
+        return None
     try:
-        return ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
+        return ast.parse(text)
+    except (SyntaxError, ValueError):
         return None
 
 
@@ -1041,7 +1340,7 @@ def _is_excluded(path: Path) -> bool:
     parts = set(path.parts)
     if parts & (EXCLUDED_DIRS | RUNTIME_DIRS):
         return True
-    if path.name in SECRET_FILE_NAMES or path.name.startswith(".env."):
+    if _is_excluded_file_name(path.name):
         return True
     return False
 

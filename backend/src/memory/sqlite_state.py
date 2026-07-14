@@ -1359,10 +1359,14 @@ class SQLiteStateStore:
         summary: str,
         result: dict[str, Any],
         created_by: str,
+        status: str = "completed",
     ) -> dict[str, Any]:
+        safe_status = str(status or "completed")
+        if safe_status not in {"completed", "partial"}:
+            safe_status = "partial"
         row = {
             "id": f"obs_{uuid4().hex[:16]}",
-            "status": "completed",
+            "status": safe_status,
             "repo_fingerprint": repo_fingerprint,
             "model_mode": model_mode,
             "summary": summary,
