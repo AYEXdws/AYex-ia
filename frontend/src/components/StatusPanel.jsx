@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import ActionLifecyclePanel from './ActionLifecyclePanel';
 import MemoryLifecyclePanel from './MemoryLifecyclePanel';
 
 function Dot({ active, color }) {
@@ -37,6 +38,10 @@ export default function StatusPanel({
   memoryCommandState,
   onMemoryCommand,
   actionReview,
+  actionProposals,
+  actionApi,
+  actionSessionId,
+  onRefreshActionLifecycle,
   projectCockpit,
   insightOverview,
   operatorToday,
@@ -160,8 +165,22 @@ export default function StatusPanel({
         />
       </Panel>
 
-      <Panel title="ACTION REVIEW">
-        <ActionReviewPanel actionReview={actionReview} operator={operator} />
+      <Panel title="ACTION LIFECYCLE">
+        <ActionLifecyclePanel
+          api={actionApi}
+          proposals={actionProposals}
+          actionReview={actionReview}
+          selectedSessionId={actionSessionId}
+          onRefresh={onRefreshActionLifecycle}
+        />
+        <details className="mt-4 rounded-lg border border-[var(--line)] bg-white/[0.02]">
+          <summary className="cursor-pointer px-3 py-3 text-[11px] uppercase tracking-[0.15em] text-[var(--muted)]">
+            Güvenli denetim özeti
+          </summary>
+          <div className="border-t border-[var(--line)] p-3">
+            <ActionReviewPanel actionReview={actionReview} operator={operator} />
+          </div>
+        </details>
       </Panel>
 
       <details className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--panel-strong)]/50">

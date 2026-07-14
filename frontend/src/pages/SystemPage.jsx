@@ -45,6 +45,7 @@ export default function SystemPage() {
   const [memoryCommandState, setMemoryCommandState] = useState({ busyKey: '', error: '', notice: '' });
   const memoryBusyRef = useRef('');
   const [actionReview, setActionReview] = useState(null);
+  const [actionProposals, setActionProposals] = useState(null);
   const [projectCockpit, setProjectCockpit] = useState(null);
   const [insightOverview, setInsightOverview] = useState(null);
   const [operatorToday, setOperatorToday] = useState(null);
@@ -98,6 +99,7 @@ export default function SystemPage() {
     setMemoryRecords(null);
     setMemoryCommandState({ busyKey: '', error: '', notice: '' });
     setActionReview(null);
+    setActionProposals(null);
     setProjectCockpit(null);
     setInsightOverview(null);
     setOperatorToday(null);
@@ -203,6 +205,7 @@ export default function SystemPage() {
       api.get('/memory/review'),
       api.get('/memory/records'),
       api.get('/actions/review'),
+      api.get('/actions/proposals'),
       api.get('/projects/cockpit'),
       api.get('/insights/overview'),
       api.get('/operator/today')
@@ -212,10 +215,39 @@ export default function SystemPage() {
     if (values[1]) setMemoryReview(values[1]);
     if (values[2]) setMemoryRecords(values[2]);
     if (values[3]) setActionReview(values[3]);
-    if (values[4]) setProjectCockpit(values[4]);
-    if (values[5]) setInsightOverview(values[5]);
-    if (values[6]) setOperatorToday(values[6]);
+    if (values[4]) setActionProposals(values[4]);
+    if (values[5]) setProjectCockpit(values[5]);
+    if (values[6]) setInsightOverview(values[6]);
+    if (values[7]) setOperatorToday(values[7]);
   }, [api, token]);
+
+  const refreshActionLifecycle = useCallback(async () => {
+    const results = await Promise.allSettled([
+      api.get('/actions/proposals'),
+      api.get('/actions/review'),
+      api.get('/operator/snapshot'),
+      api.get('/operator/status')
+    ]);
+    const [proposalResult, reviewResult, snapshotResult, operatorResult] = results;
+    const proposalData = settledValue(proposalResult);
+    const reviewData = settledValue(reviewResult);
+    const snapshotData = settledValue(snapshotResult);
+    const operatorData = settledValue(operatorResult);
+
+    if (proposalData) setActionProposals(proposalData);
+    if (reviewData) setActionReview(reviewData);
+    if (operatorData) setOperatorStatus(operatorData);
+    if (snapshotData) {
+      setSystemSnapshot(snapshotData);
+      applySnapshotAdapters(snapshotData, projects, {
+        setOperatorStatus,
+        setInsightOverview,
+        setProjectCockpit,
+        setOperatorToday
+      });
+    }
+    return results.every((result) => result.status === 'fulfilled');
+  }, [api, projects]);
 
   const refreshMemoryLifecycle = useCallback(async () => {
     const results = await Promise.allSettled([
@@ -570,6 +602,10 @@ export default function SystemPage() {
                 memoryCommandState={memoryCommandState}
                 onMemoryCommand={handleMemoryCommand}
                 actionReview={actionReview}
+                actionProposals={actionProposals}
+                actionApi={api}
+                actionSessionId={selectedSessionId}
+                onRefreshActionLifecycle={refreshActionLifecycle}
                 projectCockpit={projectCockpit}
                 insightOverview={insightOverview}
                 operatorToday={operatorToday}
