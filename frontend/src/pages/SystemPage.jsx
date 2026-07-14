@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleUserRound } from 'lucide-react';
 import AyexBrand from '../components/AyexBrand';
+import { summarizeActionRefresh } from '../components/ActionLifecyclePanel';
 import ChatPanel from '../components/ChatPanel';
 import {
   memoryCommandError,
@@ -227,7 +228,11 @@ export default function SystemPage() {
     } else if (!systemSnapshotRef.current) {
       await loadCompatibilitySnapshot();
     }
-    return results.slice(0, 2).every((result) => result.status === 'fulfilled');
+    const refreshState = summarizeActionRefresh(results);
+    if (refreshState.partial) {
+      setSurfaceState((current) => ({ ...current, partial: true }));
+    }
+    return refreshState;
   }, [api, loadCompatibilitySnapshot]);
 
   const refreshMemoryLifecycle = useCallback(async () => {
