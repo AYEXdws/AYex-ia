@@ -245,14 +245,15 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- AYEX-IA Project State v5 üzerinden doğrulanmış memory/action recovery temelini atomik commitlere ayırmak; push yapmamak
-- release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
+- canonical roadmap belgelerini local v1 candidate gerçeğine bağlamak
+- chat quality ve first-token deneyimini ölçülebilir bir v1.1 fazında iyileştirmek
 - eski düşük güvenli memory candidate için kullanıcı kararı alınana kadar apply yapmamak
 
 Near-term priority:
-- provider-native streaming veya daha iyi first-token deneyimi
+- Daily Operator gerçek kullanıcı senaryolarıyla cevap kalitesini ve sürekliliği doğrulamak
 - memory/action lifecycle için daha açık audit geçmişi ve manuel reconciliation operator runbook'u
 - repo observation performansını cache/fingerprint ile iyileştirmek
+- release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
 
 Later priority:
 - n8n orchestration
@@ -264,18 +265,19 @@ Later priority:
 
 ## 11. Next Actions
 
-1. Entegrasyon değişiklikleri atomik commitlere ayrılır; push ertelenir
-2. Secret/history cleanup kararı release öncesi kesinleştirilir
-3. Eski memory candidate kullanıcı tarafından approve veya reject edilir; otomatik apply yapılmaz
-4. Provider-native streaming ve latency ölçümü ayrı performans fazında ele alınır
-5. Goals, routines ve tasks domain'leri proposal-first tasarlanır
+1. Canonical truth cleanup tamamlanır ve stale phase/reset anlatıları kapatılır
+2. Chat Quality & Performance v1.1 ölçüm ve düzeltme fazı uygulanır
+3. Daily Operator owner acceptance gerçek kullanım senaryolarıyla tekrarlanır
+4. Secret/history cleanup kararı release ve push öncesi kesinleştirilir
+5. Eski memory candidate kullanıcı tarafından approve veya reject edilir; otomatik apply yapılmaz
+6. Goals, Routines ve Tasks domain'leri proposal-first tasarlanır
 
 ---
 
 ## 12. Status Summary
 
 This project is not a toy assistant.
-This is the early structural phase of a layered system that aims to become:
+This is a verified local v1 candidate of a layered system that aims to become:
 
 - a personal cognitive extension,
 - a physical interaction body,

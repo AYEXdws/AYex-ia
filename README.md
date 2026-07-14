@@ -25,6 +25,12 @@ Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlü
 
 Current release line: `v1.0 local operator candidate`.
 
+Canonical planning truth:
+- current reality and immediate priorities: `PROJECT_STATE.md`
+- architectural and release boundaries: `ARCHITECTURE.md`
+- macro product phases: `PHASES.md`
+- active execution order: `IMPLEMENTATION_PLAN.md`
+
 ## V1 Capability Map
 
 - Operator truth: `GET /operator/snapshot`

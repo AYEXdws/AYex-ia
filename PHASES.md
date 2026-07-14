@@ -1,6 +1,6 @@
 # AYEX-IA — PHASES
 
-Last Updated: 2026-03-22
+Last Updated: 2026-07-15
 
 ---
 
@@ -233,16 +233,26 @@ Omurga zayıfken otonomi açmak hatadır.
 
 Current dominant phase:
 
-### Phase 0 — Identity & Spine
-Bu anki iş:
-- sistem omurgasını yazmak
-- belgeleri sabitlemek
-- proje tanımını netleştirmek
-- mimariyi ayırmak
+### Phase 1 — Core Cognitive System / Local V1 Hardening
 
-Secondary emerging phase:
-### Early Phase 1 preparation
-- kişisel çekirdeğin çalışma mantığını şekillendirmek
+Phase 0 tamamlandı. Kimlik, vizyon, mimari sınırlar, canonical operator gerçeği ve güvenlik ilkeleri artık tanımlı.
+
+Yerel v1 release line içindeki şu dilimler uygulanmıştır:
+- `v0.3` Truth Baseline
+- `v0.4` Project State v1
+- `v0.5` Chat Quality v1 temel sözleşmesi
+- `v0.6` reviewed Memory v1
+- `v0.7` approval-bound Safe Actions v1
+- `v0.8` bounded Repo Intelligence
+- `v1.0` local hardening ve owner acceptance
+
+Bu anki iş:
+- chat doğallığını ve first-token deneyimini ölçülebilir biçimde iyileştirmek
+- stale plan belgelerini tek canonical sıraya bağlamak
+- release/push öncesi secret-history kararını kesinleştirmek
+- Goals, Routines ve Tasks alanlarını proposal-first tasarlamak
+
+Bu aşamada tam otonom self-edit, onaysız mutation, genel amaçlı action execution, public expansion ve fiziksel katman büyütmesi açılmaz.
 
 ---
 
