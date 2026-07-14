@@ -233,12 +233,48 @@ class SQLiteStateStore:
                     );
                     CREATE INDEX IF NOT EXISTS idx_memory_record_audit_memory
                     ON memory_record_audit(memory_id, created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS low_risk_action_proposals (
+                        id TEXT PRIMARY KEY,
+                        operation TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        risk_level TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        redacted_summary TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        payload_hash TEXT NOT NULL,
+                        created_by TEXT DEFAULT 'operator',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_low_risk_action_proposals_status
+                    ON low_risk_action_proposals(status, updated_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS low_risk_action_executions (
+                        id TEXT PRIMARY KEY,
+                        proposal_id TEXT NOT NULL,
+                        approval_id TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        result_hash TEXT NOT NULL,
+                        rollback_status TEXT DEFAULT 'available',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        FOREIGN KEY(proposal_id) REFERENCES low_risk_action_proposals(id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_low_risk_action_executions_proposal
+                    ON low_risk_action_executions(proposal_id, updated_at DESC);
                     """
                 )
                 self._migrate_project_state_v1(conn)
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0002_memory_records_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0003_low_risk_actions_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -621,6 +657,175 @@ class SQLiteStateStore:
                 return after, ""
             finally:
                 conn.close()
+
+    def create_low_risk_action_proposal(
+        self,
+        *,
+        operation: str,
+        target: str,
+        redacted_summary: str,
+        payload: dict[str, Any],
+        payload_hash: str,
+        created_by: str,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        row = {
+            "id": f"actprop_{uuid4().hex[:16]}",
+            "operation": operation,
+            "status": "pending_approval",
+            "risk_level": "low",
+            "target": target,
+            "redacted_summary": redacted_summary,
+            "payload": dict(payload),
+            "payload_hash": payload_hash,
+            "created_by": created_by,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO low_risk_action_proposals(
+                        id, operation, status, risk_level, target, redacted_summary,
+                        payload_json, payload_hash, created_by, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["operation"],
+                        row["status"],
+                        row["risk_level"],
+                        row["target"],
+                        row["redacted_summary"],
+                        _json_dump(row["payload"]),
+                        row["payload_hash"],
+                        row["created_by"],
+                        row["created_at"],
+                        row["updated_at"],
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return row
+
+    def get_low_risk_action_proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._low_risk_action_proposal_row_to_dict(row) if row else None
+
+    def list_low_risk_action_proposals(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM low_risk_action_proposals ORDER BY updated_at DESC LIMIT ?",
+                    (max(1, min(100, int(limit or 20))),),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._low_risk_action_proposal_row_to_dict(row) for row in rows]
+
+    def update_low_risk_action_proposal_status(self, proposal_id: str, status: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE low_risk_action_proposals SET status=?, updated_at=? WHERE id=?",
+                    (status, _utc_now(), proposal_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_low_risk_action_proposal(proposal_id)
+
+    def create_low_risk_action_execution(
+        self,
+        *,
+        proposal_id: str,
+        approval_id: str,
+        operation: str,
+        target: str,
+        result_hash: str,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        row = {
+            "id": f"actexec_{uuid4().hex[:16]}",
+            "proposal_id": proposal_id,
+            "approval_id": approval_id,
+            "operation": operation,
+            "status": "executed",
+            "target": target,
+            "result_hash": result_hash,
+            "rollback_status": "available",
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO low_risk_action_executions(
+                        id, proposal_id, approval_id, operation, status, target,
+                        result_hash, rollback_status, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"],
+                        row["proposal_id"],
+                        row["approval_id"],
+                        row["operation"],
+                        row["status"],
+                        row["target"],
+                        row["result_hash"],
+                        row["rollback_status"],
+                        row["created_at"],
+                        row["updated_at"],
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return row
+
+    def get_low_risk_action_execution(self, execution_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM low_risk_action_executions WHERE id = ?",
+                    (execution_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return dict(row) if row else None
+
+    def mark_low_risk_action_undone(self, execution_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    UPDATE low_risk_action_executions
+                    SET status='undone', rollback_status='used', updated_at=?
+                    WHERE id=? AND status='executed'
+                    """,
+                    (_utc_now(), execution_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_low_risk_action_execution(execution_id)
 
     def create_project(
         self,
@@ -1274,6 +1479,8 @@ class SQLiteStateStore:
             "project_state_audit",
             "memory_records",
             "memory_record_audit",
+            "low_risk_action_proposals",
+            "low_risk_action_executions",
             "decision_history",
             "action_audit",
         )
@@ -1359,6 +1566,21 @@ class SQLiteStateStore:
             "applied_version": int(row["applied_version"] or 1),
             "source_ref": row["source_ref"],
             "content_hash": row["content_hash"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _low_risk_action_proposal_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "operation": row["operation"],
+            "status": row["status"],
+            "risk_level": row["risk_level"],
+            "target": row["target"],
+            "redacted_summary": row["redacted_summary"],
+            "payload": dict(_json_load(row["payload_json"], {})),
+            "payload_hash": row["payload_hash"],
+            "created_by": row["created_by"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

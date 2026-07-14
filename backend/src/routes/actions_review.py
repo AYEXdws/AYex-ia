@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from backend.src.schemas import (
     ActionReviewDecisionResponse,
     ActionReviewApprovalItemResponse,
     ActionReviewAuditEventResponse,
+    ActionReviewLowRiskProposalItemResponse,
     ActionReviewPatchProposalItemResponse,
     ActionsReviewResponse,
 )
@@ -46,6 +49,7 @@ def review_actions() -> ActionsReviewResponse:
     apply_rows, _apply_corrupt, _apply_exists = _read_jsonl(PATCH_APPLY_EVENT_PATH)
     recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(PATCH_RECOVERY_EVENT_PATH)
     proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(PATCH_PROPOSAL_DIR)
+    low_risk_rows = _read_low_risk_proposals()
 
     approvals = [_safe_approval_item(row, first=row) for row in load_approval_states(ACTION_APPROVAL_LOG_PATH)]
     approvals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
@@ -54,6 +58,7 @@ def review_actions() -> ActionsReviewResponse:
     patch_proposals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
     recent_audit = [_safe_audit_event(row) for row in audit_rows]
     recent_audit.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
+    low_risk_proposals = [_safe_low_risk_proposal(row) for row in low_risk_rows]
 
     return ActionsReviewResponse(
         ok=True,
@@ -63,8 +68,10 @@ def review_actions() -> ActionsReviewResponse:
         patch_proposals_count=len(proposal_rows),
         patch_apply_events_count=len(apply_rows),
         patch_recovery_events_count=len(recovery_rows),
+        low_risk_proposals_count=len(low_risk_rows),
         approvals=approvals[:MAX_REVIEW_ITEMS],
         patch_proposals=patch_proposals[:MAX_REVIEW_ITEMS],
+        low_risk_proposals=low_risk_proposals[:MAX_REVIEW_ITEMS],
         recent_audit_events=recent_audit[:MAX_REVIEW_ITEMS],
     )
 
@@ -158,6 +165,19 @@ def _safe_patch_proposal(record: dict[str, Any]) -> ActionReviewPatchProposalIte
     )
 
 
+def _safe_low_risk_proposal(record: dict[str, Any]) -> ActionReviewLowRiskProposalItemResponse:
+    return ActionReviewLowRiskProposalItemResponse(
+        id=str(record.get("id") or ""),
+        created_at=str(record.get("created_at") or ""),
+        status=_redact_text(str(record.get("status") or "unknown"), limit=40),
+        operation=_redact_text(str(record.get("operation") or "unknown"), limit=80),
+        target=_redact_text(str(record.get("target") or ""), limit=120),
+        risk_level=_risk(str(record.get("risk_level") or "low")),
+        redacted_summary=_redact_text(str(record.get("redacted_summary") or "Low-risk action proposal.")),
+        reason="exact_approval_required",
+    )
+
+
 def _safe_audit_event(row: dict[str, Any]) -> ActionReviewAuditEventResponse:
     request = _dict(row.get("request"))
     boundary = _dict(row.get("boundary"))
@@ -222,6 +242,31 @@ def _read_patch_proposals(path: str | Path) -> tuple[list[dict[str, Any]], int, 
         else:
             corrupt += 1
     return rows, corrupt, True
+
+
+def _read_low_risk_proposals() -> list[dict[str, Any]]:
+    data_dir = Path(os.environ.get("AYEX_DATA_DIR", ".ayex")).expanduser()
+    db_path = Path(os.environ.get("AYEX_STATE_DB_PATH") or str(data_dir / "state.db")).expanduser().resolve()
+    if not db_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT id, operation, status, risk_level, target, redacted_summary, created_at
+            FROM low_risk_action_proposals
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (MAX_REVIEW_ITEMS,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        if "conn" in locals():
+            conn.close()
 
 
 def _patch_unsafe_reasons(safety: dict[str, Any]) -> list[str]:

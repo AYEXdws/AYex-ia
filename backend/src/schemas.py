@@ -260,6 +260,69 @@ class ActionExecuteResponse(BaseModel):
     result: Dict[str, Any] = Field(default_factory=dict)
 
 
+class LowRiskActionProposalRequest(BaseModel):
+    operation: str = "document.create"
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class LowRiskActionProposalResponse(BaseModel):
+    id: str
+    operation: str
+    status: str
+    risk_level: str = "low"
+    target: str
+    redacted_summary: str
+    payload_hash: str
+    requires_approval: bool = True
+    created_at: str
+    updated_at: str
+
+
+class LowRiskActionProposalListResponse(BaseModel):
+    ok: bool = True
+    read_only: bool = True
+    total: int = 0
+    items: list[LowRiskActionProposalResponse] = Field(default_factory=list)
+
+
+class LowRiskActionApprovalRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=120)
+
+
+class LowRiskActionApprovalResponse(BaseModel):
+    ok: bool = True
+    proposal_id: str
+    approval_id: str
+    approval_status: str
+    expires_at: str
+    single_use: bool = True
+    redacted_summary: str
+
+
+class LowRiskActionExecuteRequest(BaseModel):
+    approval_id: str = Field(min_length=1, max_length=120)
+    session_id: str = Field(min_length=1, max_length=120)
+    confirm: bool = False
+
+
+class LowRiskActionUndoRequest(BaseModel):
+    confirm: bool = False
+
+
+class LowRiskActionExecutionResponse(BaseModel):
+    ok: bool = True
+    id: str
+    proposal_id: str
+    approval_id: str
+    operation: str
+    status: str
+    target: str
+    rollback_status: str
+    created_at: str
+    updated_at: str
+
+
 class PermissionGrantListResponse(BaseModel):
     grants: list[PermissionGrantResponse] = Field(default_factory=list)
 
@@ -642,6 +705,7 @@ class SystemSnapshotPendingResponse(BaseModel):
     audit_events: int = 0
     patch_apply_events: int = 0
     patch_recovery_events: int = 0
+    low_risk_action_proposals: int = 0
 
 
 class SystemSnapshotRepoResponse(BaseModel):
@@ -780,6 +844,17 @@ class ActionReviewPatchProposalItemResponse(BaseModel):
     reason: str = ""
 
 
+class ActionReviewLowRiskProposalItemResponse(BaseModel):
+    id: str
+    created_at: str = ""
+    status: str = "unknown"
+    operation: str = "unknown"
+    target: str = ""
+    risk_level: str = "low"
+    redacted_summary: str = ""
+    reason: str = ""
+
+
 class ActionReviewAuditEventResponse(BaseModel):
     created_at: str = ""
     event_type: str = "unknown"
@@ -797,8 +872,10 @@ class ActionsReviewResponse(BaseModel):
     patch_proposals_count: int = 0
     patch_apply_events_count: int = 0
     patch_recovery_events_count: int = 0
+    low_risk_proposals_count: int = 0
     approvals: list[ActionReviewApprovalItemResponse] = Field(default_factory=list)
     patch_proposals: list[ActionReviewPatchProposalItemResponse] = Field(default_factory=list)
+    low_risk_proposals: list[ActionReviewLowRiskProposalItemResponse] = Field(default_factory=list)
     recent_audit_events: list[ActionReviewAuditEventResponse] = Field(default_factory=list)
 
 

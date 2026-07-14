@@ -66,6 +66,7 @@ def test_system_snapshot_has_one_consistent_truth_packet():
         "audit_events": 52,
         "patch_apply_events": 1,
         "patch_recovery_events": 1,
+        "low_risk_action_proposals": 0,
     }
     assert out["repo"]["working_tree_state"] == "clean"
     assert out["freshness"]["project_age_days"] == 77

@@ -12,6 +12,7 @@ from backend.src.intel.intel_store import IntelStore
 from backend.src.memory.sqlite_state import SQLiteStateStore
 from backend.src.projects.service import ProjectService
 from backend.src.actions.policy import ActionPolicyService
+from backend.src.actions.low_risk import LowRiskActionService
 from backend.src.self_model.service import SelfModelService
 from backend.src.decision.engine import DecisionEngine
 from backend.src.services.agent_mode import AgentModeService
@@ -62,6 +63,7 @@ class BackendServices:
     decision_engine: DecisionEngine
     projects: ProjectService
     action_policy: ActionPolicyService
+    low_risk_actions: LowRiskActionService
     self_model: SelfModelService
 
 
@@ -103,6 +105,11 @@ def build_services() -> BackendServices:
     decision_engine = DecisionEngine()
     projects = ProjectService(state)
     action_policy = ActionPolicyService(state_store=state, tools=tools)
+    low_risk_actions = LowRiskActionService(
+        state_store=state,
+        project_root=Path(__file__).resolve().parents[3],
+        approval_path=Path(settings.data_dir) / "action_approvals.jsonl",
+    )
     self_model = SelfModelService(settings=settings, state_store=state)
     agent_mode = AgentModeService(model_service=model_service, tools=tools)
     intel_archive = IntelArchive(data_dir=Path(settings.data_dir))
@@ -156,5 +163,6 @@ def build_services() -> BackendServices:
         decision_engine=decision_engine,
         projects=projects,
         action_policy=action_policy,
+        low_risk_actions=low_risk_actions,
         self_model=self_model,
     )

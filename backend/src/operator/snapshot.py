@@ -51,6 +51,7 @@ def build_system_snapshot(
         "patch_recovery_events": _number(
             action_data.get("patch_recovery_events_count"), operator_data.get("patch_recovery_event_count")
         ),
+        "low_risk_action_proposals": _number(action_data.get("low_risk_proposals_count")),
     }
     health_reason = _text(operator_data.get("health_reason"))
     if not health_reason and degraded_sources:
