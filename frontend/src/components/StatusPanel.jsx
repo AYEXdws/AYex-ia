@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import ActionLifecyclePanel from './ActionLifecyclePanel';
 import MemoryLifecyclePanel from './MemoryLifecyclePanel';
+import RepoIntelligencePanel from './RepoIntelligencePanel';
 
 function Dot({ active, color }) {
   return (
@@ -42,6 +43,7 @@ export default function StatusPanel({
   actionApi,
   actionSessionId,
   onRefreshActionLifecycle,
+  repoApi,
   projectCockpit,
   insightOverview,
   operatorToday,
@@ -181,6 +183,10 @@ export default function StatusPanel({
             <ActionReviewPanel actionReview={actionReview} operator={operator} />
           </div>
         </details>
+      </Panel>
+
+      <Panel title="REPO INTELLIGENCE">
+        <RepoIntelligencePanel api={repoApi} />
       </Panel>
 
       <details className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--panel-strong)]/50">

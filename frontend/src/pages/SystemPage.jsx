@@ -606,6 +606,7 @@ export default function SystemPage() {
                 actionApi={api}
                 actionSessionId={selectedSessionId}
                 onRefreshActionLifecycle={refreshActionLifecycle}
+                repoApi={api}
                 projectCockpit={projectCockpit}
                 insightOverview={insightOverview}
                 operatorToday={operatorToday}
