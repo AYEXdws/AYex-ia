@@ -3,6 +3,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { CircleUserRound } from 'lucide-react';
 import AyexBrand from '../components/AyexBrand';
 import ChatPanel from '../components/ChatPanel';
+import {
+  memoryCommandError,
+  summarizeMemoryRefresh,
+} from '../components/MemoryLifecyclePanel';
 import WorkspaceSidebar, { MobileNavigation, WORKSPACE_VIEWS } from '../components/WorkspaceSidebar';
 import {
   ActionWorkspace,
@@ -31,7 +35,7 @@ export default function SystemPage() {
   const [operatorStatus, setOperatorStatus] = useState(null);
   const [memoryReview, setMemoryReview] = useState(null);
   const [memoryRecords, setMemoryRecords] = useState(null);
-  const [memoryCommandState, setMemoryCommandState] = useState({ busyKey: '', error: '', notice: '' });
+  const [memoryCommandState, setMemoryCommandState] = useState({ busyKey: '', error: '', notice: '', partial: false });
   const memoryBusyRef = useRef('');
   const [actionReview, setActionReview] = useState(null);
   const [actionProposals, setActionProposals] = useState(null);
@@ -101,7 +105,7 @@ export default function SystemPage() {
     setOperatorStatus(null);
     setMemoryReview(null);
     setMemoryRecords(null);
-    setMemoryCommandState({ busyKey: '', error: '', notice: '' });
+    setMemoryCommandState({ busyKey: '', error: '', notice: '', partial: false });
     setActionReview(null);
     setActionProposals(null);
     setProjectCockpit(null);
@@ -242,12 +246,16 @@ export default function SystemPage() {
     } else if (!systemSnapshotRef.current) {
       await loadCompatibilitySnapshot();
     }
-    return results.slice(0, 2).every((result) => result.status === 'fulfilled');
+    const refreshState = summarizeMemoryRefresh(results);
+    if (refreshState.partial) {
+      setSurfaceState((current) => ({ ...current, partial: true }));
+    }
+    return refreshState;
   }, [api, loadCompatibilitySnapshot]);
 
-  const handleMemoryCommand = useCallback(async (command, item) => {
+  const handleMemoryCommand = useCallback(async (command, item, options = {}) => {
     const itemId = String(item?.id || '').trim();
-    if (!itemId || memoryBusyRef.current) return;
+    if (!itemId || memoryBusyRef.current) return false;
     const definitions = {
       approve: {
         path: `/memory/review/${encodeURIComponent(itemId)}/approve`,
@@ -271,34 +279,46 @@ export default function SystemPage() {
 
     let definition = definitions[command];
     if (command === 'undo') {
-      const reason = window.prompt('Geri alma nedenini kısa ve açık yaz.');
-      if (!reason?.trim()) return;
+      const reason = String(options.reason || '').trim();
+      if (!reason) {
+        setMemoryCommandState({
+          busyKey: '',
+          error: 'Geri alma işlemi için kısa bir neden gerekli.',
+          notice: '',
+          partial: false,
+        });
+        return false;
+      }
       definition = {
         path: `/memory/${encodeURIComponent(itemId)}/undo`,
-        body: { confirm: true, reason: reason.trim() },
+        body: { confirm: true, reason },
         confirm: 'Bu hafıza kaydını geri almak istediğine emin misin?',
         notice: 'Hafıza kaydı geri alındı.',
       };
     }
-    if (!definition || !window.confirm(definition.confirm)) return;
+    if (!definition || !window.confirm(definition.confirm)) return false;
 
     const busyKey = `${command}:${itemId}`;
     memoryBusyRef.current = busyKey;
-    setMemoryCommandState({ busyKey, error: '', notice: '' });
+    setMemoryCommandState({ busyKey, error: '', notice: '', partial: false });
     try {
       await api.post(definition.path, definition.body);
       const refreshed = await refreshMemoryLifecycle();
       setMemoryCommandState({
         busyKey: '',
-        error: refreshed ? '' : 'İşlem tamamlandı; bazı sayaçlar henüz yenilenemedi.',
+        error: '',
         notice: definition.notice,
+        partial: refreshed.partial,
       });
-    } catch {
+      return true;
+    } catch (error) {
       setMemoryCommandState({
         busyKey: '',
-        error: 'Hafıza komutu tamamlanamadı. Mevcut kayıt korunuyor.',
+        error: memoryCommandError(command, error),
         notice: '',
+        partial: false,
       });
+      return false;
     } finally {
       memoryBusyRef.current = '';
     }
