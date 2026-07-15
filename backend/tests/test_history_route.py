@@ -22,7 +22,7 @@ class _FakeChatStore:
 
 def test_decision_feedback_route_updates_message_metrics():
     chat_store = _FakeChatStore()
-    services = SimpleNamespace(chat_store=chat_store)
+    services = SimpleNamespace(sessions=chat_store)
 
     payload = DecisionFeedbackRequest(outcome_status="dogru", note="Beklenen yone gitti.")
     out = decision_feedback("sess-1", "msg-1", payload, services=services)
@@ -72,8 +72,8 @@ def test_decision_history_prefers_manual_feedback_over_inferred_outcome():
     assert history[0]["outcome_note"] == "Momentum bozuldu."
 
 
-def test_session_messages_falls_back_to_state_memory_when_chat_file_is_empty():
-    class _Store:
+def test_session_messages_uses_repository_result_without_changing_wire_shape():
+    class _Repository:
         def get_session(self, session_id):
             assert session_id == "sess-state"
             return {
@@ -86,46 +86,32 @@ def test_session_messages_falls_back_to_state_memory_when_chat_file_is_empty():
             }
 
         def messages(self, session_id, limit=200):
-            _ = (session_id, limit)
-            return []
-
-    class _State:
-        def list_session_memory(self, *, session_id, limit=200):
             assert session_id == "sess-state"
             _ = limit
             return [
                 {
-                    "id": "m2",
-                    "session_id": session_id,
-                    "role": "assistant",
-                    "content": "State cevabi.",
-                    "response_mode": "normal",
-                    "metadata": {"source": "chat"},
-                    "created_at": "2026-06-03T10:01:00",
-                },
-                {
                     "id": "m1",
                     "session_id": session_id,
+                    "ts": "2026-06-03T10:00:00",
                     "role": "user",
-                    "content": "State sorusu.",
-                    "response_mode": "",
-                    "metadata": {"source": "chat"},
-                    "created_at": "2026-06-03T10:00:00",
+                    "text": "State sorusu.",
+                    "source": "state_memory",
+                    "latency_ms": None,
+                    "metrics": {"state_fallback": True},
+                },
+                {
+                    "id": "m2",
+                    "session_id": session_id,
+                    "ts": "2026-06-03T10:01:00",
+                    "role": "assistant",
+                    "text": "State cevabi.",
+                    "source": "state_memory",
+                    "latency_ms": None,
+                    "metrics": {"state_fallback": True},
                 },
             ]
 
-        def list_session_memory_summaries(self, *, limit=200):
-            _ = limit
-            return [
-                {
-                    "session_id": "sess-state",
-                    "created_at": "2026-06-03T10:00:00",
-                    "updated_at": "2026-06-03T10:01:00",
-                    "message_count": 2,
-                }
-            ]
-
-    out = session_messages("sess-state", services=SimpleNamespace(chat_store=_Store(), state=_State()))
+    out = session_messages("sess-state", services=SimpleNamespace(sessions=_Repository()))
 
     assert out.session is not None
     assert out.messages[0].role == "user"
@@ -134,25 +120,22 @@ def test_session_messages_falls_back_to_state_memory_when_chat_file_is_empty():
     assert out.messages[1].metrics["state_fallback"] is True
 
 
-def test_list_sessions_includes_state_only_sessions():
-    class _Store:
+def test_list_sessions_uses_repository_result_without_changing_wire_shape():
+    class _Repository:
         def list_sessions(self, limit=30):
-            _ = limit
-            return []
-
-    class _State:
-        def list_session_memory_summaries(self, *, limit=30):
             _ = limit
             return [
                 {
-                    "session_id": "sess-state",
+                    "id": "sess-state",
+                    "title": "Kurtarılmış oturum",
                     "created_at": "2026-06-03T10:00:00",
                     "updated_at": "2026-06-03T10:01:00",
-                    "message_count": 4,
+                    "last_preview": "",
+                    "turn_count": 2,
                 }
             ]
 
-    out = list_sessions(services=SimpleNamespace(chat_store=_Store(), state=_State()))
+    out = list_sessions(services=SimpleNamespace(sessions=_Repository()))
 
     assert len(out.sessions) == 1
     assert out.sessions[0].id == "sess-state"

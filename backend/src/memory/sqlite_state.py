@@ -82,6 +82,55 @@ class SQLiteStateStore:
                         updated_at TEXT NOT NULL
                     );
 
+                    CREATE TABLE IF NOT EXISTS chat_sessions (
+                        id TEXT PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        last_preview TEXT DEFAULT '',
+                        turn_count INTEGER NOT NULL DEFAULT 0,
+                        deleted_at TEXT DEFAULT '',
+                        tombstone_reason TEXT DEFAULT '',
+                        current_turn_id TEXT DEFAULT '',
+                        turn_status TEXT NOT NULL DEFAULT 'idle',
+                        last_idempotency_key TEXT DEFAULT ''
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_chat_sessions_active_updated
+                    ON chat_sessions(deleted_at, updated_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS chat_messages (
+                        id TEXT PRIMARY KEY,
+                        session_id TEXT NOT NULL,
+                        ts TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        source TEXT DEFAULT 'model_direct',
+                        latency_ms INTEGER,
+                        metrics_json TEXT DEFAULT '{}',
+                        turn_id TEXT DEFAULT '',
+                        turn_status TEXT NOT NULL DEFAULT 'completed',
+                        idempotency_key TEXT,
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(session_id) REFERENCES chat_sessions(id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_chat_messages_session_ts
+                    ON chat_messages(session_id, ts ASC);
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_messages_session_idempotency
+                    ON chat_messages(session_id, idempotency_key)
+                    WHERE idempotency_key IS NOT NULL AND idempotency_key <> '';
+
+                    CREATE TABLE IF NOT EXISTS session_summaries (
+                        session_id TEXT PRIMARY KEY,
+                        summary_text TEXT NOT NULL,
+                        through_message_id TEXT DEFAULT '',
+                        message_count INTEGER NOT NULL DEFAULT 0,
+                        summary_version INTEGER NOT NULL DEFAULT 1,
+                        metadata_json TEXT DEFAULT '{}',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        FOREIGN KEY(session_id) REFERENCES chat_sessions(id)
+                    );
+
                     CREATE TABLE IF NOT EXISTS session_memory (
                         id TEXT PRIMARY KEY,
                         session_id TEXT NOT NULL,
@@ -355,6 +404,10 @@ class SQLiteStateStore:
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0006_low_risk_action_reconciliation_v1", _utc_now()),
                 )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0007_canonical_chat_sessions_v1", _utc_now()),
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -393,6 +446,354 @@ class SQLiteStateStore:
             finally:
                 conn.close()
         return current
+
+    def create_chat_session(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        created_at: str | None = None,
+        updated_at: str | None = None,
+        last_preview: str = "",
+        turn_count: int = 0,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        created = str(created_at or now)
+        updated = str(updated_at or created)
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                if existing:
+                    if str(existing["deleted_at"] or ""):
+                        raise ValueError("session_tombstoned")
+                    return self._chat_session_row_to_dict(existing)
+                conn.execute(
+                    """
+                    INSERT INTO chat_sessions(
+                        id, title, created_at, updated_at, last_preview, turn_count,
+                        deleted_at, tombstone_reason, current_turn_id, turn_status,
+                        last_idempotency_key
+                    )
+                    VALUES(?, ?, ?, ?, ?, ?, '', '', '', 'idle', '')
+                    """,
+                    (
+                        session_id,
+                        title,
+                        created,
+                        updated,
+                        last_preview,
+                        max(0, int(turn_count or 0)),
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
+            finally:
+                conn.close()
+        return self._chat_session_row_to_dict(row)
+
+    def get_chat_session(self, session_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        if not row or (not include_deleted and str(row["deleted_at"] or "")):
+            return None
+        return self._chat_session_row_to_dict(row)
+
+    def list_chat_sessions(self, *, limit: int = 30, include_deleted: bool = False) -> list[dict[str, Any]]:
+        where = "" if include_deleted else "WHERE deleted_at = ''"
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"SELECT * FROM chat_sessions {where} ORDER BY updated_at DESC LIMIT ?",
+                    (max(1, min(500, int(limit or 30))),),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._chat_session_row_to_dict(row) for row in rows]
+
+    def list_chat_session_tombstone_ids(self) -> set[str]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT id FROM chat_sessions WHERE deleted_at <> ''",
+                ).fetchall()
+            finally:
+                conn.close()
+        return {str(row["id"]) for row in rows}
+
+    def append_chat_message(
+        self,
+        *,
+        session_id: str,
+        role: str,
+        text: str,
+        source: str = "model_direct",
+        latency_ms: int | None = None,
+        metrics: dict[str, Any] | None = None,
+        message_id: str | None = None,
+        ts: str | None = None,
+        turn_id: str = "",
+        turn_status: str = "completed",
+        idempotency_key: str | None = None,
+        title_if_default: str = "",
+    ) -> dict[str, Any]:
+        message_id = str(message_id or uuid4().hex[:12])
+        timestamp = str(ts or _utc_now())
+        idempotency = str(idempotency_key or "").strip() or None
+        row_values = (
+            message_id,
+            session_id,
+            timestamp,
+            role,
+            text,
+            source,
+            latency_ms,
+            _json_dump(dict(metrics or {})),
+            turn_id,
+            turn_status,
+            idempotency,
+            timestamp,
+        )
+        with self._lock:
+            conn = self._connect()
+            try:
+                session = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                if not session or str(session["deleted_at"] or ""):
+                    raise ValueError("session_unavailable")
+                if idempotency:
+                    existing = conn.execute(
+                        "SELECT * FROM chat_messages WHERE session_id = ? AND idempotency_key = ?",
+                        (session_id, idempotency),
+                    ).fetchone()
+                    if existing:
+                        return self._chat_message_row_to_dict(existing)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO chat_messages(
+                            id, session_id, ts, role, text, source, latency_ms,
+                            metrics_json, turn_id, turn_status, idempotency_key, created_at
+                        )
+                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        row_values,
+                    )
+                except sqlite3.IntegrityError:
+                    existing = conn.execute(
+                        "SELECT * FROM chat_messages WHERE id = ?",
+                        (message_id,),
+                    ).fetchone()
+                    if not existing or str(existing["session_id"] or "") != session_id:
+                        raise
+                    return self._chat_message_row_to_dict(existing)
+                title = str(session["title"] or "")
+                if role == "user" and title == "Yeni Sohbet" and title_if_default:
+                    title = title_if_default
+                turn_count_delta = 1 if role == "assistant" else 0
+                conn.execute(
+                    """
+                    UPDATE chat_sessions
+                    SET title = ?, updated_at = ?, last_preview = ?,
+                        turn_count = turn_count + ?, current_turn_id = ?,
+                        turn_status = ?,
+                        last_idempotency_key = CASE WHEN ? <> '' THEN ? ELSE last_idempotency_key END
+                    WHERE id = ? AND deleted_at = ''
+                    """,
+                    (
+                        title,
+                        timestamp,
+                        text.strip()[:120],
+                        turn_count_delta,
+                        turn_id,
+                        turn_status,
+                        idempotency or "",
+                        idempotency or "",
+                        session_id,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (message_id,)).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self._chat_message_row_to_dict(row)
+
+    def list_chat_messages(self, *, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(500, int(limit or 200)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM (
+                        SELECT rowid AS storage_order, * FROM chat_messages
+                        WHERE session_id = ?
+                        ORDER BY ts DESC, rowid DESC
+                        LIMIT ?
+                    )
+                    ORDER BY ts ASC, storage_order ASC
+                    """,
+                    (session_id, safe_limit),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._chat_message_row_to_dict(row) for row in rows]
+
+    def update_chat_message_metrics(
+        self,
+        *,
+        session_id: str,
+        message_id: str,
+        metrics_patch: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM chat_messages WHERE id = ? AND session_id = ?",
+                    (message_id, session_id),
+                ).fetchone()
+                if not row:
+                    return None
+                metrics = dict(_json_load(row["metrics_json"], {}))
+                metrics.update(dict(metrics_patch or {}))
+                conn.execute(
+                    "UPDATE chat_messages SET metrics_json = ? WHERE id = ? AND session_id = ?",
+                    (_json_dump(metrics), message_id, session_id),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM chat_messages WHERE id = ? AND session_id = ?",
+                    (message_id, session_id),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._chat_message_row_to_dict(row)
+
+    def soft_delete_chat_session(self, session_id: str, *, reason: str = "operator_delete") -> bool:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT deleted_at FROM chat_sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                if not row:
+                    conn.execute(
+                        """
+                        INSERT INTO chat_sessions(
+                            id, title, created_at, updated_at, deleted_at,
+                            tombstone_reason, turn_status
+                        )
+                        VALUES(?, 'Silinmiş oturum', ?, ?, ?, ?, 'deleted')
+                        """,
+                        (session_id, now, now, now, reason),
+                    )
+                    conn.commit()
+                    return True
+                if str(row["deleted_at"] or ""):
+                    return False
+                conn.execute(
+                    """
+                    UPDATE chat_sessions
+                    SET deleted_at = ?, tombstone_reason = ?, updated_at = ?, turn_status = 'deleted'
+                    WHERE id = ? AND deleted_at = ''
+                    """,
+                    (now, reason, now, session_id),
+                )
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+
+    def upsert_session_summary(
+        self,
+        *,
+        session_id: str,
+        summary_text: str,
+        through_message_id: str = "",
+        message_count: int = 0,
+        summary_version: int = 1,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                session = conn.execute(
+                    "SELECT deleted_at FROM chat_sessions WHERE id = ?",
+                    (session_id,),
+                ).fetchone()
+                if not session or str(session["deleted_at"] or ""):
+                    raise ValueError("session_unavailable")
+                conn.execute(
+                    """
+                    INSERT INTO session_summaries(
+                        session_id, summary_text, through_message_id, message_count,
+                        summary_version, metadata_json, created_at, updated_at
+                    )
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        summary_text = excluded.summary_text,
+                        through_message_id = excluded.through_message_id,
+                        message_count = excluded.message_count,
+                        summary_version = excluded.summary_version,
+                        metadata_json = excluded.metadata_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        session_id,
+                        summary_text,
+                        through_message_id,
+                        max(0, int(message_count or 0)),
+                        max(1, int(summary_version or 1)),
+                        _json_dump(dict(metadata or {})),
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM session_summaries WHERE session_id = ?",
+                    (session_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._session_summary_row_to_dict(row)
+
+    def get_session_summary(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT summary.* FROM session_summaries AS summary
+                    JOIN chat_sessions AS session ON session.id = summary.session_id
+                    WHERE summary.session_id = ? AND session.deleted_at = ''
+                    """,
+                    (session_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._session_summary_row_to_dict(row) if row else None
 
     def append_session_memory(
         self,
@@ -446,14 +847,42 @@ class SQLiteStateStore:
                     """
                     SELECT * FROM session_memory
                     WHERE session_id = ?
-                    ORDER BY created_at DESC
+                    ORDER BY created_at DESC, rowid DESC
                     LIMIT ?
                     """,
-                    (session_id, max(1, min(200, int(limit or 12)))),
+                    (session_id, max(1, min(500, int(limit or 12)))),
                 ).fetchall()
             finally:
                 conn.close()
         return [self._session_row_to_dict(row) for row in rows]
+
+    def get_session_memory_summary(self, *, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT
+                        session_id,
+                        MIN(created_at) AS created_at,
+                        MAX(created_at) AS updated_at,
+                        COUNT(*) AS message_count
+                    FROM session_memory
+                    WHERE session_id = ?
+                    GROUP BY session_id
+                    """,
+                    (session_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+        if not row:
+            return None
+        return {
+            "session_id": row["session_id"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "message_count": int(row["message_count"] or 0),
+        }
 
     def list_session_memory_summaries(self, *, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock:
@@ -2730,6 +3159,9 @@ class SQLiteStateStore:
 
     def counts(self) -> dict[str, int]:
         tables = (
+            "chat_sessions",
+            "chat_messages",
+            "session_summaries",
             "session_memory",
             "long_term_memory",
             "project_memory",
@@ -2756,6 +3188,48 @@ class SQLiteStateStore:
             finally:
                 conn.close()
         return out
+
+    def _chat_session_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "last_preview": row["last_preview"],
+            "turn_count": int(row["turn_count"] or 0),
+            "deleted_at": row["deleted_at"],
+            "tombstone_reason": row["tombstone_reason"],
+            "current_turn_id": row["current_turn_id"],
+            "turn_status": row["turn_status"],
+            "last_idempotency_key": row["last_idempotency_key"],
+        }
+
+    def _chat_message_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "session_id": row["session_id"],
+            "ts": row["ts"],
+            "role": row["role"],
+            "text": row["text"],
+            "source": row["source"],
+            "latency_ms": row["latency_ms"],
+            "metrics": _json_load(row["metrics_json"], {}),
+            "turn_id": row["turn_id"],
+            "turn_status": row["turn_status"],
+            "idempotency_key": row["idempotency_key"],
+        }
+
+    def _session_summary_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "session_id": row["session_id"],
+            "summary_text": row["summary_text"],
+            "through_message_id": row["through_message_id"],
+            "message_count": int(row["message_count"] or 0),
+            "summary_version": int(row["summary_version"] or 1),
+            "metadata": _json_load(row["metadata_json"], {}),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
 
     def _session_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

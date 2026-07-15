@@ -29,6 +29,7 @@ from backend.src.services.model_service import ModelService
 from backend.src.services.profile_service import ProfileService
 from backend.src.services.response_style import ResponseStyleService
 from backend.src.services.response_orchestrator import ResponseOrchestrator
+from backend.src.services.session_repository import SessionRepository
 from backend.src.services.stt_service import SpeechToTextService
 from backend.src.services.tool_router import ToolRouter
 from backend.src.services.tts_service import TextToSpeechService
@@ -51,7 +52,8 @@ class BackendServices:
     voice: VoiceResponseService
     orchestrator: ResponseOrchestrator
     model: ModelService
-    chat_store: ChatStore
+    chat_store: SessionRepository
+    sessions: SessionRepository
     profile: ProfileService
     auth: AuthService
     style: ResponseStyleService
@@ -96,8 +98,9 @@ def build_services() -> BackendServices:
         except Exception as e:
             logger.warning("ANTHROPIC_CLIENT_FAILED error=%s", str(e))
     model_service = ModelService(settings, anthropic_client=anthropic_client)
-    chat_store = ChatStore(settings)
     state = SQLiteStateStore(settings.state_db_path)
+    legacy_chat_store = ChatStore(settings)
+    sessions = SessionRepository(state_store=state, compatibility_source=legacy_chat_store)
     profile = ProfileService(settings, state_store=state)
     auth = AuthService()
     style = ResponseStyleService()
@@ -157,7 +160,8 @@ def build_services() -> BackendServices:
         voice=voice,
         orchestrator=orchestrator,
         model=model_service,
-        chat_store=chat_store,
+        chat_store=sessions,
+        sessions=sessions,
         profile=profile,
         auth=auth,
         style=style,
