@@ -170,6 +170,11 @@ test('daily component keeps focus commands explicit and technical counters out',
   assert.doesNotMatch(dailySource, /changed_entries|repo\.branch|status\.model|latency|Git çalışma dalı/);
 });
 
+test('mobile focus editor overlays the workspace instead of shrinking chat', () => {
+  assert.match(stylesSource, /@media \(max-width: 760px\)[\s\S]*?\.daily-focus-editor\s*\{[\s\S]*?position:\s*fixed;/);
+  assert.match(stylesSource, /\.daily-focus-editor\s*\{[\s\S]*?max-height:\s*calc\(100dvh/);
+});
+
 test('focus handlers preserve the current snapshot until canonical reload resolves', () => {
   const pinHandler = systemPageSource.slice(
     systemPageSource.indexOf('const handlePinDailyFocus'),

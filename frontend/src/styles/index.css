@@ -2657,6 +2657,17 @@ button:disabled {
     align-items: flex-end;
   }
 
+  .daily-focus-editor {
+    position: fixed;
+    top: calc(66px + env(safe-area-inset-top));
+    right: 12px;
+    left: 12px;
+    z-index: 70;
+    max-height: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    box-shadow: 0 18px 52px rgba(16, 29, 32, 0.22);
+  }
+
   .focus-link-toggle {
     line-height: 1.3;
   }
