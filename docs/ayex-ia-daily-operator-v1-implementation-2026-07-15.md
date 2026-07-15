@@ -1,14 +1,14 @@
 # AYEX-IA Daily Operator V1 Implementation ve Handoff
 
 - Date: 2026-07-15
-- Integrated Reference: `ca0ac63`
+- Integrated Reference: `codex/ayex-v1-integration`
 - Documentation Branch: `codex/ayex-v1-docs`
 - Product State: Local V1 candidate, not released
 - Mutation State: No real data migration, no push, no deployment
 
 ## 1. Handoff Kararı
 
-`ca0ac63`, AYEX-IA'nın local-first Daily Operator V1 omurgasını teknik olarak bir araya getirir:
+2026-07-15 entegre commit serisi, AYEX-IA'nın local-first Daily Operator V1 omurgasını teknik olarak bir araya getirir:
 
 - canonical SQLite sessions
 - provider-native streaming, bounded idempotency ve stage telemetry
@@ -481,7 +481,7 @@ Bu handoff'ta gerçek memory inventory çalıştırılmadı.
 
 ## 14. Frozen Envanter ve Silinmeyenler
 
-`ca0ac63` tracked inventory:
+2026-07-15 tracked inventory:
 
 | Path | Tracked durum | Karar |
 | --- | --- | --- |
@@ -579,9 +579,29 @@ Gate şunları çalıştırır:
 4. Frontend production build
 5. Scoped `git diff --check`
 
-Önceki handoff dokümanlarındaki test sayıları bu son commitlerin tamamından önce veya farklı integration snapshotlarında üretilmiştir. Bu nedenle bu belgede **final integrated count verilmez**. Documentation branch runtime suite'i yeniden çalıştırmış gibi iddia etmez.
+2026-07-15 final integrated gate sonucu:
 
-### Ayrı owner acceptance
+- Python compile: geçti
+- Full backend: `950 passed`
+- Full frontend: `96 passed`
+- Frontend production build: geçti
+- Scoped `git diff --check`: geçti
+- Bilinen build notu: ana frontend chunk `503.06 kB`; işlevsel hata değil, performans borcudur
+
+### Owner acceptance durumu
+
+Geçen izole browser smoke:
+
+- safe temp login
+- desktop `1280x800` ve mobile `390x844`
+- Daily Operator focus pinleme ve canonical snapshot reload
+- mobil focus editörü açıkken chat/composer kullanılabilirliği
+- Plan lazy-load ve boş state
+- teknik sayaçların yalnız Sistem görünümünde kalması
+- yatay/dikey document overflow olmaması
+- browser console error sayısı `0`
+
+Kalan gerçek-data/provider acceptance:
 
 - desktop login ve session restore
 - mobile navigation/composer ve overflow
@@ -600,7 +620,7 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
-| Owner browser acceptance | Açık | Latest integrated runtime desktop/mobile senaryoları kabul edilir |
+| Owner browser acceptance | Kısmi | Temel izole desktop/mobile smoke geçti; provider/session/memory/action gerçek-data senaryoları kalıyor |
 | Actual session dry-run | Karar bekliyor | Owner values-free/count-only çalıştırmaya izin verir veya reddeder |
 | Actual memory inventory | Karar bekliyor | Owner explicit DB/seed kaynaklarıyla read-only inventory kararını verir |
 | Real data migration | Yapılmadı | Dry-run review, backup/rollback plan ve ayrı confirmation |
@@ -615,10 +635,10 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 
 ### Faz 1: Acceptance ve Read-only Data Kararı
 
-Hedef: `ca0ac63` fonksiyonlarını gerçek local runtime'da doğrulamak, fakat data mutation yapmamak.
+Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak, fakat izinsiz data mutation yapmamak.
 
-- integrated release gate
-- desktop/mobile owner browser acceptance
+- kod değişirse integrated release gate'i tekrar çalıştır
+- kalan provider/session/memory/action owner acceptance
 - provider-native stream/cancel kabulü
 - Plan ve Daily Operator kabulü
 - actual session/memory dry-run izin kararı
@@ -651,14 +671,14 @@ Autonomous self-edit, generic execution ve approval bypass bu fazın varsayılan
 
 Bu handoff şu iddiaları yapar:
 
-- `ca0ac63` üzerindeki kanonik sorumluluklar ve endpointler dokümante edildi.
+- Entegre V1 kanonik sorumlulukları ve endpointleri dokümante edildi.
 - Session ve memory migration araçlarının dry-run/apply sınırları ayrıştırıldı.
 - Provider-native streaming ve telemetry eski buffered-only anlatının yerine geçirildi.
 - Personal state, Plan, Daily Operator ve chat proposal command davranışları açıklandı.
 - V1 `document.create` sınırı ve deprecated compatibility endpointleri listelendi.
 - Frozen web/firmware/core envanteri ve mevcut olmayan alanlar kaydedildi.
-- Final integrated test sayısı iddia edilmedi.
-- Release, push, owner acceptance veya real data migration tamamlanmış gibi gösterilmedi.
+- Final integrated test ve temel browser smoke sonuçları kaydedildi.
+- Release, push, tam owner acceptance veya real data migration tamamlanmış gibi gösterilmedi.
 
 Bu handoff şu iddiaları yapmaz:
 

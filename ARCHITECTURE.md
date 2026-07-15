@@ -1,7 +1,7 @@
 # AYEX-IA ARCHITECTURE
 
 - Last Updated: 2026-07-15
-- Reference Commit: `ca0ac63`
+- Reference Branch: `codex/ayex-v1-integration`
 - Release State: Local V1 candidate, not released
 
 ## 1. Mimari İlke
@@ -170,7 +170,7 @@ Canonical application `backend/src/index.py:app`'dir. `src/ayex_api/server.py` y
 5. Backup SQLite backup API ile alınır.
 6. Tombstone session'lar migrate edilmez; messages deterministic idempotency key ile eklenir.
 
-Bu akış kod olarak hazırdır. `ca0ac63` dokümantasyon fazında gerçek kullanıcı verisi üzerinde dry-run veya apply çalıştırılmamıştır.
+Bu akış kod olarak hazırdır. 2026-07-15 V1 entegrasyonunda gerçek kullanıcı verisi üzerinde dry-run veya apply çalıştırılmamıştır.
 
 ## 6. Chat Transport ve Persistence Akışı
 
@@ -358,7 +358,7 @@ Guarantees:
 
 ## 13. Frozen Envanter
 
-| Alan | `ca0ac63` durumu | V1 sorumluluğu |
+| Alan | 2026-07-15 durumu | V1 sorumluluğu |
 | --- | --- | --- |
 | `backend/src/routes/web.py` | Mevcut, 1 tracked file | Frozen; canonical app'e register edilmez |
 | `esp32-client` | Mevcut, 4 tracked file | Firmware istemcisi; V1 release kapsamı dışında |

@@ -1,14 +1,14 @@
 # AYEX-IA PROJECT STATE
 
 - Last Updated: 2026-07-15
-- Reference Commit: `ca0ac63`
+- Reference Branch: `codex/ayex-v1-integration`
 - Owner: Ahmet / AYEXdws
 - Status: Local V1 Daily Operator candidate; not released, not pushed
 - Operating Model: Local-first, bearer-protected, single-user
 
 ## 1. Karar Özeti
 
-AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değildir. `ca0ac63` itibarıyla sistem şu alanları aynı kontrollü runtime içinde birleştirir:
+AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değildir. 2026-07-15 entegre commit serisi şu alanları aynı kontrollü runtime içinde birleştirir:
 
 - canonical SQLite sessions
 - provider-native chat streaming ve bounded idempotency
@@ -206,7 +206,7 @@ Focus metni ve item binding'i sensitivity/private-path kontrollerinden geçer ve
 
 ## 10. Frozen ve Silinmiş Alanlar
 
-`ca0ac63` tracked inventory:
+2026-07-15 tracked inventory:
 
 - `backend/src/routes/web.py`: 1 tracked file, mevcut ve frozen; canonical app'e register edilmiyor.
 - `esp32-client`: 4 tracked file, mevcut; V1 Daily Operator release kapsamı dışında firmware istemcisi.
@@ -218,18 +218,20 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 
 ## 11. Verification Truth
 
-Önceki handoff'lar focused backend suites, frontend node tests, production build, compile, privacy/sensitivity regresyonları ve browser smoke sonuçları taşır. Ancak canonical sessions, native streaming, canonical memory, personal state, Daily Operator focus ve chat personal proposal commitleri bu eski toplamların ardından entegre edilmiştir.
+2026-07-15 tarihinde güncel integrated branch üzerinde:
 
-Bu nedenle:
+- `./scripts/verify_v1_local.sh` geçti.
+- Full backend: `950 passed`.
+- Full frontend: `96 passed`.
+- Production build ve scoped `git diff --check` geçti.
+- `1280x800` ve `390x844` izole browser smoke geçti: login, Daily Operator focus pinleme, Plan lazy-load, Sistem görünümü, composer erişilebilirliği ve overflow doğrulandı.
+- Tarayıcı konsolunda hata görülmedi.
 
-- Bu dokümanda final integrated test sayısı iddia edilmez.
-- Güncel release gate `./scripts/verify_v1_local.sh` ile temiz integrated commit üzerinde yeniden çalıştırılmalıdır.
-- Latest desktop/mobile owner browser acceptance ayrıca yapılmalıdır.
-- Dokümantasyon commit'i runtime testlerinin yerine geçmez.
+Bu doğrulama gerçek `.ayex`, `.env`, credential veya provider network çağrısı kullanmadı. Model-native first-token/cancel davranışı gerçek provider ile ve gerçek session/memory verisiyle owner acceptance hâlâ ayrı kapıdır.
 
 ## 12. Açık Riskler ve Kararlar
 
-1. Owner browser acceptance: yeni Plan, Daily Operator ve native stream akışları gerçek local runtime'da birlikte kabul edilmedi.
+1. Kalan owner acceptance: provider-native stream/cancel, gerçek session restore ve gerçek memory/action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
 2. Actual data dry-run: gerçek session/memory kaynaklarında values-free dry-run çalıştırma kararı verilmedi.
 3. Data migration: dry-run sonucu olmadan apply düşünülmez; bu fazda apply yapılmadı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
@@ -241,8 +243,8 @@ Bu nedenle:
 
 ### Faz 1: V1 Owner Acceptance ve Read-only Data Decision
 
-- Clean `ca0ac63` türevi üzerinde local release gate çalıştır.
-- Desktop/mobile browser'da session restore, native stream, Plan proposal review, Daily Operator focus, memory ve document lifecycle doğrula.
+- Geçen local release gate'i kod değişirse yeniden çalıştır.
+- Desktop/mobile temel smoke tamamlandı; gerçek provider stream/cancel, session restore, memory ve document lifecycle owner acceptance'ını tamamla.
 - Gerçek session ve memory için values-free dry-run izni konusunda owner kararı al.
 - Bu fazda data apply, push veya deployment yapma.
 
@@ -262,7 +264,7 @@ Bu nedenle:
 
 ## 14. Status Summary
 
-AYEX-IA `ca0ac63` seviyesinde kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
+AYEX-IA kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
 
 Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; owner acceptance, read-only data kararı ve secret-history kararını güvenli biçimde kapatmaktır.
 

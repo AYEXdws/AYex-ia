@@ -2,7 +2,7 @@
 
 AYEX-IA, Ahmet için geliştirilen local-first ve tek kullanıcılı kişisel IA işletim çekirdeğidir. Chat ürünün tamamı değildir; kanonik oturum, proje, hafıza, kişisel plan, günlük odak, güvenli aksiyon ve salt okunur repo gözlemi aynı kontrollü omurgada birleşir.
 
-Bu depo `ca0ac63` itibarıyla **yerel V1 sürüm adayıdır**. Bu tanım; ürünün yayınlandığı, push edildiği, gerçek kullanıcı verisinin migrate edildiği veya owner acceptance tamamlandığı anlamına gelmez.
+Bu deponun `codex/ayex-v1-integration` dalı **yerel V1 sürüm adayıdır**. Bu tanım; ürünün yayınlandığı, push edildiği veya gerçek kullanıcı verisinin migrate edildiği anlamına gelmez.
 
 ## Güncel Gerçek
 
@@ -115,9 +115,11 @@ Gerçek repo `.env*` ve `.ayex` okumalarını, provider network erişimini ve ru
 
 Script compile, backend testleri, frontend testleri, production build ve scoped `git diff --check` çalıştırır. Model çağrısı, stage, commit veya push yapmaz. Browser ve owner acceptance bu scriptin dışındadır.
 
+2026-07-15 entegre kapısı `950` backend ve `96` frontend testiyle geçti. İzole geçici runtime üzerinde desktop/mobile login, Daily Operator focus pinleme, Plan lazy-load, Sistem görünümü ve overflow smoke kontrolü de geçti; tarayıcı konsolunda hata görülmedi. Provider model çağrısı ve gerçek kullanıcı verisi bu doğrulamaya dahil edilmedi.
+
 ## Açık Kararlar
 
-1. `ca0ac63` sonrası desktop/mobile owner browser acceptance tamamlanmalı.
+1. Gerçek provider streaming/cancel ve gerçek kullanıcı verisine bağlı session restore için kalan owner acceptance tamamlanmalı.
 2. Gerçek session ve memory verisi için yalnız dry-run envanterinin çalıştırılıp çalıştırılmayacağı owner tarafından kararlaştırılmalı.
 3. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
 4. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
@@ -130,7 +132,7 @@ Owner acceptance, actual data kararı ve secret-history incelemesi kapanana kada
 - [ARCHITECTURE.md](ARCHITECTURE.md): sorumluluklar, veri doğruları ve güven sınırları
 - [PHASES.md](PHASES.md): uzun vadeli ürün fazları
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): aktif yürütme sırası
-- [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md): `ca0ac63` teknik teslim kaydı
+- [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md): entegre teknik teslim ve doğrulama kaydı
 
 ## Kural
 
