@@ -1,6 +1,6 @@
 const ITEM_TYPES = new Set(['goal', 'task', 'routine']);
 const PROPOSAL_STATUSES = new Set(['pending_review', 'applied', 'rejected', 'undone']);
-const PROPOSAL_OPERATIONS = new Set(['create', 'update']);
+const PROPOSAL_OPERATIONS = new Set(['create', 'update', 'archive']);
 const MAX_ITEMS = 200;
 const MAX_PROPOSALS = 50;
 const MAX_CHANGE_FIELDS = 14;
@@ -155,7 +155,7 @@ export function normalizeProposalItem(payload) {
   const operation = normalizeOperation(payload.operation || 'create');
   const rawChanges = objectValue(payload.changes || payload.item || payload.proposal);
   const itemType = normalizeItemType(payload.item_type || rawChanges.item_type);
-  const itemId = boundedText(payload.item_id || rawChanges.id, FIELD_LIMITS.id);
+  const itemId = boundedText(payload.target_id, FIELD_LIMITS.id);
   const rawExpectedVersion = payload.expected_version ?? payload.base_version;
   const expectedVersion = rawExpectedVersion == null && operation === 'create'
     ? 0
@@ -169,8 +169,6 @@ export function normalizeProposalItem(payload) {
     || expectedVersion == null
     || (operation !== 'create' && !itemId)
     || (rawChanges.item_type && normalizeItemType(rawChanges.item_type) !== itemType)
-    || (payload.item_id && rawChanges.id && boundedText(rawChanges.id, FIELD_LIMITS.id) !== itemId)
-    || (rawChanges.version != null && strictNonNegativeInteger(rawChanges.version) !== expectedVersion)
   ) return null;
 
   const requestedFields = Array.isArray(payload.changed_fields)
@@ -185,7 +183,7 @@ export function normalizeProposalItem(payload) {
     if (value !== null) changes[field] = value;
   });
   const safeChangedFields = changedFields.filter((field) => Object.prototype.hasOwnProperty.call(changes, field));
-  if (!safeChangedFields.length) return null;
+  if (!safeChangedFields.length && operation !== 'archive') return null;
 
   const appliedVersion = strictPositiveInteger(payload.applied_version);
   return {
@@ -199,6 +197,9 @@ export function normalizeProposalItem(payload) {
     undoAvailable: status === 'applied' && payload.undo_available === true && Boolean(itemId && appliedVersion),
     changedFields: safeChangedFields,
     changes,
+    redactedSummary: safeReviewText(payload.redacted_summary, 240),
+    reason: safeReviewText(payload.reason, 500),
+    riskLevel: boundedText(payload.risk_level, 24),
     createdAt: boundedText(payload.created_at, FIELD_LIMITS.created_at),
     reviewedAt: boundedText(payload.reviewed_at, FIELD_LIMITS.updated_at),
     undoneAt: boundedText(payload.undone_at, FIELD_LIMITS.updated_at),
@@ -211,24 +212,33 @@ export function buildPersonalStateProposal(itemType, draft) {
   const title = boundedMutationText(draft?.title, FIELD_LIMITS.title);
   if (!title) return { payload: null, error: 'Başlık gerekli.' };
 
-  const payload = { item_type: normalizedType, title };
+  const changes = { title };
   const priority = boundedInteger(draft?.priority, 1, 5, null);
-  if (priority != null) payload.priority = priority;
-  assignMutationText(payload, 'summary', draft?.summary);
+  if (priority != null) changes.priority = priority;
+  assignMutationText(changes, 'summary', draft?.summary);
 
   if (normalizedType === 'goal') {
-    assignMutationText(payload, 'horizon', draft?.horizon);
-    assignMutationText(payload, 'success_criteria', draft?.successCriteria);
+    assignMutationText(changes, 'horizon', draft?.horizon);
+    assignMutationText(changes, 'success_criteria', draft?.successCriteria);
   } else if (normalizedType === 'task') {
-    assignMutationText(payload, 'project_id', draft?.projectId);
-    assignMutationText(payload, 'goal_id', draft?.goalId);
-    assignMutationText(payload, 'due_at', draft?.dueAt);
-    assignMutationText(payload, 'blocker', draft?.blocker);
+    assignMutationText(changes, 'project_id', draft?.projectId);
+    assignMutationText(changes, 'goal_id', draft?.goalId);
+    assignMutationText(changes, 'due_at', draft?.dueAt);
+    assignMutationText(changes, 'blocker', draft?.blocker);
   } else {
-    assignMutationText(payload, 'cadence', draft?.cadence);
-    assignMutationText(payload, 'next_occurrence', draft?.nextOccurrence);
+    assignMutationText(changes, 'cadence', draft?.cadence);
+    assignMutationText(changes, 'next_occurrence', draft?.nextOccurrence);
   }
-  return { payload, error: '' };
+  return {
+    payload: {
+      item_type: normalizedType,
+      operation: 'create',
+      changes,
+      reason: `Plan ekranından yeni ${normalizedType} kaydı önerildi.`,
+      source: 'user',
+    },
+    error: '',
+  };
 }
 
 export async function fetchPersonalState(api, options = {}) {
@@ -263,20 +273,15 @@ export async function createPersonalStateProposal(api, itemType, draft, options 
   const built = buildPersonalStateProposal(itemType, draft);
   if (!built.payload) throw new Error(built.error || 'invalid personal state proposal');
   const payload = await api.post('/personal/state-proposals', built.payload, options);
-  const proposalId = boundedText(payload?.id, FIELD_LIMITS.id);
-  const responseType = normalizeItemType(payload?.item_type);
-  const status = boundedText(payload?.status, 32);
-  const expectedVersion = payload?.expected_version == null
-    ? 0
-    : strictNonNegativeInteger(payload.expected_version);
+  const proposal = normalizeProposalItem(payload);
   if (
-    payload?.proposal_only !== true
-    || !proposalId
-    || responseType !== built.payload.item_type
-    || status !== 'pending_review'
-    || expectedVersion !== 0
+    !proposal
+    || proposal.itemType !== built.payload.item_type
+    || proposal.operation !== 'create'
+    || proposal.status !== 'pending_review'
+    || proposal.expectedVersion !== 0
   ) throw new Error('invalid personal proposal creation response');
-  return { id: proposalId, itemType: responseType, status, expectedVersion };
+  return proposal;
 }
 
 export async function applyPersonalStateProposal(api, proposal, options = {}) {
@@ -311,7 +316,7 @@ export async function undoPersonalStateProposal(api, proposal, reason, options =
   }
   const normalizedReason = boundedMutationText(reason, 500);
   if (normalizedReason.length < 3) throw new Error('personal proposal undo reason is required');
-  const undoBinding = { ...binding, expectedVersion, itemId: proposal.itemId };
+  const undoBinding = { ...binding, itemId: proposal.itemId };
   const payload = await api.post(
     `/personal/state-proposals/${encodeURIComponent(binding.id)}/undo`,
     { confirm: true, expected_version: expectedVersion, reason: normalizedReason },
@@ -331,39 +336,17 @@ export function personalPlanErrorMessage(error, action = '') {
 }
 
 function normalizeProposalDecision(payload, binding, expectedStatus) {
-  if (!payload || typeof payload !== 'object') return null;
-  const proposalId = boundedText(payload.id, FIELD_LIMITS.id);
-  const itemType = normalizeItemType(payload.item_type);
-  const status = boundedText(payload.status, 32);
-  const responseItemId = boundedText(payload.item_id, FIELD_LIMITS.id);
-  const responseExpectedVersion = payload.expected_version == null
-    ? null
-    : strictNonNegativeInteger(payload.expected_version);
+  const proposal = normalizeProposalItem(payload);
   if (
-    proposalId !== binding.id
-    || itemType !== binding.itemType
-    || status !== expectedStatus
-    || (binding.itemId && responseItemId && responseItemId !== binding.itemId)
-    || (responseExpectedVersion != null && responseExpectedVersion !== binding.expectedVersion)
+    !proposal
+    || proposal.id !== binding.id
+    || proposal.itemType !== binding.itemType
+    || proposal.status !== expectedStatus
+    || (binding.itemId && proposal.itemId !== binding.itemId)
+    || proposal.expectedVersion !== binding.expectedVersion
   ) return null;
-
-  if (expectedStatus === 'rejected') {
-    return { proposalId, itemId: responseItemId || binding.itemId, itemType, status };
-  }
-
-  const previousVersion = strictNonNegativeInteger(payload.previous_version);
-  const version = strictPositiveInteger(payload.version);
-  if (previousVersion !== binding.expectedVersion || !version || version <= binding.expectedVersion) return null;
-
-  const rawItem = objectValue(payload.item || payload.canonical_item);
-  const itemId = responseItemId || boundedText(rawItem.id, FIELD_LIMITS.id);
-  if (!itemId || (binding.itemId && itemId !== binding.itemId)) return null;
-  const item = Object.keys(rawItem).length
-    ? normalizePersonalItem(rawItem, binding.itemType, itemId)
-    : null;
-  if (item && item.version !== version) return null;
-  if (expectedStatus === 'applied' && !item) return null;
-  return { proposalId, itemId, itemType, status, previousVersion, version, item };
+  if (expectedStatus === 'applied' && (!proposal.itemId || !proposal.appliedVersion)) return null;
+  return proposal;
 }
 
 function requiredProposalBinding(proposal, { allowApplied }) {

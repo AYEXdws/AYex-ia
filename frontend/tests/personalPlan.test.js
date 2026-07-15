@@ -57,13 +57,13 @@ test('personal state normalization is bounded and exposes only frozen safe field
 test('proposal normalization fails closed on ID, type and version mismatches', () => {
   const proposal = {
     id: 'proposal-1',
-    item_id: 'task-1',
+    target_id: 'task-1',
     item_type: 'task',
     operation: 'update',
     status: 'pending_review',
     expected_version: 1,
     changed_fields: ['title', 'summary'],
-    changes: { id: 'task-1', item_type: 'task', version: 1, title: 'Yeni başlık', summary: 'Güvenli özet' },
+    changes: { title: 'Yeni başlık', summary: 'Güvenli özet' },
   };
   const result = normalizePersonalStateProposalList({ read_only: true, proposals: [proposal] });
 
@@ -71,9 +71,9 @@ test('proposal normalization fails closed on ID, type and version mismatches', (
   assert.deepEqual(result.proposals[0].changedFields, ['title', 'summary']);
 
   const mismatches = [
-    { ...proposal, item_id: 'task-2' },
-    { ...proposal, item_type: 'goal' },
-    { ...proposal, expected_version: 2 },
+    { ...proposal, target_id: '' },
+    { ...proposal, item_type: 'note' },
+    { ...proposal, operation: 'unknown' },
   ];
   const rejected = normalizePersonalStateProposalList({ read_only: true, proposals: mismatches });
   assert.equal(rejected.proposals.length, 0);
@@ -93,12 +93,17 @@ test('personal plan form builds only the frozen proposal payload', () => {
 
   assert.deepEqual(result.payload, {
     item_type: 'task',
-    title: 'Haftalık planı bitir',
-    priority: 2,
-    summary: 'Tek odak',
-    project_id: 'project-1',
-    goal_id: 'goal-1',
-    due_at: '2026-07-16T10:00',
+    operation: 'create',
+    changes: {
+      title: 'Haftalık planı bitir',
+      priority: 2,
+      summary: 'Tek odak',
+      project_id: 'project-1',
+      goal_id: 'goal-1',
+      due_at: '2026-07-16T10:00',
+    },
+    reason: 'Plan ekranından yeni task kaydı önerildi.',
+    source: 'user',
   });
   assert.equal(result.error, '');
 });
@@ -109,11 +114,24 @@ test('form submission creates a proposal only and never calls an apply path', as
     post: async (path, body) => {
       calls.push({ path, body });
       return {
-        proposal_only: true,
         id: 'proposal-1',
         item_type: 'goal',
+        operation: 'create',
         status: 'pending_review',
-        expected_version: 0,
+        expected_version: null,
+        target_id: null,
+        changed_fields: ['title', 'priority', 'horizon', 'success_criteria'],
+        changes: {
+          title: 'Yıl sonu hedefi',
+          priority: 1,
+          horizon: '2026 sonu',
+          success_criteria: 'Üç ölçülebilir çıktı',
+        },
+        redacted_summary: 'Yeni hedef teklifi',
+        risk_level: 'low',
+        reason: 'Plan ekranından yeni goal kaydı önerildi.',
+        source: 'user',
+        created_at: '2026-07-15T10:00:00Z',
       };
     },
   };
@@ -130,10 +148,15 @@ test('form submission creates a proposal only and never calls an apply path', as
     path: '/personal/state-proposals',
     body: {
       item_type: 'goal',
-      title: 'Yıl sonu hedefi',
-      priority: 1,
-      horizon: '2026 sonu',
-      success_criteria: 'Üç ölçülebilir çıktı',
+      operation: 'create',
+      changes: {
+        title: 'Yıl sonu hedefi',
+        priority: 1,
+        horizon: '2026 sonu',
+        success_criteria: 'Üç ölçülebilir çıktı',
+      },
+      reason: 'Plan ekranından yeni goal kaydı önerildi.',
+      source: 'user',
     },
   }]);
   assert.doesNotMatch(calls[0].path, /apply|undo/);
@@ -147,29 +170,56 @@ test('apply reject and undo use explicit confirmation bodies', async () => {
       if (path.endsWith('/apply')) {
         return {
           id: 'proposal-1',
-          item_id: 'task-1',
+          target_id: 'task-1',
           item_type: 'task',
+          operation: 'create',
           status: 'applied',
-          previous_version: 0,
-          version: 1,
-          item: TASK_ITEM,
+          expected_version: null,
+          changed_fields: ['title'],
+          changes: { title: TASK_ITEM.title },
+          redacted_summary: 'Görev oluşturuldu',
+          risk_level: 'low',
+          reason: 'Kullanıcı önerisi',
+          source: 'user',
+          created_at: '2026-07-15T10:00:00Z',
+          reviewed_at: '2026-07-15T10:01:00Z',
+          applied_version: 1,
+          undo_available: true,
         };
       }
       if (path.endsWith('/reject')) {
         return {
           id: 'proposal-1',
           item_type: 'task',
+          operation: 'create',
           status: 'rejected',
-          expected_version: 0,
+          expected_version: null,
+          changed_fields: ['title'],
+          changes: { title: TASK_ITEM.title },
+          redacted_summary: 'Görev reddedildi',
+          risk_level: 'low',
+          reason: 'Kullanıcı önerisi',
+          source: 'user',
+          created_at: '2026-07-15T10:00:00Z',
         };
       }
       return {
         id: 'proposal-1',
-        item_id: 'task-1',
+        target_id: 'task-1',
         item_type: 'task',
+        operation: 'create',
         status: 'undone',
-        previous_version: 1,
-        version: 2,
+        expected_version: null,
+        changed_fields: ['title'],
+        changes: { title: TASK_ITEM.title },
+        redacted_summary: 'Görev geri alındı',
+        risk_level: 'low',
+        reason: 'Kullanıcı önerisi',
+        source: 'user',
+        created_at: '2026-07-15T10:00:00Z',
+        reviewed_at: '2026-07-15T10:01:00Z',
+        applied_version: 1,
+        undone_at: '2026-07-15T10:02:00Z',
       };
     },
   };
@@ -218,12 +268,20 @@ test('apply response rejects stale type and version bindings', async () => {
   const api = {
     post: async () => ({
       id: 'proposal-1',
-      item_id: 'task-1',
+      target_id: 'task-1',
       item_type: 'goal',
+      operation: 'create',
       status: 'applied',
-      previous_version: 1,
-      version: 2,
-      item: { ...TASK_ITEM, item_type: 'goal', version: 2 },
+      expected_version: null,
+      changed_fields: ['title'],
+      changes: { title: 'Yanlış tür' },
+      redacted_summary: 'Uyumsuz kayıt',
+      risk_level: 'low',
+      reason: 'Kullanıcı önerisi',
+      source: 'user',
+      created_at: '2026-07-15T10:00:00Z',
+      applied_version: 1,
+      undo_available: true,
     }),
   };
 
