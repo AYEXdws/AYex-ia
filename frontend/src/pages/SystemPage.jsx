@@ -201,7 +201,6 @@ export default function SystemPage() {
 
     if (nextSessions) {
       setSessions(nextSessions);
-      restoreSelection(nextSessions, SESSION_STORAGE_KEY, setSelectedSessionId);
     }
     if (nextProjects) {
       setProjects(nextProjects);
@@ -404,14 +403,24 @@ export default function SystemPage() {
       const data = await api.get('/sessions?limit=24');
       const nextSessions = Array.isArray(data?.sessions) ? data.sessions : [];
       setSessions(nextSessions);
-      setSelectedSessionId((current) => {
-        if (current && nextSessions.some((item) => item.id === current)) return current;
-        return nextSessions[0]?.id || current || '';
-      });
     } catch {
       setSurfaceState((current) => ({ ...current, partial: true }));
     }
   }, [api, token]);
+
+  const deleteSession = useCallback(async (sessionId) => {
+    const safeSessionId = String(sessionId || '').trim();
+    if (!safeSessionId) return false;
+    const result = await api.request(`/sessions/${encodeURIComponent(safeSessionId)}`, {
+      method: 'DELETE',
+    });
+    if (result?.deleted !== true) {
+      throw new Error('session deletion was not confirmed');
+    }
+    setSessions((current) => current.filter((session) => session.id !== safeSessionId));
+    setSelectedSessionId((current) => (current === safeSessionId ? '' : current));
+    return true;
+  }, [api]);
 
   const refreshSurface = useCallback(async ({ quiet = false } = {}) => {
     const result = await loadCriticalSurface({ quiet });
@@ -615,6 +624,7 @@ export default function SystemPage() {
               activeProjectName={canonicalActiveProject?.name || ''}
               serviceReady={status.ready}
               onSessionChange={setSelectedSessionId}
+              onDeleteSession={deleteSession}
               onStatus={setStatus}
               onRefreshSurface={refreshSessionList}
             />

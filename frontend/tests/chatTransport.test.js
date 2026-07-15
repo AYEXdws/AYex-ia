@@ -2,7 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError } from '../src/lib/apiClient.js';
-import { createChatIdempotencyKey, sendChatMessage } from '../src/lib/chatTransport.js';
+import {
+  classifySessionHistory,
+  createChatIdempotencyKey,
+  sendChatMessage,
+  SESSION_HISTORY_STATES,
+} from '../src/lib/chatTransport.js';
+
+test('classifies session history outcomes without exposing transport details', () => {
+  const ready = classifySessionHistory({ data: { session: { id: 'session-1' }, messages: [] } });
+  const missing = classifySessionHistory({ data: { session: null, messages: [] } });
+  const unauthorized = classifySessionHistory({ error: new ApiError('private', { status: 401 }) });
+  const transport = classifySessionHistory({ error: new TypeError('private network detail') });
+  const malformed = classifySessionHistory({ data: {} });
+
+  assert.deepEqual(ready, { kind: SESSION_HISTORY_STATES.READY, message: '', retryable: false });
+  assert.equal(missing.kind, SESSION_HISTORY_STATES.NOT_FOUND);
+  assert.equal(missing.retryable, false);
+  assert.equal(unauthorized.kind, SESSION_HISTORY_STATES.UNAUTHORIZED);
+  assert.equal(unauthorized.retryable, false);
+  assert.equal(transport.kind, SESSION_HISTORY_STATES.RETRYABLE_ERROR);
+  assert.equal(transport.retryable, true);
+  assert.equal(malformed.kind, SESSION_HISTORY_STATES.RETRYABLE_ERROR);
+  assert.doesNotMatch(`${missing.message} ${unauthorized.message} ${transport.message}`, /private|payload|trace/i);
+});
 
 test('creates a bounded idempotency key for each logical message', () => {
   const first = createChatIdempotencyKey();

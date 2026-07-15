@@ -161,14 +161,51 @@ test('chat stays mounted while workspace views change', () => {
   assert.ok(chatIndex < keyedViewIndex);
   assert.match(systemPageSource, /style=\{activeView === 'home' \? undefined : \{ display: 'none' \}\}/);
   assert.equal((systemPageSource.match(/<ChatPanel/g) || []).length, 1);
+  assert.doesNotMatch(systemPageSource.slice(chatIndex, keyedViewIndex), /key=\{activeView\}/);
+  assert.doesNotMatch(chatPanelSource.slice(0, chatPanelSource.indexOf('return (')), /activeView/);
 });
 
-test('chat history failure offers retry and new-conversation recovery', () => {
-  assert.match(chatPanelSource, /data\?\.session === null/);
+test('chat history states remain distinct and recovery is explicit', () => {
+  assert.match(chatPanelSource, /classifySessionHistory\(\{ data \}\)/);
+  assert.match(chatPanelSource, /SESSION_HISTORY_STATES\.NOT_FOUND/);
+  assert.match(chatPanelSource, /SESSION_HISTORY_STATES\.UNAUTHORIZED/);
+  assert.match(chatPanelSource, /SESSION_HISTORY_STATES\.RETRYABLE_ERROR/);
   assert.match(chatPanelSource, /setSessionLoadAttempt\(\(current\) => current \+ 1\)/);
   assert.match(chatPanelSource, /onClick=\{retrySessionLoad\}/);
   assert.match(chatPanelSource, /onClick=\{startNewConversation\}/);
   assert.match(chatPanelSource, />\s*Yeni konuşma\s*</);
+  assert.match(chatPanelSource, /Seçimin korunuyor/);
+});
+
+test('session list refreshes never replace a restored or selected conversation', () => {
+  const criticalLoad = systemPageSource.slice(
+    systemPageSource.indexOf('if (nextSessions) {'),
+    systemPageSource.indexOf('if (nextProjects) {')
+  );
+  const refreshList = systemPageSource.slice(
+    systemPageSource.indexOf('const refreshSessionList'),
+    systemPageSource.indexOf('const deleteSession')
+  );
+
+  assert.doesNotMatch(criticalLoad, /setSelectedSessionId|restoreSelection/);
+  assert.doesNotMatch(refreshList, /setSelectedSessionId|nextSessions\[0\]/);
+  assert.match(systemPageSource, /useState\(localStorage\.getItem\(SESSION_STORAGE_KEY\) \|\| ''\)/);
+});
+
+test('session deletion clears selection only after confirmed success and remains retryable', () => {
+  const deleteHandler = systemPageSource.slice(
+    systemPageSource.indexOf('const deleteSession'),
+    systemPageSource.indexOf('const refreshSurface')
+  );
+  const requestIndex = deleteHandler.indexOf('await api.request');
+  const clearIndex = deleteHandler.indexOf('setSelectedSessionId');
+
+  assert.ok(requestIndex >= 0 && clearIndex > requestIndex);
+  assert.match(deleteHandler, /result\?\.deleted !== true/);
+  assert.match(deleteHandler, /method: 'DELETE'/);
+  assert.match(chatPanelSource, /Konuşma silinemedi\. Seçimin korunuyor/);
+  assert.match(chatPanelSource, /deleteSelectedConversation\(\{ confirm: false \}\)/);
+  assert.match(chatPanelSource, /Silmeyi yeniden dene/);
 });
 
 test('chat drafts stay scoped and uncertain retries preserve logical send identity', () => {
@@ -201,4 +238,9 @@ test('project state review exposes reasoned undo without weakening apply and rej
 test('project state decisions publish the new canonical state to the parent surface', () => {
   assert.match(systemPageSource, /onCanonicalStateChange=\{handleCanonicalProjectStateChange\}/);
   assert.match(workspaceViewsSource, /onCanonicalStateChange\?\.\(project\.id, result\.canonicalState\)/);
+});
+
+test('plan workspace is intentionally absent from this product wave', () => {
+  assert.doesNotMatch(systemPageSource, /PlanWorkspace/);
+  assert.doesNotMatch(workspaceViewsSource, /export function PlanWorkspace/);
 });

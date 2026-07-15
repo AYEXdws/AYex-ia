@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Archive, ArrowUp, MessageSquareText, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { Archive, ArrowUp, MessageSquareText, RotateCcw, Sparkles, Square, Trash2 } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import TypingDots from './TypingDots';
-import { createChatIdempotencyKey, sendChatMessage } from '../lib/chatTransport';
+import {
+  classifySessionHistory,
+  createChatIdempotencyKey,
+  sendChatMessage,
+  SESSION_HISTORY_STATES,
+} from '../lib/chatTransport';
 
 const INITIAL_MESSAGE = {
   role: 'assistant',
@@ -22,6 +27,23 @@ const PROMPTS = [
   'Sıradaki en doğru hamle ne?',
 ];
 
+const NEW_SESSION_STATE = Object.freeze({
+  kind: SESSION_HISTORY_STATES.NEW,
+  message: '',
+  retryable: false,
+});
+const LOADING_SESSION_STATE = Object.freeze({
+  kind: SESSION_HISTORY_STATES.LOADING,
+  message: '',
+  retryable: false,
+});
+const READY_SESSION_STATE = Object.freeze({
+  kind: SESSION_HISTORY_STATES.READY,
+  message: '',
+  retryable: false,
+});
+const EMPTY_DELETE_STATE = Object.freeze({ sessionId: '', busy: false, error: '' });
+
 export default function ChatPanel({
   api,
   selectedSessionId,
@@ -29,6 +51,7 @@ export default function ChatPanel({
   activeProjectName,
   serviceReady,
   onSessionChange,
+  onDeleteSession,
   onStatus,
   onRefreshSurface,
 }) {
@@ -37,9 +60,11 @@ export default function ChatPanel({
   const [typing, setTyping] = useState(false);
   const [chatStage, setChatStage] = useState('');
   const [retryRequest, setRetryRequest] = useState(null);
-  const [loadingSession, setLoadingSession] = useState(false);
-  const [sessionError, setSessionError] = useState('');
+  const [sessionLoadState, setSessionLoadState] = useState(
+    selectedSessionId ? LOADING_SESSION_STATE : NEW_SESSION_STATE
+  );
   const [sessionLoadAttempt, setSessionLoadAttempt] = useState(0);
+  const [deleteState, setDeleteState] = useState(EMPTY_DELETE_STATE);
   const scrollRef = useRef(null);
   const textareaRef = useRef(null);
   const sessionLoadIdRef = useRef(0);
@@ -49,6 +74,9 @@ export default function ChatPanel({
   const stickToBottomRef = useRef(true);
   const draftKey = draftKeyForSession(selectedSessionId);
   const text = drafts[draftKey] || '';
+  const loadingSession = sessionLoadState.kind === SESSION_HISTORY_STATES.LOADING;
+  const sessionError = sessionLoadState.message;
+  const sessionHasError = Boolean(sessionError);
 
   const canSend = useMemo(
     () => text.trim().length > 0 && !typing && !loadingSession && !sessionError,
@@ -76,25 +104,27 @@ export default function ChatPanel({
     sessionLoadControllerRef.current = null;
     requestControllerRef.current?.abort('session-change');
     setRetryRequest(null);
-    setSessionError('');
+    setDeleteState((current) => (
+      current.sessionId && current.sessionId !== selectedSessionId ? EMPTY_DELETE_STATE : current
+    ));
     stickToBottomRef.current = true;
 
     if (!selectedSessionId) {
       setMessages([INITIAL_MESSAGE]);
-      setLoadingSession(false);
+      setSessionLoadState(NEW_SESSION_STATE);
       return undefined;
     }
 
     if (skipSessionLoadIdRef.current === selectedSessionId) {
       skipSessionLoadIdRef.current = '';
-      setLoadingSession(false);
+      setSessionLoadState(READY_SESSION_STATE);
       return undefined;
     }
 
     const controller = new AbortController();
     sessionLoadControllerRef.current = controller;
     setMessages([]);
-    setLoadingSession(true);
+    setSessionLoadState(LOADING_SESSION_STATE);
 
     async function loadSession() {
       try {
@@ -104,13 +134,13 @@ export default function ChatPanel({
           { signal: controller.signal }
         );
         if (controller.signal.aborted || sessionLoadIdRef.current !== loadId) return;
-        if (data?.session === null) {
+        const historyState = classifySessionHistory({ data });
+        if (historyState.kind !== SESSION_HISTORY_STATES.READY) {
           setMessages([]);
-          setSessionError('Bu konuşma artık bulunamıyor. Yeniden deneyebilir veya yeni bir konuşma açabilirsin.');
+          setSessionLoadState(historyState);
           return;
         }
-        const mapped = Array.isArray(data?.messages)
-          ? data.messages.map((message) => ({
+        const mapped = data.messages.map((message) => ({
               messageId: message.id,
               sessionId: message.session_id,
               role: message.role,
@@ -120,10 +150,10 @@ export default function ChatPanel({
               feedback: message.metrics?.decision_feedback || null,
               timestamp: message.ts || message.created_at || '',
               historical: true,
-            }))
-          : [];
-        setMessages(mapped.length ? mapped : [INITIAL_MESSAGE]);
-        const latestAssistant = [...(Array.isArray(data?.messages) ? data.messages : [])]
+            }));
+        setMessages(mapped.length ? mapped : [emptySessionMessage(selectedSessionId)]);
+        setSessionLoadState(READY_SESSION_STATE);
+        const latestAssistant = [...data.messages]
           .reverse()
           .find((message) => message?.role === 'assistant');
         if (latestAssistant) {
@@ -134,12 +164,11 @@ export default function ChatPanel({
           return;
         }
         setMessages([]);
-        setSessionError('Bu konuşmanın geçmişi şu an okunamadı. Yeni bir konuşma açabilir veya daha sonra yeniden deneyebilirsin.');
+        setSessionLoadState(classifySessionHistory({ error }));
       } finally {
         if (sessionLoadControllerRef.current === controller) {
           sessionLoadControllerRef.current = null;
         }
-        if (sessionLoadIdRef.current === loadId) setLoadingSession(false);
       }
     }
 
@@ -189,8 +218,6 @@ export default function ChatPanel({
     sessionLoadControllerRef.current?.abort('conversation-write');
     sessionLoadControllerRef.current = null;
     stickToBottomRef.current = true;
-    setLoadingSession(false);
-    setSessionError('');
     setRetryRequest(null);
     if (appendUser) {
       setMessages((current) => [...current, {
@@ -316,9 +343,8 @@ export default function ChatPanel({
   }
 
   function retrySessionLoad() {
-    if (loadingSession) return;
-    setSessionError('');
-    setLoadingSession(true);
+    if (loadingSession || !sessionLoadState.retryable) return;
+    setSessionLoadState(LOADING_SESSION_STATE);
     setSessionLoadAttempt((current) => current + 1);
   }
 
@@ -327,11 +353,35 @@ export default function ChatPanel({
     sessionLoadControllerRef.current?.abort('new-conversation');
     sessionLoadControllerRef.current = null;
     setMessages([INITIAL_MESSAGE]);
-    setLoadingSession(false);
-    setSessionError('');
+    setSessionLoadState(NEW_SESSION_STATE);
+    setDeleteState(EMPTY_DELETE_STATE);
     setRetryRequest(null);
     onSessionChange?.('');
     window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  async function deleteSelectedConversation({ confirm = true } = {}) {
+    const sessionId = String(selectedSessionId || '').trim();
+    if (!sessionId || !onDeleteSession || deleteState.busy || typing) return;
+    if (confirm && !window.confirm('Bu konuşmayı kalıcı olarak silmek istiyor musun?')) return;
+    setDeleteState({ sessionId, busy: true, error: '' });
+    try {
+      const deleted = await onDeleteSession(sessionId);
+      if (deleted !== true) throw new Error('session deletion was not confirmed');
+      setDeleteState((current) => (
+        current.sessionId === sessionId ? EMPTY_DELETE_STATE : current
+      ));
+    } catch {
+      setDeleteState((current) => (
+        current.sessionId === sessionId
+          ? {
+              sessionId,
+              busy: false,
+              error: 'Konuşma silinemedi. Seçimin korunuyor; yeniden deneyebilirsin.',
+            }
+          : current
+      ));
+    }
   }
 
   function setDraftText(value) {
@@ -358,15 +408,21 @@ export default function ChatPanel({
             <p>{activeProjectName ? `Aktif proje: ${activeProjectName}` : 'Genel operatör alanı'}</p>
           </div>
         </div>
-        <span className={`chat-presence ${sessionError || !serviceReady ? 'is-error' : ''}`}>
-          <i /> {loadingSession
-            ? 'Konuşma yükleniyor'
-            : sessionError
-              ? 'Geçmiş okunamadı'
-              : serviceReady
-                ? 'AYEX-IA hazır'
-                : 'Bağlantı doğrulanıyor'}
+        <span className={`chat-presence ${sessionHasError || !serviceReady ? 'is-error' : ''}`}>
+          <i /> {sessionPresenceLabel(sessionLoadState, serviceReady)}
         </span>
+        {selectedSessionId && onDeleteSession ? (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => deleteSelectedConversation()}
+            disabled={deleteState.busy || typing}
+            title={deleteState.busy ? 'Konuşma siliniyor' : 'Konuşmayı sil'}
+            aria-label={deleteState.busy ? 'Konuşma siliniyor' : 'Konuşmayı sil'}
+          >
+            <Trash2 size={16} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        ) : null}
       </header>
 
       <div className="prompt-row" aria-label="Hızlı sorular">
@@ -404,17 +460,36 @@ export default function ChatPanel({
         }}
       >
         {loadingSession ? <div className="session-loading"><span /> Konuşma yükleniyor</div> : null}
-        {sessionError ? (
+        {sessionHasError ? (
           <div className="session-error-notice" role="alert">
             <span>{sessionError}</span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-              <button type="button" className="icon-text-button" onClick={retrySessionLoad}>
+              {sessionLoadState.retryable ? (
+                <button type="button" className="icon-text-button" onClick={retrySessionLoad}>
+                  <RotateCcw size={15} strokeWidth={1.8} aria-hidden="true" />
+                  Yeniden dene
+                </button>
+              ) : null}
+              {sessionLoadState.kind !== SESSION_HISTORY_STATES.UNAUTHORIZED ? (
+                <button type="button" className="icon-text-button" onClick={startNewConversation}>
+                  <MessageSquareText size={15} strokeWidth={1.8} aria-hidden="true" />
+                  Yeni konuşma
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {deleteState.error ? (
+          <div className="session-error-notice" role="alert">
+            <span>{deleteState.error}</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="icon-text-button"
+                onClick={() => deleteSelectedConversation({ confirm: false })}
+              >
                 <RotateCcw size={15} strokeWidth={1.8} aria-hidden="true" />
-                Yeniden dene
-              </button>
-              <button type="button" className="icon-text-button" onClick={startNewConversation}>
-                <MessageSquareText size={15} strokeWidth={1.8} aria-hidden="true" />
-                Yeni konuşma
+                Silmeyi yeniden dene
               </button>
             </div>
           </div>
@@ -460,7 +535,7 @@ export default function ChatPanel({
             resizeComposer();
           }}
           onKeyDown={handleKeyDown}
-          placeholder={loadingSession ? 'Konuşma yükleniyor...' : sessionError ? 'Önce yeni bir konuşma aç...' : 'AYEX-IA’ya yaz...'}
+          placeholder={composerPlaceholder(sessionLoadState)}
           aria-label="Mesaj"
         />
         <div className="composer-foot">
@@ -494,6 +569,41 @@ function upsertStreamingMessage(setMessages, streamMessageId, message) {
     if (index === -1) return [...current, message];
     return current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...message } : item));
   });
+}
+
+function emptySessionMessage(sessionId) {
+  return {
+    ...INITIAL_MESSAGE,
+    text: 'Bu konuşmada henüz mesaj yok. Buradan devam edebilirsin.',
+    meta: 'Konuşma hazır',
+    messageId: `empty-${sessionId}`,
+    sessionId,
+  };
+}
+
+function sessionPresenceLabel(state, serviceReady) {
+  if (!serviceReady && (
+    state.kind === SESSION_HISTORY_STATES.NEW
+    || state.kind === SESSION_HISTORY_STATES.READY
+  )) {
+    return 'Bağlantı doğrulanıyor';
+  }
+  const labels = {
+    [SESSION_HISTORY_STATES.NEW]: 'Yeni konuşma hazır',
+    [SESSION_HISTORY_STATES.LOADING]: 'Konuşma yükleniyor',
+    [SESSION_HISTORY_STATES.NOT_FOUND]: 'Konuşma bulunamadı',
+    [SESSION_HISTORY_STATES.UNAUTHORIZED]: 'Yeniden giriş gerekli',
+    [SESSION_HISTORY_STATES.RETRYABLE_ERROR]: 'Bağlantı kesildi',
+  };
+  return labels[state.kind] || (serviceReady ? 'AYEX-IA hazır' : 'Bağlantı doğrulanıyor');
+}
+
+function composerPlaceholder(state) {
+  if (state.kind === SESSION_HISTORY_STATES.LOADING) return 'Konuşma yükleniyor...';
+  if (state.kind === SESSION_HISTORY_STATES.NOT_FOUND) return 'Yeni konuşmaya geçmek için yukarıdaki seçeneği kullan...';
+  if (state.kind === SESSION_HISTORY_STATES.UNAUTHORIZED) return 'Yeniden giriş yapman gerekiyor...';
+  if (state.kind === SESSION_HISTORY_STATES.RETRYABLE_ERROR) return 'Geçmişi yeniden dene...';
+  return 'AYEX-IA’ya yaz...';
 }
 
 function streamStageLabel(event) {

@@ -4,6 +4,39 @@ const STREAM_FALLBACK_STATUSES = new Set([404, 405, 406, 415, 501]);
 const SERVER_TIMEOUT_STATUSES = new Set([408, 504]);
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 
+export const SESSION_HISTORY_STATES = Object.freeze({
+  NEW: 'new',
+  LOADING: 'loading',
+  READY: 'ready',
+  NOT_FOUND: 'not-found',
+  UNAUTHORIZED: 'unauthorized',
+  RETRYABLE_ERROR: 'retryable-error',
+});
+
+export function classifySessionHistory({ data, error } = {}) {
+  const status = Number(error?.status || 0);
+  if (status === 401 || status === 403) {
+    return sessionHistoryState(
+      SESSION_HISTORY_STATES.UNAUTHORIZED,
+      'Bu konuşmayı açmak için yeniden giriş yapman gerekiyor.'
+    );
+  }
+  if (status === 404 || (!error && data?.session === null)) {
+    return sessionHistoryState(
+      SESSION_HISTORY_STATES.NOT_FOUND,
+      'Bu konuşma bulunamadı. Seçimin korunuyor; yeni bir konuşmaya yalnızca sen geçebilirsin.'
+    );
+  }
+  if (error || !validSessionHistoryPayload(data)) {
+    return sessionHistoryState(
+      SESSION_HISTORY_STATES.RETRYABLE_ERROR,
+      'Konuşma geçmişi şu an okunamadı. Seçimin korunuyor; yeniden deneyebilirsin.',
+      true
+    );
+  }
+  return sessionHistoryState(SESSION_HISTORY_STATES.READY, '');
+}
+
 export function createChatIdempotencyKey() {
   const uuid = globalThis.crypto?.randomUUID?.();
   if (uuid) return `chat-${uuid}`;
@@ -171,6 +204,21 @@ function normalizeTransportError(error) {
     });
   }
   return error;
+}
+
+function validSessionHistoryPayload(data) {
+  return Boolean(
+    data
+    && typeof data === 'object'
+    && !Array.isArray(data)
+    && data.session
+    && typeof data.session === 'object'
+    && Array.isArray(data.messages)
+  );
+}
+
+function sessionHistoryState(kind, message, retryable = false) {
+  return { kind, message, retryable };
 }
 
 function validIdempotencyKey(value) {
