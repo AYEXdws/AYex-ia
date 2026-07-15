@@ -65,6 +65,7 @@ export default function SystemPage() {
   });
   const [criticalResources, setCriticalResources] = useState(EMPTY_CRITICAL_RESOURCES);
   const [selectedSessionId, setSelectedSessionId] = useState(localStorage.getItem(SESSION_STORAGE_KEY) || '');
+  const sessionSelectionInitializedRef = useRef(Boolean(localStorage.getItem(SESSION_STORAGE_KEY)));
   const [selectedProjectId, setSelectedProjectId] = useState(localStorage.getItem(PROJECT_STORAGE_KEY) || '');
   const [canonicalProjectState, setCanonicalProjectState] = useState({
     projectId: '',
@@ -146,6 +147,7 @@ export default function SystemPage() {
     systemSnapshotRef.current = null;
     setSurfaceState({ loading: false, partial: false, truthSource: 'unavailable' });
     setCriticalResources(EMPTY_CRITICAL_RESOURCES);
+    sessionSelectionInitializedRef.current = false;
     setSelectedSessionId('');
     setSelectedProjectId('');
     projectStateRequestRef.current += 1;
@@ -201,6 +203,10 @@ export default function SystemPage() {
 
     if (nextSessions) {
       setSessions(nextSessions);
+      if (!sessionSelectionInitializedRef.current) {
+        sessionSelectionInitializedRef.current = true;
+        if (nextSessions[0]?.id) setSelectedSessionId(nextSessions[0].id);
+      }
     }
     if (nextProjects) {
       setProjects(nextProjects);
@@ -525,6 +531,7 @@ export default function SystemPage() {
   }
 
   function startNewSession() {
+    sessionSelectionInitializedRef.current = true;
     setSelectedSessionId('');
     localStorage.removeItem(SESSION_STORAGE_KEY);
     setActiveView('home');

@@ -187,9 +187,12 @@ test('session list refreshes never replace a restored or selected conversation',
     systemPageSource.indexOf('const deleteSession')
   );
 
-  assert.doesNotMatch(criticalLoad, /setSelectedSessionId|restoreSelection/);
+  assert.match(criticalLoad, /!sessionSelectionInitializedRef\.current/);
+  assert.match(criticalLoad, /nextSessions\[0\]\?\.id/);
+  assert.doesNotMatch(criticalLoad, /restoreSelection/);
   assert.doesNotMatch(refreshList, /setSelectedSessionId|nextSessions\[0\]/);
   assert.match(systemPageSource, /useState\(localStorage\.getItem\(SESSION_STORAGE_KEY\) \|\| ''\)/);
+  assert.match(systemPageSource, /sessionSelectionInitializedRef\.current = true/);
 });
 
 test('session deletion clears selection only after confirmed success and remains retryable', () => {
