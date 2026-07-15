@@ -31,6 +31,7 @@ const EMPTY_CRITICAL_RESOURCES = Object.freeze({
 });
 const publicApi = createApiClient({ baseUrl: API_BASE });
 const ProjectWorkspace = lazy(() => loadWorkspace('ProjectWorkspace'));
+const PlanWorkspace = lazy(() => import('../components/PlanWorkspace.jsx'));
 const MemoryWorkspace = lazy(() => loadWorkspace('MemoryWorkspace'));
 const ActionWorkspace = lazy(() => loadWorkspace('ActionWorkspace'));
 const SystemWorkspace = lazy(() => loadWorkspace('SystemWorkspace'));
@@ -646,6 +647,11 @@ export default function SystemPage() {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.18 }}
               >
+              {activeView === 'plan' ? (
+                <Suspense fallback={<WorkspaceLoading label="Plan hazırlanıyor" />}>
+                  <PlanWorkspace api={api} />
+                </Suspense>
+              ) : null}
               {activeView === 'projects' ? (
                 criticalResources.projects === 'loading' || criticalResources.projects === 'idle' ? (
                   <WorkspaceLoading label="Projeler hazırlanıyor" />

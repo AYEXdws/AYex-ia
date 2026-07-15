@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   Activity,
   Brain,
+  CalendarDays,
   FolderKanban,
   Home,
   LogOut,
@@ -15,6 +16,7 @@ import AyexBrand from './AyexBrand';
 
 export const WORKSPACE_VIEWS = [
   { id: 'home', label: 'Ana merkez', shortLabel: 'Merkez', icon: Home },
+  { id: 'plan', label: 'Plan', shortLabel: 'Plan', icon: CalendarDays },
   { id: 'projects', label: 'Projeler', shortLabel: 'Projeler', icon: FolderKanban },
   { id: 'memory', label: 'Hafıza', shortLabel: 'Hafıza', icon: Brain },
   { id: 'actions', label: 'Aksiyonlar', shortLabel: 'Aksiyon', icon: ShieldCheck },

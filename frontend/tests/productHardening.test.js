@@ -18,6 +18,14 @@ const workspaceViewsSource = readFileSync(
   new URL('../src/components/WorkspaceViews.jsx', import.meta.url),
   'utf8'
 );
+const planWorkspaceSource = readFileSync(
+  new URL('../src/components/PlanWorkspace.jsx', import.meta.url),
+  'utf8'
+);
+const stylesSource = readFileSync(
+  new URL('../src/styles/index.css', import.meta.url),
+  'utf8'
+);
 const chatPanelSource = readFileSync(
   new URL('../src/components/ChatPanel.jsx', import.meta.url),
   'utf8'
@@ -243,7 +251,30 @@ test('project state decisions publish the new canonical state to the parent surf
   assert.match(workspaceViewsSource, /onCanonicalStateChange\?\.\(project\.id, result\.canonicalState\)/);
 });
 
-test('plan workspace is intentionally absent from this product wave', () => {
-  assert.doesNotMatch(systemPageSource, /PlanWorkspace/);
-  assert.doesNotMatch(workspaceViewsSource, /export function PlanWorkspace/);
+test('plan workspace is lazy and absent from the login critical request path', () => {
+  const criticalLoad = systemPageSource.slice(
+    systemPageSource.indexOf('const loadCriticalSurface'),
+    systemPageSource.indexOf('const loadCockpitDetails')
+  );
+
+  assert.match(systemPageSource, /const PlanWorkspace = lazy\(\(\) => import\('\.\.\/components\/PlanWorkspace\.jsx'\)\)/);
+  assert.match(systemPageSource, /activeView === 'plan'/);
+  assert.doesNotMatch(criticalLoad, /personal\/state/);
+  assert.match(planWorkspaceSource, /loadPersonalPlanData/);
+});
+
+test('plan navigation and responsive structure expose one calm operator workspace', () => {
+  assert.match(sidebarSource, /id: 'plan', label: 'Plan'/);
+  assert.match(planWorkspaceSource, /Hedefler/);
+  assert.match(planWorkspaceSource, /Görevler/);
+  assert.match(planWorkspaceSource, /Rutinler/);
+  assert.match(planWorkspaceSource, />\s*Uygula\s*</);
+  assert.match(planWorkspaceSource, />\s*Reddet\s*</);
+  assert.match(planWorkspaceSource, />\s*Geri al\s*</);
+  assert.match(planWorkspaceSource, /if \(data\.partial\)/);
+  assert.match(planWorkspaceSource, /data\.stateError && !data\.state/);
+  assert.match(planWorkspaceSource, /decisionsDisabled=\{data\.partial\}/);
+  assert.match(stylesSource, /\.plan-layout\s*\{[\s\S]*grid-template-columns:/);
+  assert.match(stylesSource, /@media \(max-width: 760px\)[\s\S]*\.plan-form-grid\s*\{[\s\S]*grid-template-columns: 1fr/);
+  assert.match(stylesSource, /grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/);
 });
