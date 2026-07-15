@@ -23,7 +23,7 @@ Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlü
 - Primary interaction surfaces: `/chat` and `/action`
 - Self-observation: sınırlandırılmış, güncelliği doğrulanan read-only repo metadata ve proposal-only yönlendirme
 
-Current release line: `v1.0 local operator candidate`.
+Current release line: `v1.0 local operator candidate + v1.1A chat stabilization`.
 
 Canonical planning truth:
 - current reality and immediate priorities: `PROJECT_STATE.md`
@@ -37,6 +37,7 @@ Canonical planning truth:
 - Canonical project state: `GET /projects/{id}/state`
 - Reviewed project updates: proposal create/list plus explicit version-bound apply/reject; chat never applies state silently
 - Normal ve buffered NDJSON chat: `POST /chat`, `POST /chat/stream`
+- Chat v1.1A: canonical intent reuse, mode-scoped project context, natural default response style, failover validation, reload/view-safe drafts and idempotent transport retry
 - Reviewed memory lifecycle: approve, reject, apply, audit, configured queue consistency, reconciliation ve undo
 - Approval-bound düşük riskli action: yalnızca `document.create` için proposal, exact approval, execute, reload-safe recovery, reconciliation ve undo
 - Repo Intelligence: dosya/byte/süre bütçeli gözlem, freshness/fingerprint doğrulaması ve proposal-only mimari yön

@@ -247,8 +247,9 @@ Yerel v1 release line içindeki şu dilimler uygulanmıştır:
 - `v1.0` local hardening ve owner acceptance
 
 Bu anki iş:
-- chat doğallığını ve first-token deneyimini ölçülebilir biçimde iyileştirmek
-- stale plan belgelerini tek canonical sıraya bağlamak
+- Daily Operator cevap kalitesini gerçek kullanıcı senaryolarıyla ölçmek
+- chat context/model/persistence aşamalarını ayrı telemetriyle görünür yapmak
+- provider-native streaming'i yarım cevap ve persistence güvenliğiyle birlikte tasarlamak
 - release/push öncesi secret-history kararını kesinleştirmek
 - Goals, Routines ve Tasks alanlarını proposal-first tasarlamak
 

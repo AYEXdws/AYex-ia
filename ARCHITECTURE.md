@@ -267,6 +267,9 @@ Düşük riskli action listesi ham target, payload, hash veya approval kaydı d�
 2. `/chat/stream` status ve heartbeat event'lerini erken verebilir
 3. Model cevabı hazır olduktan sonra içerik buffered NDJSON delta parçaları olarak taşınır
 4. Bu transport provider-native token streaming değildir
+5. Stream ve request fallback aynı bounded idempotency kimliğini kullanır; belirsiz retry aynı mantıksal gönderimi çoğaltmaz
+6. Smalltalk/personal turlar seçili proje kimliği UI'da bulunsa bile canonical intent project-scoped değilse proje/repo context'i prompt'a eklemez
+7. Provider-native streaming açılmadan önce cancellation, partial reply ve yalnız tamamlanmış cevabın persistence'a yazılması sözleşmesi dondurulur
 
 ### Operator Truth Flow
 1. Project, memory, action and repo sources expose safe metadata

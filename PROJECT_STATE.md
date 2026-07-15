@@ -245,12 +245,12 @@ Sistem şu alanlarda rol alabilmeli:
 ## 10. Current Priority
 
 Immediate priority:
-- canonical roadmap belgelerini local v1 candidate gerçeğine bağlamak
-- chat quality ve first-token deneyimini ölçülebilir bir v1.1 fazında iyileştirmek
+- Daily Operator cevap kalitesini gerçek kullanıcı senaryolarıyla değerlendirmek
+- context, model, postprocess ve persistence sürelerini ayrı telemetriyle ölçmek
 - eski düşük güvenli memory candidate için kullanıcı kararı alınana kadar apply yapmamak
 
 Near-term priority:
-- Daily Operator gerçek kullanıcı senaryolarıyla cevap kalitesini ve sürekliliği doğrulamak
+- provider-native streaming için cancellation ve partial-persistence sözleşmesini dondurmak
 - memory/action lifecycle için daha açık audit geçmişi ve manuel reconciliation operator runbook'u
 - repo observation performansını cache/fingerprint ile iyileştirmek
 - release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
@@ -265,9 +265,9 @@ Later priority:
 
 ## 11. Next Actions
 
-1. Canonical truth cleanup tamamlanır ve stale phase/reset anlatıları kapatılır
-2. Chat Quality & Performance v1.1 ölçüm ve düzeltme fazı uygulanır
-3. Daily Operator owner acceptance gerçek kullanım senaryolarıyla tekrarlanır
+1. Daily Operator quality acceptance gerçek kullanım senaryolarıyla çalıştırılır
+2. Chat aşama telemetrisi eklenir ve performans bütçeleri kaydedilir
+3. Provider-native streaming v1.1B ayrı güvenlik sözleşmesiyle uygulanır
 4. Secret/history cleanup kararı release ve push öncesi kesinleştirilir
 5. Eski memory candidate kullanıcı tarafından approve veya reject edilir; otomatik apply yapılmaz
 6. Goals, Routines ve Tasks domain'leri proposal-first tasarlanır

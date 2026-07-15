@@ -39,11 +39,15 @@ Bu seviye yayınlanmış ürün, genel amaçlı agent veya otonom self-coding si
 
 ### Workstream 1 — Canonical Truth Cleanup
 
+Status: completed on the local integration branch.
+
 Goal:
 - README, PHASES, PROJECT_STATE, ARCHITECTURE ve bu planın aynı mevcut durumu anlatması
 - tamamlanmış işleri sıradaki iş gibi gösteren stale maddelerin kaldırılması
 
 ### Workstream 2 — Chat Quality & Performance v1.1
+
+Status: v1.1A stabilization completed; v1.1B native streaming and stage telemetry remain.
 
 Goal:
 - provider/model sürelerini ayrı ölçmek
@@ -77,10 +81,10 @@ Goal:
 
 ## 5. Immediate Priority Queue
 
-1. Canonical truth cleanup'u bitir
-2. Chat latency ölçümünü ve kalite değerlendirme setini kur
-3. En yüksek etkili first-token ve response-quality düzeltmelerini uygula
-4. Daily Operator owner acceptance çalıştır
+1. Daily Operator kalite değerlendirme setini gerçek kullanıcı senaryolarıyla çalıştır
+2. Context, model, postprocess ve persistence sürelerini ayrı ölç
+3. Provider-native streaming için cancellation ve partial-persistence sözleşmesini dondur
+4. v1.1B streaming uygulamasını bounded provider adapter'larla aç
 5. Push öncesi secret/history release kararını uygula
 6. Goals, Routines ve Tasks proposal sözleşmesini dondur
 
