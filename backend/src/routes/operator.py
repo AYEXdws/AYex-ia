@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from backend.src.actions.approval_store import count_pending_approvals
+from backend.src.config.runtime_paths import RuntimePaths, resolve_runtime_paths
 from backend.src.context_engine.review_queue import (
     MemoryReviewStatus,
     memory_review_queue_path,
@@ -28,10 +29,11 @@ def operator_status() -> OperatorStatusResponse:
     emits memory contents, credential values, raw .ayex payloads, diffs, or patch
     payloads.
     """
-    base_status = _build_base_operator_status()
+    runtime_paths = resolve_runtime_paths(default_data_dir=PROJECT_ROOT / ".ayex")
+    base_status = _build_base_operator_status(runtime_paths.data_dir)
     git = _git_status_summary(PROJECT_ROOT)
     docs = dict(base_status.get("docs_summary") or {})
-    runtime = _runtime_counts()
+    runtime = _runtime_counts(runtime_paths)
     changed_entries = int(git.get("changed_count") or 0)
     memory_pending = int(runtime["memory_review_pending_count"])
     approvals = int(runtime["action_approval_count"])
@@ -62,7 +64,7 @@ def operator_status() -> OperatorStatusResponse:
         frontend_files=_count_files(PROJECT_ROOT / "frontend" / "src", "*"),
         docs_count=_count_files(PROJECT_ROOT / "docs", "*.md"),
         test_count=_count_files(PROJECT_ROOT / "backend" / "tests", "test_*.py"),
-        ayex_metadata_count=_count_ayex_metadata_files(PROJECT_ROOT / ".ayex"),
+        ayex_metadata_count=_count_ayex_metadata_files(runtime_paths.data_dir),
         memory_review_queue_count=int(runtime["memory_review_queue_count"]),
         memory_review_pending_count=int(runtime["memory_review_pending_count"]),
         action_approval_count=int(runtime["action_approval_count"]),
@@ -97,11 +99,17 @@ def operator_status() -> OperatorStatusResponse:
     )
 
 
-def _build_base_operator_status() -> dict[str, Any]:
+def _build_base_operator_status(data_dir: Path) -> dict[str, Any]:
     try:
         from scripts.operator_status import build_operator_status
 
-        return dict(build_operator_status(project_root=PROJECT_ROOT, include_integrity=False))
+        return dict(
+            build_operator_status(
+                project_root=PROJECT_ROOT,
+                ayex_dir=data_dir,
+                include_integrity=False,
+            )
+        )
     except Exception:
         return {
             "project_status": "warning",
@@ -118,16 +126,16 @@ def _build_base_operator_status() -> dict[str, Any]:
         }
 
 
-def _runtime_counts() -> dict[str, int]:
+def _runtime_counts(runtime_paths: RuntimePaths | None = None) -> dict[str, int]:
+    paths = runtime_paths or resolve_runtime_paths(default_data_dir=PROJECT_ROOT / ".ayex")
     queue_items, malformed_count, queue_exists = read_memory_review_queue_items(
-        memory_review_queue_path(PROJECT_ROOT)
+        memory_review_queue_path(queue_path=paths.memory_review_queue_path)
     )
     queue_summary = summarize_memory_review_queue_items(
         queue_items,
         malformed_count=malformed_count,
         queue_exists=queue_exists,
     )
-    ayex_dir = PROJECT_ROOT / ".ayex"
     return {
         "memory_review_queue_count": queue_summary.total_count,
         "memory_review_pending_count": queue_summary.pending_count,
@@ -136,11 +144,11 @@ def _runtime_counts() -> dict[str, int]:
         "memory_review_pending_status_count": sum(
             1 for item in queue_items if item.review_status == MemoryReviewStatus.PENDING_REVIEW
         ),
-        "action_approval_count": count_pending_approvals(ayex_dir / "action_approvals.jsonl"),
-        "action_audit_count": _jsonl_count(ayex_dir / "action_audit.jsonl"),
-        "patch_apply_event_count": _jsonl_count(ayex_dir / "patch_apply_events.jsonl"),
-        "patch_recovery_event_count": _jsonl_count(ayex_dir / "patch_recovery_events.jsonl"),
-        "patch_proposal_count": _count_files(ayex_dir / "patch_proposals", "*.json"),
+        "action_approval_count": count_pending_approvals(paths.action_approval_log_path),
+        "action_audit_count": _jsonl_count(paths.action_audit_log_path),
+        "patch_apply_event_count": _jsonl_count(paths.patch_apply_event_path),
+        "patch_recovery_event_count": _jsonl_count(paths.patch_recovery_event_path),
+        "patch_proposal_count": _count_files(paths.patch_proposal_dir, "*.json"),
     }
 
 

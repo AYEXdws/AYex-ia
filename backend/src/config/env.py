@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
+
+from backend.src.config.runtime_paths import resolve_runtime_paths
 
 
 @dataclass(frozen=True)
@@ -45,13 +46,7 @@ def load_settings() -> BackendSettings:
     web_mvp_only = web_mvp_only_raw in {"1", "true", "yes", "on"}
     memory_review_auto_enqueue_raw = os.environ.get("AYEX_MEMORY_REVIEW_AUTO_ENQUEUE_ENABLED", "false").strip().lower()
     memory_review_auto_enqueue_enabled = memory_review_auto_enqueue_raw in {"1", "true", "yes", "on"}
-    data_dir = Path(os.environ.get("AYEX_DATA_DIR", ".ayex")).expanduser().resolve()
-    state_db_path = Path(os.environ.get("AYEX_STATE_DB_PATH") or str(data_dir / "state.db")).expanduser().resolve()
-    profile_path = Path(os.environ.get("AYEX_PROFILE_PATH") or str(data_dir / "profile.json")).expanduser().resolve()
-    chat_dir = Path(os.environ.get("AYEX_CHAT_DIR") or str(data_dir / "chats")).expanduser().resolve()
-    memory_review_queue_path = Path(
-        os.environ.get("AYEX_MEMORY_REVIEW_QUEUE_PATH") or str(data_dir / "memory_review_queue.jsonl")
-    ).expanduser().resolve()
+    runtime_paths = resolve_runtime_paths()
     return BackendSettings(
         api_base_url=(os.environ.get("AYEX_API_BASE_URL") or "https://api.openai.com/v1").rstrip("/"),
         anthropic_api_key=(os.environ.get("ANTHROPIC_API_KEY") or "").strip(),
@@ -134,10 +129,10 @@ def load_settings() -> BackendSettings:
         openai_timeout_sec=max(10, int(os.environ.get("AYEX_OPENAI_TIMEOUT_SEC", "45"))),
         audio_default_engine=(os.environ.get("AYEX_AUDIO_ENGINE_DEFAULT") or "openai").strip().lower(),
         web_mvp_only=web_mvp_only,
-        data_dir=str(data_dir),
-        state_db_path=str(state_db_path),
-        profile_path=str(profile_path),
-        chat_dir=str(chat_dir),
+        data_dir=str(runtime_paths.data_dir),
+        state_db_path=str(runtime_paths.state_db_path),
+        profile_path=str(runtime_paths.profile_path),
+        chat_dir=str(runtime_paths.chat_dir),
         daily_request_limit=max(10, int(os.environ.get("AYEX_DAILY_REQUEST_LIMIT", "350"))),
         daily_input_char_limit=max(1000, int(os.environ.get("AYEX_DAILY_INPUT_CHAR_LIMIT", "120000"))),
         intel_ingest_token=(os.environ.get("AYEX_INTEL_INGEST_TOKEN") or "").strip(),
@@ -145,7 +140,7 @@ def load_settings() -> BackendSettings:
         intel_prompt_max_events=max(4, min(40, int(os.environ.get("AYEX_INTEL_PROMPT_MAX_EVENTS", "20")))),
         intel_prompt_max_chars=max(1200, min(20000, int(os.environ.get("AYEX_INTEL_PROMPT_MAX_CHARS", "4200")))),
         memory_review_auto_enqueue_enabled=memory_review_auto_enqueue_enabled,
-        memory_review_queue_path=str(memory_review_queue_path),
+        memory_review_queue_path=str(runtime_paths.memory_review_queue_path),
     )
 
 

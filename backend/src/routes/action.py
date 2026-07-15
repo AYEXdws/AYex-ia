@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,7 @@ from backend.src.actions.execution_contract import build_agent_execution_contrac
 from backend.src.actions.patch_apply import PATCH_APPLY_SCOPE, execute_patch_apply
 from backend.src.actions.patch_approval import PATCH_APPROVAL_CREATE_SCOPE, parse_patch_approval_request, patch_binding_summary
 from backend.src.actions.result_report import build_agent_result_report, summarize_agent_result_report
+from backend.src.config.runtime_paths import RuntimePaths, data_dir_is_configured, resolve_runtime_paths
 from backend.src.routes.deps import get_services
 from backend.src.schemas import ActionRequest, ActionResponse
 from backend.src.services.container import BackendServices
@@ -52,6 +53,20 @@ PATCH_APPLY_PROJECT_ROOT = Path(".")
 PATCH_BACKUP_ROOT = Path(".ayex/patch_backups")
 PATCH_APPLY_EVENT_PATH = Path(".ayex/patch_apply_events.jsonl")
 V1_ACTION_EXECUTION_REASON = "action_execution_not_available"
+
+
+def _action_runtime_paths() -> RuntimePaths:
+    paths = resolve_runtime_paths()
+    if data_dir_is_configured():
+        return paths
+    return replace(
+        paths,
+        action_approval_log_path=Path(ACTION_APPROVAL_LOG_PATH),
+        action_audit_log_path=Path(ACTION_AUDIT_LOG_PATH),
+        patch_proposal_dir=Path(PATCH_PROPOSAL_DIR),
+        patch_backup_root=Path(PATCH_BACKUP_ROOT),
+        patch_apply_event_path=Path(PATCH_APPLY_EVENT_PATH),
+    )
 
 
 def _compact_raw(raw: dict) -> dict:
@@ -132,6 +147,7 @@ def _record_action_audit(
     result: dict | None = None,
 ) -> dict:
     try:
+        paths = _action_runtime_paths()
         event = build_action_audit_event(
             user_id=user_id,
             session_id=session_id,
@@ -142,7 +158,7 @@ def _record_action_audit(
             approval_contract=approval_contract,
             result=result,
         )
-        append_action_audit_event(ACTION_AUDIT_LOG_PATH, event)
+        append_action_audit_event(paths.action_audit_log_path, event)
         return {"audit_logged": True, "audit_event_id": event.get("event_id", "")}
     except Exception as exc:
         return {"audit_logged": False, "audit_log_error": str(exc)[:240]}
@@ -184,6 +200,7 @@ def _patch_approval_action_response(
     boundary_metrics: dict,
     execution_contract: dict,
 ) -> ActionResponse:
+    paths = _action_runtime_paths()
     parsed = parse_patch_approval_request(text)
     patch_id = parsed.patch_id
     base_patch_metrics = {
@@ -204,13 +221,13 @@ def _patch_approval_action_response(
     try:
         if not parsed.matched:
             raise PatchBindingError(parsed.reason or "patch_approval_parse_failed")
-        proposal = load_patch_proposal_for_binding(patch_id, PATCH_PROPOSAL_DIR)
+        proposal = load_patch_proposal_for_binding(patch_id, paths.patch_proposal_dir)
         patch_binding = build_patch_binding_from_proposal(proposal)
         safety_ok, safety_reason = validate_patch_binding_safety(patch_binding)
         if not safety_ok:
             raise PatchBindingError(safety_reason)
         approval_record = create_pending_approval(
-            ACTION_APPROVAL_LOG_PATH,
+            paths.action_approval_log_path,
             text=text,
             user_id=user_id,
             session_id=turn.session_id,
@@ -300,17 +317,18 @@ def _patch_apply_action_response(
     boundary_metrics: dict,
     execution_contract: dict,
 ) -> ActionResponse:
+    paths = _action_runtime_paths()
     result = execute_patch_apply(
         text=text,
         approval_id=approval_id,
         approved=approved,
         user_id=user_id,
         session_id=turn.session_id,
-        proposal_dir=PATCH_PROPOSAL_DIR,
-        approval_path=ACTION_APPROVAL_LOG_PATH,
+        proposal_dir=paths.patch_proposal_dir,
+        approval_path=paths.action_approval_log_path,
         project_root=PATCH_APPLY_PROJECT_ROOT,
-        backup_root=PATCH_BACKUP_ROOT,
-        apply_event_path=PATCH_APPLY_EVENT_PATH,
+        backup_root=paths.patch_backup_root,
+        apply_event_path=paths.patch_apply_event_path,
     )
     boundary_metrics = {
         **boundary_metrics,
@@ -595,6 +613,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
     text = (payload.text or "").strip()
     approved = bool(getattr(payload, "approved", False))
     turn = _turn_input_from_action(payload, request, text)
+    paths = _action_runtime_paths()
     if bool(getattr(getattr(services, "settings", None), "web_mvp_only", False)):
         return _v1_action_execution_blocked(turn=turn)
     if not text:
@@ -729,7 +748,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
                 user_id=user_id,
                 session_id=turn.session_id,
                 approved=approved,
-                audit_path=ACTION_AUDIT_LOG_PATH,
+                audit_path=paths.action_audit_log_path,
                 parent_boundary=boundary,
                 parent_contract=execution_contract,
             ).as_dict()
@@ -745,7 +764,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
     if boundary.decision == CONFIRMATION_REQUIRED:
         if approval_id:
             validation = validate_approval(
-                ACTION_APPROVAL_LOG_PATH,
+                paths.action_approval_log_path,
                 approval_id=approval_id,
                 text=text,
                 user_id=user_id,
@@ -754,7 +773,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
                 execution_contract=execution_contract,
             )
             if validation.get("ok"):
-                used_record = mark_approval_used(ACTION_APPROVAL_LOG_PATH, validation["record"])
+                used_record = mark_approval_used(paths.action_approval_log_path, validation["record"])
                 approved = True
                 execution_contract = build_agent_execution_contract(text=text, boundary=boundary, approved=True)
                 contract_metrics = summarize_agent_execution_contract(execution_contract)
@@ -807,7 +826,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
         else:
             try:
                 approval_record = create_pending_approval(
-                    ACTION_APPROVAL_LOG_PATH,
+                    paths.action_approval_log_path,
                     text=text,
                     user_id=user_id,
                     session_id=turn.session_id,
@@ -852,7 +871,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
                     user_id=user_id,
                     session_id=turn.session_id,
                     approved=approved,
-                    audit_path=ACTION_AUDIT_LOG_PATH,
+                    audit_path=paths.action_audit_log_path,
                     parent_boundary=boundary,
                     parent_contract=execution_contract,
                 ).as_dict()
@@ -872,7 +891,7 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
             user_id=user_id,
             session_id=turn.session_id,
             approved=approved,
-            audit_path=ACTION_AUDIT_LOG_PATH,
+            audit_path=paths.action_audit_log_path,
             parent_boundary=boundary,
             parent_contract=execution_contract,
         ).as_dict()

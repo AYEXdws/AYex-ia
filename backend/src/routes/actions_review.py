@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +17,7 @@ from backend.src.actions.approval_store import (
     load_approval_state,
     load_approval_states,
 )
+from backend.src.config.runtime_paths import RuntimePaths, data_dir_is_configured, resolve_runtime_paths
 from backend.src.schemas import (
     ActionReviewDecisionRequest,
     ActionReviewDecisionResponse,
@@ -44,14 +45,15 @@ MAX_TEXT_CHARS = 140
 def review_actions() -> ActionsReviewResponse:
     """Read-only, redacted review surface for action and patch state."""
 
-    approval_rows, _approval_corrupt, _approval_exists = _read_jsonl(ACTION_APPROVAL_LOG_PATH)
-    audit_rows, _audit_corrupt, _audit_exists = _read_jsonl(ACTION_AUDIT_LOG_PATH)
-    apply_rows, _apply_corrupt, _apply_exists = _read_jsonl(PATCH_APPLY_EVENT_PATH)
-    recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(PATCH_RECOVERY_EVENT_PATH)
-    proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(PATCH_PROPOSAL_DIR)
-    low_risk_rows, low_risk_pending_count = _read_low_risk_proposals()
+    paths = _action_runtime_paths()
+    approval_rows, _approval_corrupt, _approval_exists = _read_jsonl(paths.action_approval_log_path)
+    audit_rows, _audit_corrupt, _audit_exists = _read_jsonl(paths.action_audit_log_path)
+    apply_rows, _apply_corrupt, _apply_exists = _read_jsonl(paths.patch_apply_event_path)
+    recovery_rows, _recovery_corrupt, _recovery_exists = _read_jsonl(paths.patch_recovery_event_path)
+    proposal_rows, _proposal_corrupt, _proposal_exists = _read_patch_proposals(paths.patch_proposal_dir)
+    low_risk_rows, low_risk_pending_count = _read_low_risk_proposals(paths.state_db_path)
 
-    approvals = [_safe_approval_item(row, first=row) for row in load_approval_states(ACTION_APPROVAL_LOG_PATH)]
+    approvals = [_safe_approval_item(row, first=row) for row in load_approval_states(paths.action_approval_log_path)]
     approvals.sort(key=lambda item: _sort_key(item.created_at), reverse=True)
     pending_approvals = [item for item in approvals if item.status == "pending"]
     patch_proposals = [_safe_patch_proposal(record) for record in proposal_rows]
@@ -83,14 +85,15 @@ def reject_action_approval(
 ) -> ActionReviewDecisionResponse:
     """Reject/revoke a pending approval without executing the underlying action."""
 
-    record = load_approval_state(ACTION_APPROVAL_LOG_PATH, approval_id)
+    approval_path = _action_runtime_paths().action_approval_log_path
+    record = load_approval_state(approval_path, approval_id)
     if not record:
         raise HTTPException(status_code=404, detail="approval_not_found")
     previous_status = str(record.get("status") or "unknown")
     if previous_status != "pending":
         raise HTTPException(status_code=409, detail=f"approval_not_pending:{previous_status}")
     revoke = build_revoke_approval_event(record, reason=_redact_text((payload.reason if payload else "") or "operator_rejected"))
-    append_approval_event(ACTION_APPROVAL_LOG_PATH, revoke)
+    append_approval_event(approval_path, revoke)
     safe = _safe_approval_item(revoke, first=record)
     return ActionReviewDecisionResponse(
         ok=True,
@@ -244,9 +247,8 @@ def _read_patch_proposals(path: str | Path) -> tuple[list[dict[str, Any]], int, 
     return rows, corrupt, True
 
 
-def _read_low_risk_proposals() -> tuple[list[dict[str, Any]], int]:
-    data_dir = Path(os.environ.get("AYEX_DATA_DIR", ".ayex")).expanduser()
-    db_path = Path(os.environ.get("AYEX_STATE_DB_PATH") or str(data_dir / "state.db")).expanduser().resolve()
+def _read_low_risk_proposals(db_path: str | Path) -> tuple[list[dict[str, Any]], int]:
+    db_path = Path(db_path)
     if not db_path.exists():
         return [], 0
     try:
@@ -274,6 +276,20 @@ def _read_low_risk_proposals() -> tuple[list[dict[str, Any]], int]:
     finally:
         if "conn" in locals():
             conn.close()
+
+
+def _action_runtime_paths() -> RuntimePaths:
+    paths = resolve_runtime_paths(default_data_dir=AYEX_DIR)
+    if data_dir_is_configured():
+        return paths
+    return replace(
+        paths,
+        action_approval_log_path=Path(ACTION_APPROVAL_LOG_PATH),
+        action_audit_log_path=Path(ACTION_AUDIT_LOG_PATH),
+        patch_proposal_dir=Path(PATCH_PROPOSAL_DIR),
+        patch_apply_event_path=Path(PATCH_APPLY_EVENT_PATH),
+        patch_recovery_event_path=Path(PATCH_RECOVERY_EVENT_PATH),
+    )
 
 
 def _patch_unsafe_reasons(safety: dict[str, Any]) -> list[str]:

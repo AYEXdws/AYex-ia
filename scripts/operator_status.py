@@ -23,13 +23,14 @@ OPERATOR_DESIGN_CHECKPOINT = "operator-mode-v0-design.md"
 def build_operator_status(
     *,
     project_root: str | Path = ".",
+    ayex_dir: str | Path | None = None,
     since: str = "7d",
     phase: str = "",
     include_integrity: bool = False,
 ) -> dict:
     root = Path(project_root)
     docs_dir = root / "docs"
-    ayex_dir = root / ".ayex"
+    runtime_dir = Path(ayex_dir) if ayex_dir is not None else root / ".ayex"
     data_sources: list[dict] = []
     recent_activity: list[dict] = []
     completed_milestones: list[str] = []
@@ -64,7 +65,7 @@ def build_operator_status(
     if OPERATOR_DESIGN_CHECKPOINT in checkpoint_names:
         completed_milestones.append("operator_mode_v0_design")
 
-    ayex_sources = _ayex_source_counts(ayex_dir)
+    ayex_sources = _ayex_source_counts(runtime_dir)
     data_sources.extend(ayex_sources)
     for source in ayex_sources:
         if source["available"] and source["count"]:
