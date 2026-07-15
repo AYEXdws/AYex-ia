@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from backend.src.operator.daily_focus import (
+    ISTANBUL_TIMEZONE,
+    OperatorFocusError,
+    normalize_operator_focus_date,
+    normalize_operator_focus_pin,
+)
 from backend.src.personal_state.service import (
     PERSONAL_STATE_CHANGE_FIELDS,
     PERSONAL_STATE_DEFAULT_STATUS,
@@ -365,6 +371,33 @@ class SQLiteStateStore:
                     CREATE INDEX IF NOT EXISTS idx_personal_state_audit_item
                     ON personal_state_audit(item_id, created_at DESC);
 
+                    CREATE TABLE IF NOT EXISTS operator_daily_focus (
+                        local_date TEXT PRIMARY KEY,
+                        timezone TEXT NOT NULL DEFAULT 'Europe/Istanbul',
+                        focus TEXT NOT NULL,
+                        why_it_matters TEXT NOT NULL,
+                        personal_item_id TEXT DEFAULT '',
+                        personal_item_type TEXT DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        pinned_by TEXT NOT NULL DEFAULT 'user',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS operator_daily_focus_audit (
+                        id TEXT PRIMARY KEY,
+                        local_date TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        previous_focus_hash TEXT DEFAULT '',
+                        focus_hash TEXT DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 0,
+                        actor TEXT NOT NULL DEFAULT 'user',
+                        metadata_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_operator_daily_focus_audit_date
+                    ON operator_daily_focus_audit(local_date, created_at DESC);
+
                     CREATE TABLE IF NOT EXISTS memory_records (
                         id TEXT PRIMARY KEY,
                         long_term_memory_id TEXT NOT NULL UNIQUE,
@@ -492,6 +525,10 @@ class SQLiteStateStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0008_personal_state_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0009_operator_daily_focus_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -2701,6 +2738,214 @@ class SQLiteStateStore:
             "reviewed_at": now,
         }
 
+    def get_operator_daily_focus(self, *, local_date: str) -> dict[str, Any] | None:
+        normalized_date = normalize_operator_focus_date(local_date)
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM operator_daily_focus WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._operator_daily_focus_row_to_dict(row) if row else None
+
+    def pin_operator_daily_focus(
+        self,
+        *,
+        local_date: str,
+        focus: str,
+        why_it_matters: str,
+        personal_item_id: str = "",
+        personal_item_type: str = "",
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        normalized_date = normalize_operator_focus_date(local_date)
+        normalized = normalize_operator_focus_pin(
+            focus=focus,
+            why_it_matters=why_it_matters,
+            personal_item_id=personal_item_id,
+            personal_item_type=personal_item_type,
+            actor=actor,
+        )
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT * FROM operator_daily_focus WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+                audit_version_row = conn.execute(
+                    "SELECT MAX(version) AS version FROM operator_daily_focus_audit WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+                if normalized["personal_item_id"]:
+                    item = conn.execute(
+                        "SELECT item_type, status FROM personal_state_items WHERE id = ?",
+                        (normalized["personal_item_id"],),
+                    ).fetchone()
+                    if not item or str(item["status"] or "") == "archived":
+                        raise OperatorFocusError("operator_focus_item_not_found")
+                    if str(item["item_type"] or "") != normalized["personal_item_type"]:
+                        raise OperatorFocusError("operator_focus_item_type_conflict")
+
+                version = max(
+                    int(existing["version"] or 0) if existing else 0,
+                    int(audit_version_row["version"] or 0) if audit_version_row else 0,
+                ) + 1
+                created_at = str(existing["created_at"] or now) if existing else now
+                conn.execute(
+                    """
+                    INSERT INTO operator_daily_focus(
+                        local_date, timezone, focus, why_it_matters, personal_item_id,
+                        personal_item_type, version, pinned_by, created_at, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(local_date) DO UPDATE SET
+                        timezone=excluded.timezone,
+                        focus=excluded.focus,
+                        why_it_matters=excluded.why_it_matters,
+                        personal_item_id=excluded.personal_item_id,
+                        personal_item_type=excluded.personal_item_type,
+                        version=excluded.version,
+                        pinned_by=excluded.pinned_by,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        normalized_date,
+                        ISTANBUL_TIMEZONE,
+                        normalized["focus"],
+                        normalized["why_it_matters"],
+                        normalized["personal_item_id"],
+                        normalized["personal_item_type"],
+                        version,
+                        normalized["actor"],
+                        created_at,
+                        now,
+                    ),
+                )
+                self._append_operator_daily_focus_audit(
+                    conn,
+                    local_date=normalized_date,
+                    event_type="focus_replaced" if existing else "focus_pinned",
+                    previous_focus=str(existing["focus"] or "") if existing else "",
+                    focus=normalized["focus"],
+                    version=version,
+                    actor=normalized["actor"],
+                    metadata={
+                        "focus_length": len(normalized["focus"]),
+                        "why_length": len(normalized["why_it_matters"]),
+                        "has_personal_link": bool(normalized["personal_item_id"]),
+                        "personal_item_type": normalized["personal_item_type"],
+                    },
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM operator_daily_focus WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return self._operator_daily_focus_row_to_dict(row)
+
+    def clear_operator_daily_focus(
+        self,
+        *,
+        local_date: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        normalized_date = normalize_operator_focus_date(local_date)
+        normalized_actor = normalize_operator_focus_pin(
+            focus="validation",
+            why_it_matters="validation",
+            actor=actor,
+        )["actor"]
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT * FROM operator_daily_focus WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+                audit_version_row = conn.execute(
+                    "SELECT MAX(version) AS version FROM operator_daily_focus_audit WHERE local_date = ?",
+                    (normalized_date,),
+                ).fetchone()
+                version = max(
+                    int(existing["version"] or 0) if existing else 0,
+                    int(audit_version_row["version"] or 0) if audit_version_row else 0,
+                ) + 1
+                if existing:
+                    conn.execute(
+                        "DELETE FROM operator_daily_focus WHERE local_date = ?",
+                        (normalized_date,),
+                    )
+                self._append_operator_daily_focus_audit(
+                    conn,
+                    local_date=normalized_date,
+                    event_type="focus_cleared" if existing else "focus_clear_noop",
+                    previous_focus=str(existing["focus"] or "") if existing else "",
+                    focus="",
+                    version=version,
+                    actor=normalized_actor,
+                    metadata={
+                        "had_focus": bool(existing),
+                        "had_personal_link": bool(existing and existing["personal_item_id"]),
+                    },
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return {
+            "local_date": normalized_date,
+            "timezone": ISTANBUL_TIMEZONE,
+            "version": version,
+            "created_at": str(existing["created_at"] or "") if existing else "",
+            "updated_at": now,
+        }
+
+    def personal_state_daily_snapshot(self, *, limit: int = 100) -> dict[str, Any]:
+        safe_limit = max(1, min(100, int(limit or 100)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM personal_state_items
+                    WHERE status != 'archived'
+                    ORDER BY priority ASC,
+                        CASE WHEN due_at = '' THEN 1 ELSE 0 END,
+                        due_at ASC,
+                        CASE WHEN next_occurrence = '' THEN 1 ELSE 0 END,
+                        next_occurrence ASC,
+                        updated_at DESC,
+                        id DESC
+                    LIMIT ?
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+                counts = self._personal_state_counts_conn(conn)
+                pending_row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM personal_state_proposals WHERE status = 'pending_review'"
+                ).fetchone()
+            finally:
+                conn.close()
+        return {
+            "items": [self._personal_state_item_row_to_dict(row) for row in rows],
+            "counts": counts,
+            "pending_proposals": int(pending_row["count"] if pending_row else 0),
+        }
+
     def list_personal_state_items(
         self,
         *,
@@ -4197,6 +4442,8 @@ class SQLiteStateStore:
             "personal_state_items",
             "personal_state_proposals",
             "personal_state_audit",
+            "operator_daily_focus",
+            "operator_daily_focus_audit",
             "memory_records",
             "memory_record_audit",
             "low_risk_action_proposals",
@@ -4351,6 +4598,54 @@ class SQLiteStateStore:
         except ProjectStateProposalError:
             return False
         return self._state_hash(snapshot) == snapshot_hash
+
+    def _append_operator_daily_focus_audit(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        local_date: str,
+        event_type: str,
+        previous_focus: str,
+        focus: str,
+        version: int,
+        actor: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO operator_daily_focus_audit(
+                id, local_date, event_type, previous_focus_hash, focus_hash,
+                version, actor, metadata_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"focusaudit_{uuid4().hex[:16]}",
+                local_date,
+                str(event_type or "operator_focus_event")[:80],
+                hashlib.sha256(previous_focus.encode("utf-8")).hexdigest() if previous_focus else "",
+                hashlib.sha256(focus.encode("utf-8")).hexdigest() if focus else "",
+                max(0, int(version or 0)),
+                actor,
+                _json_dump(metadata),
+                _utc_now(),
+            ),
+        )
+
+    @staticmethod
+    def _operator_daily_focus_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        item_type = str(row["personal_item_type"] or "")
+        return {
+            "local_date": str(row["local_date"]),
+            "timezone": str(row["timezone"] or ISTANBUL_TIMEZONE),
+            "focus": str(row["focus"] or ""),
+            "why_it_matters": str(row["why_it_matters"] or ""),
+            "personal_item_id": str(row["personal_item_id"] or ""),
+            "personal_item_type": item_type if item_type in {"goal", "task", "routine"} else "",
+            "version": max(1, int(row["version"] or 1)),
+            "pinned_by": str(row["pinned_by"] or "user"),
+            "created_at": str(row["created_at"] or ""),
+            "updated_at": str(row["updated_at"] or ""),
+        }
 
     def _personal_state_item_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

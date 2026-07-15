@@ -242,6 +242,9 @@ class PersonalStateService:
     def get_item(self, item_id: str) -> dict[str, Any] | None:
         return self.state_store.get_personal_state_item(item_id)
 
+    def daily_snapshot(self, *, limit: int = 100) -> dict[str, Any]:
+        return self.state_store.personal_state_daily_snapshot(limit=limit)
+
     def create_proposal(self, payload: dict[str, Any]) -> dict[str, Any]:
         normalized = normalize_personal_state_proposal(**payload)
         return self.state_store.create_personal_state_proposal(**normalized)

@@ -19,6 +19,7 @@ from backend.src.routes.intel import router as intel_router
 from backend.src.routes.memory_review import router as memory_review_router
 from backend.src.routes.low_risk_actions import router as low_risk_actions_router
 from backend.src.routes.operator import router as operator_router
+from backend.src.routes.operator_focus import router as operator_focus_router
 from backend.src.routes.operator_snapshot import router as operator_snapshot_router
 from backend.src.routes.operator_today import router as operator_today_router
 from backend.src.routes.personal_domains import router as personal_domains_router
@@ -66,6 +67,7 @@ app.include_router(intel_router)
 app.include_router(memory_review_router)
 app.include_router(low_risk_actions_router)
 app.include_router(operator_router)
+app.include_router(operator_focus_router)
 app.include_router(operator_snapshot_router)
 app.include_router(operator_today_router)
 app.include_router(personal_domains_router)

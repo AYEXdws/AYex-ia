@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from backend.src.operator.chat_telemetry import build_chat_performance_summary
+from backend.src.operator.daily_focus import istanbul_local_date
 from backend.src.operator.snapshot import build_system_snapshot
 from backend.src.routes.actions_review import review_actions
 from backend.src.routes.deps import get_services
@@ -36,12 +37,27 @@ def operator_snapshot(
         "operator": _safe_call(operator_status),
         "today": _safe_call(operator_today),
         "projects": _safe_call(projects_cockpit),
+        "personal": _safe_call(lambda: _personal_snapshot(runtime_services))
+        if runtime_services is not None
+        else {"items": [], "counts": {}, "pending_proposals": 0},
         "memory": _safe_call(lambda: memory_review(runtime_services)),
         "actions": _safe_call(review_actions),
         "performance": _safe_call(build_chat_performance_summary),
     }
     degraded = [name for name, value in sources.items() if value is None]
-    payload = build_system_snapshot(**sources, degraded_sources=degraded)
+    pinned_focus = None
+    if runtime_services is not None and getattr(runtime_services, "state", None) is not None:
+        try:
+            pinned_focus = runtime_services.state.get_operator_daily_focus(
+                local_date=istanbul_local_date()
+            )
+        except Exception:
+            degraded.append("daily_focus")
+    payload = build_system_snapshot(
+        **sources,
+        pinned_focus=pinned_focus,
+        degraded_sources=degraded,
+    )
     return SystemSnapshotResponse(**_safe_snapshot_payload(payload))
 
 
@@ -50,6 +66,13 @@ def _safe_call(fn: Callable[[], Any]) -> Any:
         return fn()
     except Exception:
         return None
+
+
+def _personal_snapshot(services: BackendServices | None) -> dict[str, Any]:
+    if services is None or getattr(services, "personal_state", None) is None:
+        raise RuntimeError("personal_state_unavailable")
+    value = services.personal_state.daily_snapshot(limit=100)
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _safe_snapshot_payload(value: Any) -> Any:

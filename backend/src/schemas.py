@@ -1017,6 +1017,33 @@ class OperatorTodayResponse(BaseModel):
     recommended_sequence: list[str] = Field(default_factory=list)
 
 
+class OperatorFocusPinRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    focus: str = Field(min_length=1, max_length=240)
+    why_it_matters: str = Field(min_length=1, max_length=500)
+    personal_item_id: str = Field(default="", max_length=160)
+    personal_item_type: Literal["goal", "task", "routine"] | None = None
+
+
+class OperatorFocusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool = True
+    read_only: Literal[False] = False
+    pinned: bool
+    local_date: str
+    timezone: Literal["Europe/Istanbul"] = "Europe/Istanbul"
+    source: Literal["user_pinned", "none"]
+    focus: str = ""
+    why_it_matters: str = ""
+    personal_item_id: str = ""
+    personal_item_type: Literal["goal", "task", "routine"] | None = None
+    version: int = Field(default=0, ge=0)
+    created_at: str = ""
+    updated_at: str = ""
+
+
 class SystemSnapshotHealthResponse(BaseModel):
     label: str = "Bilinmiyor"
     reason: str = ""
@@ -1025,6 +1052,21 @@ class SystemSnapshotHealthResponse(BaseModel):
 
 
 class SystemSnapshotFocusResponse(BaseModel):
+    source: Literal[
+        "user_pinned",
+        "critical_task",
+        "goal_task",
+        "project_task",
+        "project_next_action",
+        "memory_review",
+        "action_review",
+        "repo_release_blocker",
+        "none",
+    ] = "none"
+    why_it_matters: str = ""
+    personal_item_id: str = ""
+    personal_item_type: Literal["goal", "task", "routine"] | None = None
+    personal_next_step: str = ""
     active_project_id: str = ""
     active_project_name: str = ""
     project_status: str = "unknown"
@@ -1040,6 +1082,9 @@ class SystemSnapshotFocusResponse(BaseModel):
 
 
 class SystemSnapshotPendingResponse(BaseModel):
+    due_tasks: int = 0
+    due_routines: int = 0
+    personal_proposals: int = 0
     memory: int = 0
     approvals: int = 0
     patch_proposals: int = 0

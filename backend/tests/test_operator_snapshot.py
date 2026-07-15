@@ -77,6 +77,9 @@ def test_system_snapshot_has_one_consistent_truth_packet():
     assert "yalnızca tarihsel kayıt" in out["focus"]["project_summary"]
     assert "truth_baseline" not in str(out)
     assert out["pending"] == {
+        "due_tasks": 0,
+        "due_routines": 0,
+        "personal_proposals": 0,
         "memory": 1,
         "approvals": 0,
         "patch_proposals": 3,
@@ -89,7 +92,15 @@ def test_system_snapshot_has_one_consistent_truth_packet():
     assert out["freshness"]["project_age_days"] == 77
     assert out["freshness"]["stale_sources"] == ["project_state"]
     sources = {source["name"]: source for source in out["sources"]}
-    assert list(sources) == ["operator", "today", "projects", "memory", "actions", "performance"]
+    assert list(sources) == [
+        "operator",
+        "today",
+        "projects",
+        "personal",
+        "memory",
+        "actions",
+        "performance",
+    ]
     assert sources["projects"] == {
         "name": "projects",
         "available": True,
@@ -135,6 +146,9 @@ def test_snapshot_counts_prefer_canonical_action_and_memory_provider_fields():
     )
 
     assert out["pending"] == {
+        "due_tasks": 0,
+        "due_routines": 0,
+        "personal_proposals": 0,
         "memory": 7,
         "approvals": 5,
         "patch_proposals": 6,
@@ -286,7 +300,7 @@ def test_live_snapshot_endpoint_function_returns_safe_metadata_only():
     assert out.read_only is True
     assert out.version == "v0.5"
     assert out.pending.approvals >= 0
-    assert len(out.sources) == 6
+    assert len(out.sources) == 7
     assert not hasattr(out, "raw_payload")
 
 
