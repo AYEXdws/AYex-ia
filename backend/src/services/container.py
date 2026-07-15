@@ -112,7 +112,11 @@ def build_services() -> BackendServices:
     decision_engine = DecisionEngine()
     projects = ProjectService(state)
     personal_state = PersonalStateService(state)
-    action_policy = ActionPolicyService(state_store=state, tools=tools)
+    action_policy = ActionPolicyService(
+        state_store=state,
+        tools=tools,
+        execution_enabled=not settings.web_mvp_only,
+    )
     low_risk_actions = LowRiskActionService(
         state_store=state,
         project_root=Path(__file__).resolve().parents[3],

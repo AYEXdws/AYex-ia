@@ -23,7 +23,7 @@ def _services(tmp_path: Path):
     state = SQLiteStateStore(tmp_path / "state.db")
     state.seed_profile({"name": "Ahmet", "assistant_name": "AYEX"})
     projects = ProjectService(state)
-    action_policy = ActionPolicyService(state_store=state, tools=_FakeTools())
+    action_policy = ActionPolicyService(state_store=state, tools=_FakeTools(), execution_enabled=True)
     self_model_service = SelfModelService(
         settings=SimpleNamespace(
             ayex_chat_model="haiku",
@@ -33,7 +33,13 @@ def _services(tmp_path: Path):
         ),
         state_store=state,
     )
-    return SimpleNamespace(state=state, projects=projects, action_policy=action_policy, self_model=self_model_service)
+    return SimpleNamespace(
+        state=state,
+        projects=projects,
+        action_policy=action_policy,
+        self_model=self_model_service,
+        settings=SimpleNamespace(web_mvp_only=False),
+    )
 
 
 def test_project_routes_create_update_and_list(tmp_path):

@@ -101,7 +101,12 @@ class _FakeServices:
     def __init__(self, *, guard_ok: bool = True, duplicate_response=None):
         self.order = []
         self.latest_events_calls = 0
-        self.settings = SimpleNamespace(model_cache_ttl_sec=45, model_context_turns=6, intel_prompt_max_events=6)
+        self.settings = SimpleNamespace(
+            model_cache_ttl_sec=45,
+            model_context_turns=6,
+            intel_prompt_max_events=6,
+            web_mvp_only=False,
+        )
         self.cost_guard = _FakeCostGuard(self, ok=guard_ok)
         self.chat_store = _FakeChatStore(self, duplicate_response=duplicate_response)
         self.model = _FakeModel(self)

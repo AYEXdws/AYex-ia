@@ -5,17 +5,24 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+import backend.src.routes.action as legacy_action_route
 import backend.src.routes.chat as chat_route
 import backend.src.routes.operator_snapshot as snapshot_route
+import backend.src.self_observation.repo_scanner as repo_scanner
+import backend.src.self_observation.service as repo_observation_service
 from backend.src.actions.low_risk import LowRiskActionService
+from backend.src.actions.policy import ActionPolicyService
 from backend.src.memory.sqlite_state import SQLiteStateStore
 from backend.src.middleware.auth_middleware import AuthMiddleware
+from backend.src.routes.action import action as execute_legacy_action
+from backend.src.routes.actions import execute_action as execute_generic_action
+from backend.src.routes.actions import router as generic_actions_router
 from backend.src.routes.low_risk_actions import (
     approve_low_risk_action_proposal,
     create_low_risk_action_proposal,
@@ -25,7 +32,10 @@ from backend.src.routes.low_risk_actions import (
 )
 from backend.src.routes.memory_review import apply_memory_review_item, undo_memory_record
 from backend.src.routes.projects import create_project_state_proposal, get_project_state
+from backend.src.routes.self_observation import router as self_observation_router
 from backend.src.schemas import (
+    ActionExecuteRequest,
+    ActionRequest,
     ChatRequest,
     ChatResponse,
     LowRiskActionApprovalRequest,
@@ -46,6 +56,8 @@ CRITICAL_V1_PATHS = (
     "/projects/project-1/state-proposals",
     "/chat",
     "/chat/stream",
+    "/action",
+    "/actions/execute",
     "/memory/review",
     "/memory/review/review-1/approve",
     "/memory/review/review-1/reject",
@@ -60,6 +72,15 @@ CRITICAL_V1_PATHS = (
     "/self/observations/latest",
     "/self/change-proposals",
 )
+
+DEPRECATED_V1_COMPATIBILITY_OPERATIONS = {
+    "/actions/execute": "post",
+    "/self/improvement-plan": "get",
+    "/self/branch-publication-plan": "get",
+    "/self/reader-agent-v1-plan": "get",
+    "/self/architect-agent-v1-plan": "get",
+    "/self/proposal-only-patch-plan": "get",
+}
 
 
 async def _allow(_request: Request):
@@ -303,6 +324,109 @@ class _MutationTrap:
         return fail
 
 
+class _V1ExecutionTrap:
+    settings = SimpleNamespace(web_mvp_only=True)
+
+    def __getattr__(self, name):
+        pytest.fail(f"v1 compatibility route reached execution service: {name}")
+
+
+class _ToolTrap:
+    def route_and_run(self, **_kwargs):
+        pytest.fail("legacy action unexpectedly reached a tool")
+
+
+def test_v1_compatibility_action_routes_fail_closed_without_payload_echo(monkeypatch):
+    marker = "release-secret-marker"
+    services = _V1ExecutionTrap()
+
+    def forbidden_execution(*_args, **_kwargs):
+        pytest.fail("v1 compatibility action reached a legacy execution path")
+
+    for name in (
+        "create_pending_approval",
+        "execute_patch_apply",
+        "run_bounded_agent_loop",
+        "_record_action_audit",
+    ):
+        monkeypatch.setattr(legacy_action_route, name, forbidden_execution)
+
+    for text in (
+        f"generic action {marker}",
+        f"apply patch patch_123 {marker}",
+        f"restore patch patch_123 {marker}",
+        f"bounded loop update project {marker}",
+    ):
+        response = execute_legacy_action(
+            ActionRequest(text=text, session_id="release-session", approved=True, approval_id="approval-secret"),
+            _route_request("/action"),
+            services=services,
+        )
+        rendered = response.model_dump_json()
+
+        assert response.status == "blocked"
+        assert response.source == "action_policy"
+        assert response.metrics == {"ok": False, "reason": "action_execution_not_available"}
+        assert response.raw == {}
+        assert marker not in rendered
+        assert "approval-secret" not in rendered
+
+    for action_type in ("filesystem.write", "filesystem.read", "web.search", "unknown.execute"):
+        response = execute_generic_action(
+            ActionExecuteRequest(
+                action_type=action_type,
+                target=f"/tmp/{marker}",
+                content=f"private={marker}",
+                approved=True,
+            ),
+            services=services,
+        )
+        rendered = response.model_dump_json()
+
+        assert response.status == "blocked"
+        assert response.reason == "action_execution_not_available"
+        assert response.requires_approval is False
+        assert response.result == {}
+        assert marker not in rendered
+
+
+def test_legacy_policy_rejects_unknown_types_without_search_fallback_or_payload_audit(tmp_path):
+    marker = "release-secret-marker"
+    state = SQLiteStateStore(tmp_path / "state.db")
+    policy = ActionPolicyService(state_store=state, tools=_ToolTrap(), execution_enabled=True)
+
+    response = policy.execute(
+        action_type=f"unknown.{marker}",
+        target=f"https://example.invalid/{marker}",
+        content=marker,
+        approved=True,
+    )
+    audit = state.recent_action_audit(limit=1)[0]
+
+    assert response == {
+        "status": "blocked",
+        "scope": "legacy.action",
+        "reason": "action_type_not_allowed",
+        "requires_approval": False,
+        "result": None,
+    }
+    assert audit["target"] == ""
+    assert audit["action_type"] == "unsupported"
+    assert audit["metadata"] == {"compatibility_route": True}
+    assert marker not in json.dumps(audit, ensure_ascii=False)
+
+
+def test_v1_deprecated_compatibility_paths_remain_in_openapi():
+    app = FastAPI()
+    app.include_router(generic_actions_router)
+    app.include_router(self_observation_router)
+    schema = app.openapi()
+
+    for path, method in DEPRECATED_V1_COMPATIBILITY_OPERATIONS.items():
+        assert path in schema["paths"]
+        assert schema["paths"][path][method]["deprecated"] is True
+
+
 def test_memory_and_action_execution_mutations_require_explicit_confirmation():
     services = SimpleNamespace(state=_MutationTrap(), low_risk_actions=_MutationTrap())
 
@@ -388,6 +512,64 @@ def test_low_risk_action_approval_is_exact_single_use_and_session_bound(tmp_path
         LowRiskActionApprovalRequest()
 
 
+def test_v1_action_lifecycle_accepts_only_document_create(tmp_path):
+    state = SQLiteStateStore(tmp_path / "state.db")
+    service = LowRiskActionService(
+        state_store=state,
+        project_root=tmp_path,
+        approval_path=tmp_path / "runtime" / "action_approvals.jsonl",
+    )
+    services = SimpleNamespace(state=state, low_risk_actions=service)
+    request = _route_request("/actions/proposals", user_id="ahmet")
+
+    for operation in ("filesystem.write", "patch.apply", "patch.restore", "shell.execute"):
+        with pytest.raises(HTTPException) as error:
+            create_low_risk_action_proposal(
+                LowRiskActionProposalRequest(
+                    operation=operation,
+                    title="Rejected capability",
+                    content="This must remain proposal-only and unexecuted.",
+                ),
+                request,
+                services=services,
+            )
+        assert error.value.status_code == 422
+        assert error.value.detail == "action_operation_not_allowed"
+
+    proposal = create_low_risk_action_proposal(
+        LowRiskActionProposalRequest(
+            operation="document.create",
+            title="Release contract",
+            content="The V1 release contract permits this bounded document only.",
+        ),
+        request,
+        services=services,
+    )
+    approval = approve_low_risk_action_proposal(
+        proposal.id,
+        LowRiskActionApprovalRequest(session_id="release-session"),
+        request,
+        services=services,
+    )
+    execution = execute_low_risk_action_proposal(
+        proposal.id,
+        LowRiskActionExecuteRequest(
+            approval_id=approval.approval_id,
+            session_id="release-session",
+            confirm=True,
+        ),
+        request,
+        services=services,
+    )
+
+    assert proposal.operation == "document.create"
+    assert execution.operation == "document.create"
+    assert execution.status == "executed"
+    assert (tmp_path / execution.target).is_file()
+    assert state.counts()["low_risk_action_proposals"] == 1
+    assert state.counts()["low_risk_action_executions"] == 1
+
+
 def _minimal_repo(path):
     source = path / "backend" / "src"
     source.mkdir(parents=True)
@@ -409,3 +591,52 @@ def test_repo_change_proposal_fails_closed_when_observation_is_stale(tmp_path):
     assert error.value.code == "repo_observation_stale"
     assert error.value.status_code == 409
     assert state.counts()["self_change_proposals"] == 0
+
+
+def test_self_observation_persists_metadata_without_repo_or_git_mutation(tmp_path, monkeypatch):
+    project_root = tmp_path / "repo"
+    _minimal_repo(project_root)
+    state = SQLiteStateStore(tmp_path / "runtime" / "state.db")
+    service = RepoObservationService(state_store=state, project_root=project_root)
+    git_commands: list[tuple[str, ...]] = []
+
+    def read_only_git(command, **_kwargs):
+        git_commands.append(tuple(str(part) for part in command))
+        return SimpleNamespace(returncode=1, stdout=b"")
+
+    monkeypatch.setattr(repo_observation_service.subprocess, "run", read_only_git)
+    monkeypatch.setattr(repo_scanner.subprocess, "run", read_only_git)
+    before = {
+        path.relative_to(project_root).as_posix(): path.read_bytes()
+        for path in project_root.rglob("*")
+        if path.is_file()
+    }
+
+    observation = service.observe(created_by="ahmet")
+    proposal = service.propose_change(observation_id=observation["id"], created_by="ahmet")
+    after = {
+        path.relative_to(project_root).as_posix(): path.read_bytes()
+        for path in project_root.rglob("*")
+        if path.is_file()
+    }
+    forbidden_git_operations = {
+        "add",
+        "apply",
+        "checkout",
+        "clean",
+        "commit",
+        "merge",
+        "push",
+        "rebase",
+        "reset",
+        "restore",
+    }
+
+    assert before == after
+    assert proposal["proposal"]["apply_allowed"] is False
+    assert proposal["proposal"]["patch_content_included"] is False
+    assert state.counts()["repo_observation_jobs"] == 1
+    assert state.counts()["self_change_proposals"] == 1
+    assert git_commands
+    assert all(command[0] == "git" for command in git_commands)
+    assert not any(forbidden_git_operations.intersection(command) for command in git_commands)

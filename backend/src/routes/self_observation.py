@@ -88,7 +88,7 @@ def self_system_understanding() -> SelfSystemUnderstandingResponse:
     return SelfSystemUnderstandingResponse(**build_system_understanding(PROJECT_ROOT))
 
 
-@router.get("/self/improvement-plan", response_model=SelfImprovementPlanResponse)
+@router.get("/self/improvement-plan", response_model=SelfImprovementPlanResponse, deprecated=True)
 def self_improvement_plan() -> SelfImprovementPlanResponse:
     return SelfImprovementPlanResponse(**build_improvement_plan(PROJECT_ROOT))
 
@@ -181,22 +181,22 @@ def self_stabilization_check() -> SelfStabilizationCheckResponse:
     return SelfStabilizationCheckResponse(**build_stabilization_check(PROJECT_ROOT))
 
 
-@router.get("/self/branch-publication-plan", response_model=BranchPublicationPlanResponse)
+@router.get("/self/branch-publication-plan", response_model=BranchPublicationPlanResponse, deprecated=True)
 def self_branch_publication_plan() -> BranchPublicationPlanResponse:
     return BranchPublicationPlanResponse(**build_branch_publication_plan(PROJECT_ROOT))
 
 
-@router.get("/self/reader-agent-v1-plan", response_model=ReaderAgentV1PlanResponse)
+@router.get("/self/reader-agent-v1-plan", response_model=ReaderAgentV1PlanResponse, deprecated=True)
 def self_reader_agent_v1_plan() -> ReaderAgentV1PlanResponse:
     return ReaderAgentV1PlanResponse(**build_reader_agent_v1_plan(PROJECT_ROOT))
 
 
-@router.get("/self/architect-agent-v1-plan", response_model=ArchitectAgentV1PlanResponse)
+@router.get("/self/architect-agent-v1-plan", response_model=ArchitectAgentV1PlanResponse, deprecated=True)
 def self_architect_agent_v1_plan() -> ArchitectAgentV1PlanResponse:
     return ArchitectAgentV1PlanResponse(**build_architect_agent_v1_plan(PROJECT_ROOT))
 
 
-@router.get("/self/proposal-only-patch-plan", response_model=ProposalOnlyPatchSystemPlanResponse)
+@router.get("/self/proposal-only-patch-plan", response_model=ProposalOnlyPatchSystemPlanResponse, deprecated=True)
 def self_proposal_only_patch_plan() -> ProposalOnlyPatchSystemPlanResponse:
     return ProposalOnlyPatchSystemPlanResponse(**build_proposal_only_patch_system_plan(PROJECT_ROOT))
 

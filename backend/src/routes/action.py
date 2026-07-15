@@ -51,6 +51,7 @@ PATCH_PROPOSAL_DIR = Path(".ayex/patch_proposals")
 PATCH_APPLY_PROJECT_ROOT = Path(".")
 PATCH_BACKUP_ROOT = Path(".ayex/patch_backups")
 PATCH_APPLY_EVENT_PATH = Path(".ayex/patch_apply_events.jsonl")
+V1_ACTION_EXECUTION_REASON = "action_execution_not_available"
 
 
 def _compact_raw(raw: dict) -> dict:
@@ -101,6 +102,19 @@ def _guard_failure_action_response(*, turn: TurnInput, reason: str, usage: dict 
             reply=reason,
             session_id=turn.session_id,
             metrics={"ok": False, "guard": True, "usage": usage or {}},
+            raw={},
+        )
+    )
+
+
+def _v1_action_execution_blocked(*, turn: TurnInput) -> ActionResponse:
+    return _action_response_from_turn(
+        TurnResult(
+            status="blocked",
+            source="action_policy",
+            reply="Action execution is not available in V1.",
+            session_id=turn.session_id,
+            metrics={"ok": False, "reason": V1_ACTION_EXECUTION_REASON},
             raw={},
         )
     )
@@ -581,6 +595,8 @@ def action(payload: ActionRequest, request: Request, services: BackendServices =
     text = (payload.text or "").strip()
     approved = bool(getattr(payload, "approved", False))
     turn = _turn_input_from_action(payload, request, text)
+    if bool(getattr(getattr(services, "settings", None), "web_mvp_only", False)):
+        return _v1_action_execution_blocked(turn=turn)
     if not text:
         boundary = classify_action_boundary(text=text, approved=approved)
         execution_contract = build_agent_execution_contract(text=text, boundary=boundary, approved=approved)

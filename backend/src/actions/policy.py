@@ -5,6 +5,13 @@ from typing import Any
 
 
 class ActionPolicyService:
+    SUPPORTED_ACTION_TYPES = {
+        "filesystem.read": "filesystem.read",
+        "filesystem.list": "filesystem.list",
+        "filesystem.write": "filesystem.write",
+        "web.fetch": "web.fetch",
+        "web.search": "web.search",
+    }
     DEFAULT_GRANTS = (
         {"scope": "filesystem.read", "level": "direct", "granted": True, "requires_approval": False},
         {"scope": "filesystem.list", "level": "direct", "granted": True, "requires_approval": False},
@@ -13,9 +20,10 @@ class ActionPolicyService:
         {"scope": "web.search", "level": "direct", "granted": True, "requires_approval": False},
     )
 
-    def __init__(self, *, state_store: Any, tools: Any):
+    def __init__(self, *, state_store: Any, tools: Any, execution_enabled: bool = False):
         self.state_store = state_store
         self.tools = tools
+        self.execution_enabled = bool(execution_enabled)
         for row in self.DEFAULT_GRANTS:
             self.state_store.upsert_permission_grant(**row)
 
@@ -48,6 +56,18 @@ class ActionPolicyService:
         approved: bool = False,
     ) -> dict[str, Any]:
         scope = self._scope_for_action(action_type)
+        if scope is None:
+            return self._blocked_execution(
+                action_type=action_type,
+                scope="legacy.action",
+                reason="action_type_not_allowed",
+            )
+        if not self.execution_enabled:
+            return self._blocked_execution(
+                action_type=action_type,
+                scope=scope,
+                reason="action_execution_not_available",
+            )
         decision = self.check(scope, approved=approved)
         if not decision["allowed"]:
             self.state_store.append_action_audit(
@@ -85,16 +105,27 @@ class ActionPolicyService:
             "result": result,
         }
 
-    def _scope_for_action(self, action_type: str) -> str:
-        if action_type == "filesystem.read":
-            return "filesystem.read"
-        if action_type == "filesystem.list":
-            return "filesystem.list"
-        if action_type == "filesystem.write":
-            return "filesystem.write"
-        if action_type == "web.fetch":
-            return "web.fetch"
-        return "web.search"
+    def _scope_for_action(self, action_type: str) -> str | None:
+        return self.SUPPORTED_ACTION_TYPES.get(action_type)
+
+    def _blocked_execution(self, *, action_type: str, scope: str, reason: str) -> dict[str, Any]:
+        audit_action_type = action_type if action_type in self.SUPPORTED_ACTION_TYPES else "unsupported"
+        self.state_store.append_action_audit(
+            action_type=audit_action_type,
+            target="",
+            scope=scope,
+            status="blocked",
+            approval_state="denied",
+            summary=reason,
+            metadata={"compatibility_route": True},
+        )
+        return {
+            "status": "blocked",
+            "scope": scope,
+            "reason": reason,
+            "requires_approval": False,
+            "result": None,
+        }
 
     def _perform(self, *, action_type: str, target: str, content: str) -> dict[str, Any]:
         try:
@@ -114,7 +145,9 @@ class ActionPolicyService:
             if action_type == "web.fetch":
                 tool_result = self.tools.route_and_run(intent="url_read", text=target)
                 return {"ok": bool(tool_result.has_data), "summary": tool_result.evidence_text()[:240] or "Web icerigi alindi.", "data": {"evidence": tool_result.evidence_text()}}
-            tool_result = self.tools.route_and_run(intent="search", text=target or content)
-            return {"ok": bool(tool_result.has_data), "summary": tool_result.evidence_text()[:240] or "Arama tamamlandi.", "data": {"evidence": tool_result.evidence_text()}}
+            if action_type == "web.search":
+                tool_result = self.tools.route_and_run(intent="search", text=target or content)
+                return {"ok": bool(tool_result.has_data), "summary": tool_result.evidence_text()[:240] or "Arama tamamlandi.", "data": {"evidence": tool_result.evidence_text()}}
+            return {"ok": False, "summary": "action_type_not_allowed", "data": {}}
         except Exception as exc:
             return {"ok": False, "summary": str(exc), "data": {}}

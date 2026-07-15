@@ -20,11 +20,19 @@ def list_permission_grants(services: BackendServices = Depends(get_services)) ->
     return PermissionGrantListResponse(grants=[PermissionGrantResponse(**row) for row in rows])
 
 
-@router.post("/actions/execute", response_model=ActionExecuteResponse)
+@router.post("/actions/execute", response_model=ActionExecuteResponse, deprecated=True)
 def execute_action(
     payload: ActionExecuteRequest,
     services: BackendServices = Depends(get_services),
 ) -> ActionExecuteResponse:
+    if bool(getattr(getattr(services, "settings", None), "web_mvp_only", False)):
+        return ActionExecuteResponse(
+            status="blocked",
+            scope="legacy.action",
+            reason="action_execution_not_available",
+            requires_approval=False,
+            result={},
+        )
     row = services.action_policy.execute(
         action_type=payload.action_type,
         target=payload.target,
