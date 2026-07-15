@@ -501,6 +501,8 @@ def _run_chat_model_execution(
                         used_model_for_reply,
                     )
                 break
+            if attempt_streamed:
+                raise ProviderStreamInterrupted("provider stream completed without a valid reply")
             reply = ""
             logger.warning(
                 "CHAT_MODEL_FAILOVER_NEXT attempt=%d model=%s ok=%s text_len=%d",

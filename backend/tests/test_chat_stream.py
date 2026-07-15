@@ -205,6 +205,48 @@ def test_missing_native_provider_uses_buffered_fallback_without_first_token():
     assert timings.snapshot()["first_token_ms"] is None
 
 
+def test_invalid_completed_stream_never_falls_through_to_a_second_provider():
+    buffered_calls = []
+
+    def stream_action(*args, **kwargs):
+        _ = (args, kwargs)
+        yield "partial"
+        return ModelResult(ok=False, text="partial", raw={}, used_model="first-provider")
+
+    model = SimpleNamespace(
+        stream_action=stream_action,
+        run_action=lambda *args, **kwargs: buffered_calls.append((args, kwargs)),
+    )
+    services = SimpleNamespace(model=model, settings=SimpleNamespace(ayex_reasoning_model=""))
+    selection = ModelSelection(
+        model="first-provider",
+        provider="openai",
+        reason="test",
+        route="chat",
+        fallback_chain=("first-provider", "second-provider"),
+    )
+    deltas = []
+
+    with pytest.raises(ProviderStreamInterrupted):
+        chat_route._run_chat_model_execution(
+            services=services,
+            text="stream",
+            workspace=None,
+            explicit_model="",
+            history=[],
+            model_selection=selection,
+            model_input="stream",
+            combined_profile_context="",
+            combined_memory_context="",
+            response_style="normal",
+            stream_callback=deltas.append,
+            timings=chat_route.ChatTurnTimings(),
+        )
+
+    assert deltas == ["partial"]
+    assert buffered_calls == []
+
+
 def test_chat_stream_heartbeat_preserves_event_order(monkeypatch):
     async def slow_chat(payload, request, services):
         _ = (payload, request, services)
