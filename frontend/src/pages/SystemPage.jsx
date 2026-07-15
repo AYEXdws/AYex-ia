@@ -17,6 +17,7 @@ import WorkspaceSidebar, {
   WORKSPACE_VIEWS,
 } from '../components/WorkspaceSidebar';
 import { createApiClient } from '../lib/apiClient';
+import { clearOperatorFocus, pinOperatorFocus } from '../lib/operatorFocus';
 import { createOperatorSnapshotViewModel } from '../lib/operatorSnapshot';
 import { normalizeProjectState } from '../lib/projectState';
 
@@ -106,6 +107,27 @@ export default function SystemPage() {
     }),
     [token]
   );
+
+  const acceptCanonicalSnapshot = useCallback((snapshot) => {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+    systemSnapshotRef.current = snapshot;
+    setSystemSnapshot(snapshot);
+    setCriticalResources((current) => ({ ...current, snapshot: 'ready' }));
+    setSurfaceState((current) => ({ ...current, truthSource: 'snapshot' }));
+    return true;
+  }, []);
+
+  const handlePinDailyFocus = useCallback(async (draft) => {
+    const snapshot = await pinOperatorFocus(api, draft);
+    if (!acceptCanonicalSnapshot(snapshot)) throw new Error('canonical focus snapshot unavailable');
+    return snapshot;
+  }, [acceptCanonicalSnapshot, api]);
+
+  const handleClearDailyFocus = useCallback(async () => {
+    const snapshot = await clearOperatorFocus(api);
+    if (!acceptCanonicalSnapshot(snapshot)) throw new Error('canonical focus snapshot unavailable');
+    return snapshot;
+  }, [acceptCanonicalSnapshot, api]);
 
   async function login(event) {
     event.preventDefault();
@@ -624,6 +646,8 @@ export default function SystemPage() {
               snapshotState={criticalResources.snapshot}
               partial={surfaceState.partial}
               onNavigate={setActiveView}
+              onPinFocus={handlePinDailyFocus}
+              onClearFocus={handleClearDailyFocus}
             />
             <ChatPanel
               api={api}

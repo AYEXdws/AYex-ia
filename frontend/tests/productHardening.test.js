@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildDailyOperatorModel } from '../src/lib/operatorSnapshot.js';
 
 const dailySource = readFileSync(
   new URL('../src/components/DailyCommandStrip.jsx', import.meta.url),
@@ -39,30 +40,61 @@ const appSource = readFileSync(
   'utf8'
 );
 
-const helperStart = dailySource.indexOf('export function buildDailySignals');
-assert.notEqual(helperStart, -1, 'Daily signal contract must remain exportable');
-const helperSource = dailySource
-  .slice(helperStart)
-  .replace(/^export /gm, '');
-const loadHelpers = new Function(`
-  ${helperSource}
-  return { buildDailySignals };
-`);
-const { buildDailySignals } = loadHelpers();
+const buildDailySignals = (input) => buildDailyOperatorModel(input).signals;
 
-test('daily signal contract remains bounded and routes pending work safely', () => {
+test('daily signal contract stays focused on personal work and routes it to Plan', () => {
   const signals = buildDailySignals({
     snapshot: {
-      focus: { today_focus: 'AYEX-IA', top_risk: 'repo hygiene', next_step: 'Project state güncelle' },
-      pending: { memory: 2, approvals: 1, patch_proposals: 0, low_risk_action_proposals: 3 },
+      focus: {
+        today_focus: 'AYEX-IA',
+        why_it_matters: 'Bugünün kişisel önceliği',
+        top_risk: 'repo hygiene',
+        personal_next_step: 'Plan görevini tamamla',
+      },
+      pending: {
+        due_tasks: 2,
+        due_routines: 1,
+        personal_proposals: 3,
+        memory: 2,
+        approvals: 1,
+        patch_proposals: 0,
+        low_risk_action_proposals: 3,
+      },
     },
   });
 
-  assert.equal(signals.length, 4);
-  assert.equal(signals[1].value, 'repo düzeni');
-  assert.equal(signals[2].view, 'projects');
-  assert.equal(signals[3].view, 'actions');
-  assert.equal(signals[3].value, '2 hafıza, 1 onay, 0 yama, 3 aksiyon teklifi');
+  assert.equal(signals.length, 5);
+  assert.deepEqual(signals.map((signal) => signal.label), [
+    'Bugünkü odak',
+    'Neden önemli',
+    'En büyük risk',
+    'Bekleyen kişisel işler',
+    'Tek sonraki hamle',
+  ]);
+  assert.equal(signals[2].value, 'repo düzeni');
+  assert.equal(signals[3].view, 'plan');
+  assert.equal(signals[3].value, '2 görev, 1 rutin, 3 teklif');
+  assert.equal(signals[4].view, 'plan');
+});
+
+test('canonical pinned snapshot focus wins over every compatibility source', () => {
+  const daily = buildDailyOperatorModel({
+    snapshot: {
+      focus: {
+        source: 'user_pinned',
+        today_focus: 'Kullanıcının sabitlediği odak',
+        why_it_matters: 'Bugün bunu özellikle seçti.',
+      },
+      pending: { due_tasks: 0, due_routines: 0, personal_proposals: 0 },
+    },
+    operatorToday: { focus_items: ['Eski operatorToday odağı'] },
+    insight: { primary_focus: 'Eski insight odağı' },
+    activeProject: { current_focus: 'Eski proje odağı' },
+  });
+
+  assert.equal(daily.pinned, true);
+  assert.equal(daily.signals[0].value, 'Kullanıcının sabitlediği odak');
+  assert.equal(daily.signals[1].value, 'Bugün bunu özellikle seçti.');
 });
 
 test('daily signals keep internal phase language out of the product surface', () => {
@@ -70,30 +102,31 @@ test('daily signals keep internal phase language out of the product surface', ()
     snapshot: {
       focus: {
         today_focus: 'Memory Relevance v0.2 live verification, ranking/filtering sanitizer validation',
+        why_it_matters: 'Doğrulama gerekli',
         next_step: 'document Memory Relevance v0.2 checkpoint',
       },
     },
   });
 
   assert.equal(signals[0].value, 'Hafıza Uygunluğu v0.2 canlı doğrulama, sıralama ve filtre temizliği doğrulama');
-  assert.equal(signals[2].value, 'belgele Hafıza Uygunluğu v0.2 kontrol noktası');
+  assert.equal(signals[4].value, 'belgele Hafıza Uygunluğu v0.2 kontrol noktası');
 });
 
 test('daily signals distinguish unavailable truth from a verified zero state', () => {
   const signals = buildDailySignals({ snapshot: null, snapshotState: 'error' });
 
   assert.equal(signals[0].value, 'Bugünkü odak bilinmiyor.');
-  assert.equal(signals[1].value, 'Risk durumu bilinmiyor.');
-  assert.equal(signals[2].value, 'Sıradaki hamle bilinmiyor.');
-  assert.equal(signals[3].value, 'Bekleyen karar sayısı bilinmiyor.');
+  assert.equal(signals[1].value, 'Neden önemli olduğu bilinmiyor.');
+  assert.equal(signals[2].value, 'Risk durumu bilinmiyor.');
+  assert.equal(signals[3].value, 'Bekleyen kişisel iş sayısı bilinmiyor.');
+  assert.equal(signals[4].value, 'Sıradaki hamle bilinmiyor.');
 });
 
 test('daily signals do not present degraded zero counts as verified truth', () => {
   const zeroPending = {
-    memory: 0,
-    approvals: 0,
-    patch_proposals: 0,
-    low_risk_action_proposals: 0,
+    due_tasks: 0,
+    due_routines: 0,
+    personal_proposals: 0,
   };
   const snapshots = [
     { ok: false, pending: zeroPending, freshness: { degraded_sources: [] } },
@@ -102,9 +135,9 @@ test('daily signals do not present degraded zero counts as verified truth', () =
 
   for (const snapshot of snapshots) {
     const pendingSignal = buildDailySignals({ snapshot, snapshotState: 'ready' })[3];
-    assert.equal(pendingSignal.value, 'Bekleyen karar sayısı bilinmiyor.');
+    assert.equal(pendingSignal.value, 'Bekleyen kişisel iş sayısı bilinmiyor.');
     assert.equal(pendingSignal.tone, 'unknown');
-    assert.doesNotMatch(pendingSignal.value, /bekleyen kritik karar yok/i);
+    assert.doesNotMatch(pendingSignal.value, /bekleyen kişisel iş yok/i);
   }
 });
 
@@ -113,18 +146,46 @@ test('daily signals retain a verified zero state for a healthy snapshot', () => 
     snapshot: {
       ok: true,
       pending: {
-        memory: 0,
-        approvals: 0,
-        patch_proposals: 0,
-        low_risk_action_proposals: 0,
+        due_tasks: 0,
+        due_routines: 0,
+        personal_proposals: 0,
       },
       freshness: { degraded_sources: [] },
     },
     snapshotState: 'ready',
   })[3];
 
-  assert.equal(pendingSignal.value, 'Bekleyen kritik karar yok.');
+  assert.equal(pendingSignal.value, 'Bekleyen kişisel iş yok.');
   assert.equal(pendingSignal.tone, '');
+});
+
+test('daily component keeps focus commands explicit and technical counters out', () => {
+  assert.match(dailySource, /onSubmit=\{submitFocus\}/);
+  assert.match(dailySource, /window\.confirm/);
+  assert.match(dailySource, /maxLength=\{OPERATOR_FOCUS_LIMITS\.focus\}/);
+  assert.match(dailySource, /maxLength=\{OPERATOR_FOCUS_LIMITS\.whyItMatters\}/);
+  assert.match(dailySource, /onPinFocus/);
+  assert.match(dailySource, /onClearFocus/);
+  assert.doesNotMatch(dailySource, /onBlur=.*(?:Pin|Focus)|useEffect\([^)]*(?:Pin|Focus)/s);
+  assert.doesNotMatch(dailySource, /changed_entries|repo\.branch|status\.model|latency|Git çalışma dalı/);
+});
+
+test('focus handlers preserve the current snapshot until canonical reload resolves', () => {
+  const pinHandler = systemPageSource.slice(
+    systemPageSource.indexOf('const handlePinDailyFocus'),
+    systemPageSource.indexOf('const handleClearDailyFocus')
+  );
+  const clearHandler = systemPageSource.slice(
+    systemPageSource.indexOf('const handleClearDailyFocus'),
+    systemPageSource.indexOf('async function login')
+  );
+
+  for (const handler of [pinHandler, clearHandler]) {
+    const requestIndex = handler.indexOf('await ');
+    const acceptIndex = handler.indexOf('acceptCanonicalSnapshot');
+    assert.ok(requestIndex >= 0 && acceptIndex > requestIndex);
+    assert.doesNotMatch(handler.slice(0, requestIndex), /setSystemSnapshot|systemSnapshotRef\.current/);
+  }
 });
 
 test('non-home workspaces are lazy loaded behind suspense fallbacks', () => {

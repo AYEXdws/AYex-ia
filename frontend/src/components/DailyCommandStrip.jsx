@@ -1,4 +1,19 @@
-import { AlertTriangle, ArrowRight, Clock3, Target } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Clock3,
+  Lightbulb,
+  ListTodo,
+  Pencil,
+  Pin,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { OPERATOR_FOCUS_LIMITS, operatorFocusErrorMessage } from '../lib/operatorFocus';
+import { buildDailyOperatorModel } from '../lib/operatorSnapshot';
 
 export default function DailyCommandStrip({
   snapshot,
@@ -8,8 +23,10 @@ export default function DailyCommandStrip({
   snapshotState,
   partial,
   onNavigate,
+  onPinFocus,
+  onClearFocus,
 }) {
-  const signals = buildDailySignals({
+  const daily = buildDailyOperatorModel({
     snapshot,
     insight,
     operatorToday,
@@ -17,18 +34,168 @@ export default function DailyCommandStrip({
     snapshotState,
   });
   const notice = dailyStateNotice(snapshotState, partial || hasDegradedSnapshotTruth(snapshot));
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [draft, setDraft] = useState(emptyFocusDraft);
+  const [keepPersonalLink, setKeepPersonalLink] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
+  const [commandNotice, setCommandNotice] = useState('');
+  const [commandError, setCommandError] = useState('');
+  const controlsReady = snapshotState === 'ready' && Boolean(snapshot);
   const icons = {
     focus: Target,
+    why: Lightbulb,
     risk: AlertTriangle,
+    pending: ListTodo,
     next: ArrowRight,
-    pending: Clock3,
   };
+
+  function openEditor() {
+    if (!controlsReady || busyAction) return;
+    const nextDraft = focusDraftFromSnapshot(snapshot);
+    setDraft(nextDraft);
+    setKeepPersonalLink(Boolean(nextDraft.personalItemId && nextDraft.personalItemType));
+    setCommandNotice('');
+    setCommandError('');
+    setEditorOpen(true);
+  }
+
+  function closeEditor() {
+    if (busyAction) return;
+    setEditorOpen(false);
+    setCommandError('');
+  }
+
+  async function submitFocus(event) {
+    event.preventDefault();
+    if (!onPinFocus || busyAction) return;
+    setBusyAction('pin');
+    setCommandNotice('');
+    setCommandError('');
+    try {
+      await onPinFocus({
+        ...draft,
+        personalItemId: keepPersonalLink ? draft.personalItemId : '',
+        personalItemType: keepPersonalLink ? draft.personalItemType : '',
+      });
+      setEditorOpen(false);
+      setCommandNotice('Sabit odak güncel günlük özetle doğrulandı.');
+    } catch (error) {
+      setCommandError(operatorFocusErrorMessage(error, 'pin'));
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function clearFocus() {
+    if (!onClearFocus || busyAction || !daily.pinned) return;
+    const confirmed = window.confirm(
+      'Bugün için sabitlediğin odağı kaldırmak istediğine emin misin? Güncel önerilen odak yeniden gösterilecek.'
+    );
+    if (!confirmed) return;
+    setBusyAction('clear');
+    setCommandNotice('');
+    setCommandError('');
+    try {
+      await onClearFocus();
+      setEditorOpen(false);
+      setCommandNotice('Sabit odak kaldırıldı ve güncel öneri doğrulandı.');
+    } catch (error) {
+      setCommandError(operatorFocusErrorMessage(error, 'clear'));
+    } finally {
+      setBusyAction('');
+    }
+  }
 
   return (
     <section className="daily-command-area" aria-label="Günlük operatör özeti">
       {notice ? <div className="command-state-notice" role="status">{notice}</div> : null}
+
+      <div className="daily-focus-controls">
+        <span className={daily.pinned ? 'is-pinned' : ''}>
+          <Pin size={14} strokeWidth={1.9} aria-hidden="true" />
+          {daily.pinned ? 'Kullanıcı odağı sabit' : 'Önerilen odak'}
+        </span>
+        <div>
+          <button
+            type="button"
+            className="focus-command-button"
+            onClick={openEditor}
+            disabled={!controlsReady || Boolean(busyAction)}
+            title={controlsReady ? (daily.pinned ? 'Sabit odağı değiştir' : 'Bugünkü odağı sabitle') : 'Günlük özet bekleniyor'}
+          >
+            {daily.pinned ? <Pencil size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+            <span>{daily.pinned ? 'Değiştir' : 'Sabitle'}</span>
+          </button>
+          {daily.pinned ? (
+            <button
+              type="button"
+              className="focus-command-button is-clear"
+              onClick={clearFocus}
+              disabled={Boolean(busyAction)}
+              title="Sabit odağı kaldır"
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              <span>{busyAction === 'clear' ? 'Kaldırılıyor' : 'Kaldır'}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {editorOpen ? (
+        <form className="daily-focus-editor" onSubmit={submitFocus}>
+          <div className="daily-focus-editor-heading">
+            <strong>{daily.pinned ? 'Sabit odağı değiştir' : 'Bugünkü odağı sabitle'}</strong>
+            <button type="button" onClick={closeEditor} disabled={Boolean(busyAction)} title="Editörü kapat" aria-label="Editörü kapat">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="daily-focus-fields">
+            <label>
+              <span>Bugünkü odak</span>
+              <input
+                value={draft.focus}
+                maxLength={OPERATOR_FOCUS_LIMITS.focus}
+                onChange={(event) => setDraft((current) => ({ ...current, focus: event.target.value }))}
+                required
+              />
+              <small>{draft.focus.length}/{OPERATOR_FOCUS_LIMITS.focus}</small>
+            </label>
+            <label>
+              <span>Neden önemli</span>
+              <textarea
+                value={draft.whyItMatters}
+                maxLength={OPERATOR_FOCUS_LIMITS.whyItMatters}
+                rows={2}
+                onChange={(event) => setDraft((current) => ({ ...current, whyItMatters: event.target.value }))}
+                required
+              />
+              <small>{draft.whyItMatters.length}/{OPERATOR_FOCUS_LIMITS.whyItMatters}</small>
+            </label>
+          </div>
+          <div className="daily-focus-editor-footer">
+            {draft.personalItemId && draft.personalItemType ? (
+              <label className="focus-link-toggle">
+                <input
+                  type="checkbox"
+                  checked={keepPersonalLink}
+                  onChange={(event) => setKeepPersonalLink(event.target.checked)}
+                />
+                <span>Plan kaydı bağlantısını koru</span>
+              </label>
+            ) : <span />}
+            <button type="submit" className="focus-save-button" disabled={Boolean(busyAction)}>
+              <Check size={15} aria-hidden="true" />
+              <span>{busyAction === 'pin' ? 'Doğrulanıyor' : daily.pinned ? 'Odağı değiştir' : 'Odağı sabitle'}</span>
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {commandNotice ? <div className="focus-command-feedback" role="status">{commandNotice}</div> : null}
+      {commandError ? <div className="focus-command-feedback is-error" role="alert">{commandError}</div> : null}
+
       <div className="command-strip">
-        {signals.map(({ id, label, value, tone, view }) => {
+        {daily.signals.map(({ id, label, value, tone, view }) => {
           const Icon = icons[id];
           return (
             <button
@@ -48,78 +215,47 @@ export default function DailyCommandStrip({
           );
         })}
       </div>
+
+      {daily.secondaryPending.length ? (
+        <div className="secondary-pending-links" aria-label="Diğer bekleyen işler">
+          <Clock3 size={13} aria-hidden="true" />
+          <span>Diğer bekleyenler</span>
+          {daily.secondaryPending.map((item) => (
+            <button key={item.id} type="button" onClick={() => onNavigate?.(item.view)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
 
-export function buildDailySignals({ snapshot, insight, operatorToday, activeProject, snapshotState }) {
-  const sourceState = snapshotState || (snapshot ? 'ready' : 'idle');
-  const sourceLoading = sourceState === 'idle' || sourceState === 'loading';
-  const sourceUnavailable = !snapshot && sourceState !== 'ready';
-  const focus = firstText(operatorToday?.focus_items)
-    || snapshot?.focus?.today_focus
-    || insight?.primary_focus
-    || activeProject?.current_focus
-    || activeProject?.name
-    || (sourceLoading ? 'Bugünkü odak yükleniyor.' : sourceUnavailable
-      ? 'Bugünkü odak bilinmiyor.'
-      : 'Bugünkü odak henüz belirlenmedi.');
-  const risk = snapshot?.focus?.top_risk
-    || insight?.top_risk
-    || firstText(operatorToday?.blockers)
-    || (sourceLoading ? 'Risk durumu yükleniyor.' : sourceUnavailable
-      ? 'Risk durumu bilinmiyor.'
-      : 'Kritik risk bildirilmedi.');
-  const next = snapshot?.focus?.next_step
-    || insight?.next_best_step
-    || firstText(operatorToday?.recommended_sequence)
-    || firstText(activeProject?.next_actions)
-    || (sourceLoading ? 'Sıradaki hamle yükleniyor.' : sourceUnavailable
-      ? 'Sıradaki hamle bilinmiyor.'
-      : 'Sıradaki hamle henüz belirlenmedi.');
-  const pending = snapshot?.pending;
-  const pendingAvailable = hasPendingCounts(pending);
-  const memory = pendingAvailable ? numberValue(pending.memory) : 0;
-  const approvals = pendingAvailable ? numberValue(pending.approvals) : 0;
-  const patches = pendingAvailable ? numberValue(pending.patch_proposals) : 0;
-  const lowRiskActions = pendingAvailable ? numberValue(pending.low_risk_action_proposals) : 0;
-  const pendingCount = memory + approvals + patches + lowRiskActions;
-  const pendingVerified = pendingAvailable
-    && (!hasDegradedSnapshotTruth(snapshot) || pendingCount > 0);
-  const pendingView = approvals || patches || lowRiskActions ? 'actions' : memory ? 'memory' : 'system';
+export function buildDailySignals(input) {
+  return buildDailyOperatorModel(input).signals;
+}
 
-  return [
-    {
-      id: 'focus',
-      label: 'Bugünkü odak',
-      value: cleanOperatorText(focus),
-      view: inferWorkspaceView(focus, 'projects'),
-    },
-    {
-      id: 'risk',
-      label: 'En büyük risk',
-      value: cleanOperatorText(risk),
-      tone: 'risk',
-      view: inferWorkspaceView(risk, 'system'),
-    },
-    {
-      id: 'next',
-      label: 'Tek sonraki hamle',
-      value: cleanOperatorText(next),
-      view: inferWorkspaceView(next, 'projects'),
-    },
-    {
-      id: 'pending',
-      label: 'Bekleyen karar',
-      value: !pendingVerified
-        ? sourceLoading ? 'Bekleyen kararlar yükleniyor.' : 'Bekleyen karar sayısı bilinmiyor.'
-        : pendingCount
-        ? `${memory} hafıza, ${approvals} onay, ${patches} yama, ${lowRiskActions} aksiyon teklifi`
-        : 'Bekleyen kritik karar yok.',
-      tone: pendingVerified ? '' : 'unknown',
-      view: pendingView,
-    },
-  ];
+function emptyFocusDraft() {
+  return {
+    focus: '',
+    whyItMatters: '',
+    personalItemId: '',
+    personalItemType: '',
+  };
+}
+
+function focusDraftFromSnapshot(snapshot) {
+  const focus = snapshot?.focus || {};
+  const personalItemType = ['goal', 'task', 'routine'].includes(focus.personal_item_type)
+    ? focus.personal_item_type
+    : '';
+  const personalItemId = personalItemType ? String(focus.personal_item_id || '').trim() : '';
+  return {
+    focus: String(focus.today_focus || '').trim(),
+    whyItMatters: String(focus.why_it_matters || '').trim(),
+    personalItemId,
+    personalItemType: personalItemId ? personalItemType : '',
+  };
 }
 
 function hasDegradedSnapshotTruth(snapshot) {
@@ -137,51 +273,4 @@ function dailyStateNotice(snapshotState, partial) {
     return 'Günlük özet kısmi; doğrulanamayan alanlar bilinmiyor olarak gösteriliyor.';
   }
   return '';
-}
-
-function firstText(value) {
-  return Array.isArray(value) && value.length ? String(value[0] || '').trim() : '';
-}
-
-function numberValue(value) {
-  const number = Number(value ?? 0);
-  return Number.isFinite(number) ? number : 0;
-}
-
-function hasPendingCounts(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return ['memory', 'approvals', 'patch_proposals', 'low_risk_action_proposals'].every((key) => {
-    if (!Object.prototype.hasOwnProperty.call(value, key)) return false;
-    return Number.isFinite(Number(value[key]));
-  });
-}
-
-function inferWorkspaceView(value, fallback) {
-  const text = String(value || '').toLocaleLowerCase('tr-TR');
-  if (/aksiyon|action|patch|onay|approval|proposal/.test(text)) return 'actions';
-  if (/hafıza|memory/.test(text)) return 'memory';
-  if (/repo|worktree|commit|sistem|system|git|dal\b/.test(text)) return 'system';
-  if (/proje|project|faz|odak/.test(text)) return 'projects';
-  return fallback;
-}
-
-function cleanOperatorText(value) {
-  return String(value || '')
-    .replace(/^document\b/gi, 'belgele')
-    .replace(/Memory Relevance/gi, 'Hafıza Uygunluğu')
-    .replace(/live verification/gi, 'canlı doğrulama')
-    .replace(/\bvalidation\b/gi, 'doğrulama')
-    .replace(/\bcheckpoint\b/gi, 'kontrol noktası')
-    .replace(/ranking\/filtering sanitizer/gi, 'sıralama ve filtre temizliği')
-    .replace(/project-state freshness/gi, 'proje zemini güncelliği')
-    .replace(/Action Review/gi, 'Aksiyon incelemesi')
-    .replace(/repo hygiene/gi, 'repo düzeni')
-    .replace(/Memory review/gi, 'Hafıza incelemesi')
-    .replace(/Action safety/gi, 'Aksiyon güvenliği')
-    .replace(/project state/gi, 'proje zemini')
-    .replace(/patch proposals?/gi, 'yama teklifleri')
-    .replace(/memory candidates?/gi, 'hafıza adayları')
-    .replace(/read-only/gi, 'salt okunur')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
 }
