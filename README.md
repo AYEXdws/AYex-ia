@@ -115,11 +115,11 @@ Gerçek repo `.env*` ve `.ayex` okumalarını, provider network erişimini ve ru
 
 Script compile, backend testleri, frontend testleri, production build ve scoped `git diff --check` çalıştırır. Model çağrısı, stage, commit veya push yapmaz. Browser ve owner acceptance bu scriptin dışındadır.
 
-2026-07-15 son kapı `955` backend ve `96` frontend testiyle geçti. Production bundle bölündü; ana frontend chunk `115.31 kB` seviyesine indi ve Vite chunk uyarısı kalktı. İzole geçici runtime üzerinde desktop/mobile temel smoke'a ek olarak gerçek OpenAI streaming, kısa başarılı yanıt, reload sonrası tekil session history ve boş runtime action sayaçları doğrulandı. Provider cevabı yaklaşık `2.5 s` içinde tamamlandı; tarayıcı konsolunda hata görülmedi. Gerçek `.ayex` ve kullanıcı verisi bu doğrulamaya dahil edilmedi.
+2026-07-15 son kapı `955` backend ve `96` frontend testiyle geçti. Production bundle bölündü; ana frontend chunk `115.31 kB` seviyesine indi ve Vite chunk uyarısı kalktı. İzole geçici runtime üzerinde desktop/mobile temel smoke'a ek olarak gerçek OpenAI streaming, kısa başarılı yanıt, reload sonrası tekil session history, native stream cancel/retry ve boş runtime action sayaçları doğrulandı. Kısa provider cevabı yaklaşık `2.5 s` içinde tamamlandı; tarayıcı konsolunda hata görülmedi. Gerçek `.ayex` ve kullanıcı verisi bu doğrulamaya dahil edilmedi.
 
 ## Açık Kararlar
 
-1. Gerçek provider streaming ve izole canonical session restore geçti; provider cancel/retry ile gerçek kullanıcı verisine bağlı restore için kalan owner acceptance tamamlanmalı.
+1. Gerçek provider streaming, cancel/retry ve izole canonical session restore geçti; gerçek kullanıcı verisine bağlı restore için kalan owner acceptance tamamlanmalı.
 2. Gerçek session ve memory verisi için yalnız dry-run envanterinin çalıştırılıp çalıştırılmayacağı owner tarafından kararlaştırılmalı.
 3. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
 4. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
