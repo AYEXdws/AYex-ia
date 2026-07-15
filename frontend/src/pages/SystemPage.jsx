@@ -594,38 +594,41 @@ export default function SystemPage() {
         </header>
 
         <div className="stage-content">
+          <div
+            className="home-workspace"
+            style={activeView === 'home' ? undefined : { display: 'none' }}
+            aria-hidden={activeView !== 'home'}
+          >
+            <DailyCommandStrip
+              snapshot={systemSnapshot}
+              insight={effectiveInsightOverview}
+              operatorToday={effectiveOperatorToday}
+              activeProject={canonicalActiveProject}
+              snapshotState={criticalResources.snapshot}
+              partial={surfaceState.partial}
+              onNavigate={setActiveView}
+            />
+            <ChatPanel
+              api={api}
+              selectedSessionId={selectedSessionId}
+              activeProjectId={canonicalActiveProjectId}
+              activeProjectName={canonicalActiveProject?.name || ''}
+              serviceReady={status.ready}
+              onSessionChange={setSelectedSessionId}
+              onStatus={setStatus}
+              onRefreshSurface={refreshSessionList}
+            />
+          </div>
           <AnimatePresence mode="wait">
-            <motion.div
-              key={activeView}
-              className="view-motion"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18 }}
-            >
-              {activeView === 'home' ? (
-                <div className="home-workspace">
-                  <DailyCommandStrip
-                    snapshot={systemSnapshot}
-                    insight={effectiveInsightOverview}
-                    operatorToday={effectiveOperatorToday}
-                    activeProject={canonicalActiveProject}
-                    snapshotState={criticalResources.snapshot}
-                    partial={surfaceState.partial}
-                    onNavigate={setActiveView}
-                  />
-                  <ChatPanel
-                    api={api}
-                    selectedSessionId={selectedSessionId}
-                    activeProjectId={canonicalActiveProjectId}
-                    activeProjectName={canonicalActiveProject?.name || ''}
-                    serviceReady={status.ready}
-                    onSessionChange={setSelectedSessionId}
-                    onStatus={setStatus}
-                    onRefreshSurface={refreshSessionList}
-                  />
-                </div>
-              ) : null}
+            {activeView !== 'home' ? (
+              <motion.div
+                key={activeView}
+                className="view-motion"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18 }}
+              >
               {activeView === 'projects' ? (
                 criticalResources.projects === 'loading' || criticalResources.projects === 'idle' ? (
                   <WorkspaceLoading label="Projeler hazırlanıyor" />
@@ -686,7 +689,8 @@ export default function SystemPage() {
                 />
                 </Suspense>
               ) : null}
-            </motion.div>
+              </motion.div>
+            ) : null}
           </AnimatePresence>
         </div>
       </section>

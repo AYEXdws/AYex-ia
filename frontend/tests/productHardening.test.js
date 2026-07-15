@@ -152,6 +152,44 @@ test('historical assistant answers are separated from current truth without repe
   assert.doesNotMatch(messageBubbleSource, /Geçmiş yanıt/);
 });
 
+test('chat stays mounted while workspace views change', () => {
+  const chatIndex = systemPageSource.indexOf('<ChatPanel');
+  const keyedViewIndex = systemPageSource.indexOf('key={activeView}');
+
+  assert.notEqual(chatIndex, -1);
+  assert.notEqual(keyedViewIndex, -1);
+  assert.ok(chatIndex < keyedViewIndex);
+  assert.match(systemPageSource, /style=\{activeView === 'home' \? undefined : \{ display: 'none' \}\}/);
+  assert.equal((systemPageSource.match(/<ChatPanel/g) || []).length, 1);
+});
+
+test('chat history failure offers retry and new-conversation recovery', () => {
+  assert.match(chatPanelSource, /data\?\.session === null/);
+  assert.match(chatPanelSource, /setSessionLoadAttempt\(\(current\) => current \+ 1\)/);
+  assert.match(chatPanelSource, /onClick=\{retrySessionLoad\}/);
+  assert.match(chatPanelSource, /onClick=\{startNewConversation\}/);
+  assert.match(chatPanelSource, />\s*Yeni konuşma\s*</);
+});
+
+test('chat drafts stay scoped and uncertain retries preserve logical send identity', () => {
+  assert.match(chatPanelSource, /draftKeyForSession\(selectedSessionId\)/);
+  assert.match(chatPanelSource, /return value \? `session:\$\{value\}` : 'session:new'/);
+  assert.match(chatPanelSource, /const idempotencyKey = retryKey \|\| createChatIdempotencyKey\(\)/);
+  assert.match(chatPanelSource, /idempotencyKey: stoppedByUser \? '' : idempotencyKey/);
+  assert.match(chatPanelSource, /idempotencyKey: retryRequest\.idempotencyKey/);
+});
+
+test('chat telemetry does not rewrite global readiness or invent response depth', () => {
+  const statusHelper = chatPanelSource.slice(
+    chatPanelSource.indexOf('function statusFromMessage'),
+    chatPanelSource.indexOf('function draftKeyForSession')
+  );
+
+  assert.doesNotMatch(statusHelper, /ready/);
+  assert.doesNotMatch(chatPanelSource, /Derin yanıt|Yanıt düşünülüyor|Sorun üzerinde çalışılıyor/);
+  assert.match(chatPanelSource, /Yanıt hazırlanıyor/);
+});
+
 test('project state review exposes reasoned undo without weakening apply and reject', () => {
   assert.match(workspaceViewsSource, /item\.undoAvailable === true/);
   assert.match(workspaceViewsSource, /Geri alma nedeni/);

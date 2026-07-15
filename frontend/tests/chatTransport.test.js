@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError } from '../src/lib/apiClient.js';
-import { sendChatMessage } from '../src/lib/chatTransport.js';
+import { createChatIdempotencyKey, sendChatMessage } from '../src/lib/chatTransport.js';
+
+test('creates a bounded idempotency key for each logical message', () => {
+  const first = createChatIdempotencyKey();
+  const second = createChatIdempotencyKey();
+
+  assert.match(first, /^[A-Za-z0-9._:-]{8,128}$/);
+  assert.match(second, /^[A-Za-z0-9._:-]{8,128}$/);
+  assert.notEqual(first, second);
+});
 
 test('falls back once only for explicitly unsupported stream statuses', async () => {
   for (const status of [404, 405, 406, 415, 501]) {
@@ -38,6 +47,32 @@ test('does not fall back for a server failure', async () => {
 
   await assert.rejects(sendChatMessage({ api, payload: { text: 'Tek gönderim' } }), ApiError);
   assert.equal(postCount, 0);
+});
+
+test('reuses the logical message idempotency key for request fallback', async () => {
+  const logicalKey = 'chat-logical-message-001';
+  let streamKey = '';
+  let fallbackKey = '';
+  const api = {
+    stream: async (_path, options) => {
+      streamKey = options.headers['X-Idempotency-Key'];
+      throw new ApiError('Unsupported', { status: 404 });
+    },
+    post: async (_path, _payload, options) => {
+      fallbackKey = options.headers['X-Idempotency-Key'];
+      return { reply: 'Fallback yanıtı' };
+    },
+  };
+
+  const result = await sendChatMessage({
+    api,
+    payload: { text: 'Tek mantıksal gönderim' },
+    idempotencyKey: logicalKey,
+  });
+
+  assert.equal(streamKey, logicalKey);
+  assert.equal(fallbackKey, logicalKey);
+  assert.equal(result.idempotencyKey, logicalKey);
 });
 
 test('does not repeat the message after an uncertain network failure', async () => {
@@ -95,6 +130,54 @@ test('assembles ordered status, delta and done events', async () => {
   assert.deepEqual(deltas, ['AYEX ', 'AYEX hazır.']);
   assert.equal(result.data.reply, 'AYEX hazır.');
   assert.equal(result.data.session_id, 'session-1');
+});
+
+test('preserves heartbeat and phase details as chat progress', async () => {
+  const statuses = [];
+  const api = streamApi([
+    { type: 'status', status: 'processing', mode: 'buffered' },
+    {
+      type: 'status',
+      phase: 'waiting_for_model',
+      heartbeat: true,
+      data: { status: 'processing', mode: 'buffered' },
+    },
+    { type: 'delta', delta: 'Hazır.' },
+    { type: 'done', session_id: 'session-heartbeat' },
+  ]);
+
+  await sendChatMessage({
+    api,
+    payload: { text: 'Bekle' },
+    onStatus: (status) => statuses.push(status),
+  });
+
+  assert.equal(statuses.length, 2);
+  assert.equal(statuses[1].status, 'processing');
+  assert.equal(statuses[1].mode, 'buffered');
+  assert.equal(statuses[1].heartbeat, true);
+  assert.equal(statuses[1].phase, 'waiting_for_model');
+});
+
+test('keeps a server stream timeout distinct from a network failure', async () => {
+  const api = streamApi([
+    { type: 'status', status: 'processing' },
+    {
+      type: 'error',
+      status: 'timeout',
+      phase: 'waiting_for_model',
+      error: 'Server deadline reached.',
+    },
+  ]);
+
+  await assert.rejects(
+    sendChatMessage({ api, payload: { text: 'Uzun yanıt' } }),
+    (error) => error instanceof ApiError
+      && error.code === 'server_timeout'
+      && error.details?.status === 'timeout'
+      && error.details?.phase === 'waiting_for_model'
+      && error.details?.transport === 'stream',
+  );
 });
 
 test('accepts a done-only response when done contains a reply', async () => {

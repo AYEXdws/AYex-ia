@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Archive, ArrowUp, MessageSquareText, RotateCcw, Sparkles, Square } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import TypingDots from './TypingDots';
-import { sendChatMessage } from '../lib/chatTransport';
+import { createChatIdempotencyKey, sendChatMessage } from '../lib/chatTransport';
 
 const INITIAL_MESSAGE = {
   role: 'assistant',
@@ -33,12 +33,13 @@ export default function ChatPanel({
   onRefreshSurface,
 }) {
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
-  const [text, setText] = useState('');
+  const [drafts, setDrafts] = useState({});
   const [typing, setTyping] = useState(false);
   const [chatStage, setChatStage] = useState('');
   const [retryRequest, setRetryRequest] = useState(null);
   const [loadingSession, setLoadingSession] = useState(false);
   const [sessionError, setSessionError] = useState('');
+  const [sessionLoadAttempt, setSessionLoadAttempt] = useState(0);
   const scrollRef = useRef(null);
   const textareaRef = useRef(null);
   const sessionLoadIdRef = useRef(0);
@@ -46,6 +47,8 @@ export default function ChatPanel({
   const skipSessionLoadIdRef = useRef('');
   const requestControllerRef = useRef(null);
   const stickToBottomRef = useRef(true);
+  const draftKey = draftKeyForSession(selectedSessionId);
+  const text = drafts[draftKey] || '';
 
   const canSend = useMemo(
     () => text.trim().length > 0 && !typing && !loadingSession && !sessionError,
@@ -55,6 +58,10 @@ export default function ChatPanel({
     () => messages.some((message) => message.historical === true && message.role === 'assistant'),
     [messages]
   );
+
+  useLayoutEffect(() => {
+    resizeComposer();
+  }, [draftKey]);
 
   useLayoutEffect(() => {
     const panel = scrollRef.current;
@@ -97,13 +104,18 @@ export default function ChatPanel({
           { signal: controller.signal }
         );
         if (controller.signal.aborted || sessionLoadIdRef.current !== loadId) return;
+        if (data?.session === null) {
+          setMessages([]);
+          setSessionError('Bu konuşma artık bulunamıyor. Yeniden deneyebilir veya yeni bir konuşma açabilirsin.');
+          return;
+        }
         const mapped = Array.isArray(data?.messages)
           ? data.messages.map((message) => ({
               messageId: message.id,
               sessionId: message.session_id,
               role: message.role,
               text: cleanVisibleMessageText(message.text),
-              meta: buildMeta(message.metrics, message.source, message.latency_ms),
+              meta: buildMeta(message.metrics, message.source),
               responseMode: message.metrics?.response_mode || '',
               feedback: message.metrics?.decision_feedback || null,
               timestamp: message.ts || message.created_at || '',
@@ -114,7 +126,9 @@ export default function ChatPanel({
         const latestAssistant = [...(Array.isArray(data?.messages) ? data.messages : [])]
           .reverse()
           .find((message) => message?.role === 'assistant');
-        if (latestAssistant) onStatus?.(statusFromMessage(latestAssistant));
+        if (latestAssistant) {
+          onStatus?.((current) => ({ ...current, ...statusFromMessage(latestAssistant) }));
+        }
       } catch (error) {
         if (controller.signal.aborted || error?.name === 'AbortError' || sessionLoadIdRef.current !== loadId) {
           return;
@@ -131,7 +145,7 @@ export default function ChatPanel({
 
     loadSession();
     return () => controller.abort('session-change');
-  }, [api, onStatus, selectedSessionId]);
+  }, [api, onStatus, selectedSessionId, sessionLoadAttempt]);
 
   useEffect(() => () => {
     sessionLoadControllerRef.current?.abort('unmount');
@@ -146,7 +160,7 @@ export default function ChatPanel({
   }
 
   function selectPrompt(prompt) {
-    setText(prompt);
+    setDraftText(prompt);
     window.requestAnimationFrame(() => {
       resizeComposer();
       textareaRef.current?.focus();
@@ -158,7 +172,7 @@ export default function ChatPanel({
     if (!canSend) return;
 
     const payloadText = text.trim();
-    setText('');
+    setDraftText('');
     window.requestAnimationFrame(resizeComposer);
     await runRequest({
       text: payloadText,
@@ -167,9 +181,10 @@ export default function ChatPanel({
     });
   }
 
-  async function runRequest(payload, { appendUser = true } = {}) {
+  async function runRequest(payload, { appendUser = true, idempotencyKey: retryKey = '' } = {}) {
     if (typing || loadingSession || sessionError || !String(payload?.text || '').trim()) return;
 
+    const idempotencyKey = retryKey || createChatIdempotencyKey();
     sessionLoadIdRef.current += 1;
     sessionLoadControllerRef.current?.abort('conversation-write');
     sessionLoadControllerRef.current = null;
@@ -191,7 +206,7 @@ export default function ChatPanel({
       }]);
     }
     setTyping(true);
-    setChatStage('Soruna bakıyorum');
+    setChatStage('Yanıt hazırlanıyor');
     const started = performance.now();
     const streamMessageId = `stream-${Date.now()}`;
     const controller = new AbortController();
@@ -202,6 +217,7 @@ export default function ChatPanel({
         api,
         signal: controller.signal,
         payload,
+        idempotencyKey,
         onStatus: (streamEvent) => setChatStage(streamStageLabel(streamEvent)),
         onDelta: (streamedText) => {
           upsertStreamingMessage(setMessages, streamMessageId, {
@@ -226,19 +242,19 @@ export default function ChatPanel({
         }
       }
       const metrics = data?.metrics || {};
-      onStatus?.({
+      onStatus?.((current) => ({
+        ...current,
         model: metrics.used_model || '-',
         latency: metrics.latency_ms || latency,
         mode: metrics.response_style || '-',
         source: metrics.source || '-',
-        ready: true,
-      });
+      }));
       upsertStreamingMessage(setMessages, streamMessageId, {
         messageId: String(metrics.message_id || streamMessageId),
         sessionId: data?.session_id || selectedSessionId || '',
         role: 'assistant',
         text: cleanVisibleMessageText(data?.reply || 'Yanıt tamamlandı.'),
-        meta: buildMeta(metrics, metrics.source, metrics.latency_ms || latency),
+        meta: buildMeta(metrics, metrics.source),
         responseMode: metrics.response_mode || '',
         feedback: null,
         timestamp: new Date().toISOString(),
@@ -248,18 +264,27 @@ export default function ChatPanel({
     } catch (error) {
       const stoppedByUser = controller.signal.aborted && controller.signal.reason === 'user-stop';
       if (controller.signal.aborted && !stoppedByUser) return;
-      const timedOut = error?.code === 'timeout';
-      if (!stoppedByUser) {
-        onStatus?.((current) => ({ ...current, ready: false, latency: '-' }));
-      }
+      const clientTimedOut = error?.code === 'timeout';
+      const serverTimedOut = error?.code === 'server_timeout';
+      const streamFailed = error?.code === 'chat_stream_error';
       upsertStreamingMessage(setMessages, streamMessageId, {
         role: 'assistant',
         text: stoppedByUser
           ? 'Yanıtı durdurdun. İstersen aynı mesajı yeniden deneyebilirsin.'
-          : timedOut
-            ? 'Yanıt bekleme süresi doldu. Mesajın kaybolmadı; hazır olduğunda yeniden deneyebilirsin.'
-            : 'Yanıt tamamlanamadı. Mesajın kaybolmadı; hazır olduğunda yeniden deneyebilirsin.',
-        meta: stoppedByUser ? 'Yanıt durduruldu' : timedOut ? 'Zaman aşımı' : 'Bağlantı kesildi',
+          : serverTimedOut
+            ? 'Yanıt sunucunun zaman sınırında tamamlanamadı. Mesajın kaybolmadı; yeniden deneyebilirsin.'
+            : clientTimedOut
+              ? 'Yanıt bekleme süresi doldu. Mesajın kaybolmadı; hazır olduğunda yeniden deneyebilirsin.'
+              : 'Yanıt tamamlanamadı. Mesajın kaybolmadı; hazır olduğunda yeniden deneyebilirsin.',
+        meta: stoppedByUser
+          ? 'Yanıt durduruldu'
+          : serverTimedOut
+            ? 'Sunucu zaman aşımı'
+            : clientTimedOut
+              ? 'Bekleme süresi doldu'
+              : streamFailed
+                ? 'Yanıt tamamlanamadı'
+                : 'Bağlantı kesildi',
         messageId: streamMessageId,
         sessionId: payload.session_id || '',
         feedback: null,
@@ -267,7 +292,10 @@ export default function ChatPanel({
         timestamp: new Date().toISOString(),
         historical: false,
       });
-      setRetryRequest(payload);
+      setRetryRequest({
+        payload,
+        idempotencyKey: stoppedByUser ? '' : idempotencyKey,
+      });
     } finally {
       if (requestControllerRef.current === controller) requestControllerRef.current = null;
       setTyping(false);
@@ -280,8 +308,34 @@ export default function ChatPanel({
   }
 
   function retryLastRequest() {
-    if (!retryRequest || typing || loadingSession || sessionError) return;
-    runRequest(retryRequest, { appendUser: false });
+    if (!retryRequest?.payload || typing || loadingSession || sessionError) return;
+    runRequest(retryRequest.payload, {
+      appendUser: false,
+      idempotencyKey: retryRequest.idempotencyKey,
+    });
+  }
+
+  function retrySessionLoad() {
+    if (loadingSession) return;
+    setSessionError('');
+    setLoadingSession(true);
+    setSessionLoadAttempt((current) => current + 1);
+  }
+
+  function startNewConversation() {
+    sessionLoadIdRef.current += 1;
+    sessionLoadControllerRef.current?.abort('new-conversation');
+    sessionLoadControllerRef.current = null;
+    setMessages([INITIAL_MESSAGE]);
+    setLoadingSession(false);
+    setSessionError('');
+    setRetryRequest(null);
+    onSessionChange?.('');
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  function setDraftText(value) {
+    setDrafts((current) => ({ ...current, [draftKey]: value }));
   }
 
   function handleKeyDown(event) {
@@ -350,7 +404,21 @@ export default function ChatPanel({
         }}
       >
         {loadingSession ? <div className="session-loading"><span /> Konuşma yükleniyor</div> : null}
-        {sessionError ? <div className="session-error-notice" role="alert">{sessionError}</div> : null}
+        {sessionError ? (
+          <div className="session-error-notice" role="alert">
+            <span>{sessionError}</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              <button type="button" className="icon-text-button" onClick={retrySessionLoad}>
+                <RotateCcw size={15} strokeWidth={1.8} aria-hidden="true" />
+                Yeniden dene
+              </button>
+              <button type="button" className="icon-text-button" onClick={startNewConversation}>
+                <MessageSquareText size={15} strokeWidth={1.8} aria-hidden="true" />
+                Yeni konuşma
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="message-stack">
           {messages.map((message, index) => (
             <MessageBubble
@@ -388,7 +456,7 @@ export default function ChatPanel({
           rows={1}
           disabled={loadingSession || Boolean(sessionError)}
           onChange={(event) => {
-            setText(event.target.value);
+            setDraftText(event.target.value);
             resizeComposer();
           }}
           onKeyDown={handleKeyDown}
@@ -429,21 +497,20 @@ function upsertStreamingMessage(setMessages, streamMessageId, message) {
 }
 
 function streamStageLabel(event) {
-  const value = String(event?.stage || event?.status || event?.message || '').toLowerCase();
-  if (value.includes('context') || value.includes('bağlam')) return 'İlgili bilgiler toplanıyor';
-  if (value.includes('model') || value.includes('generat')) return 'Yanıt düşünülüyor';
-  if (value.includes('save') || value.includes('persist')) return 'Yanıt son haline getiriliyor';
-  return 'Sorun üzerinde çalışılıyor';
+  const value = String(
+    event?.phase || event?.stage || event?.status || event?.message || ''
+  ).toLowerCase();
+  if (value.includes('context') || value.includes('bağlam')) return 'Bilgiler hazırlanıyor';
+  if (value.includes('save') || value.includes('persist')) return 'Yanıt tamamlanıyor';
+  return 'Yanıt hazırlanıyor';
 }
 
-function buildMeta(metrics, source, latency) {
+function buildMeta(metrics, source) {
   const safeMetrics = metrics || {};
   const labelSource = safeMetrics.source || source || '-';
-  const labelLatency = Number(safeMetrics.latency_ms || latency || 0);
   if (labelSource === 'local_fast') return 'Hızlı yanıt';
-  if (labelSource === 'cockpit_status') return 'Operator durumu';
+  if (labelSource === 'cockpit_status') return 'Operatör durumu';
   if (labelSource === 'self_observation') return 'Repo gözlemi';
-  if (labelLatency > 2500) return 'Derin yanıt';
   return 'AYEX-IA';
 }
 
@@ -454,8 +521,12 @@ function statusFromMessage(message) {
     latency: metrics.latency_ms ?? message?.latency_ms ?? '-',
     mode: metrics.response_style || metrics.response_mode || '-',
     source: metrics.source || message?.source || '-',
-    ready: true,
   };
+}
+
+function draftKeyForSession(sessionId) {
+  const value = String(sessionId || '').trim();
+  return value ? `session:${value}` : 'session:new';
 }
 
 function cleanVisibleMessageText(value) {

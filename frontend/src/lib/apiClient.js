@@ -11,7 +11,7 @@ export class ApiError extends Error {
 const MAX_STREAM_BUFFER_LENGTH = 1_000_000;
 const MAX_STREAM_EVENTS = 10_000;
 export const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
-export const DEFAULT_STREAM_DEADLINE_MS = 90_000;
+export const DEFAULT_STREAM_DEADLINE_MS = 95_000;
 
 export function createApiClient({
   baseUrl = '',

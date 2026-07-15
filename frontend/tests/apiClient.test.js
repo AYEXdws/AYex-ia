@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ApiError, createApiClient } from '../src/lib/apiClient.js';
+import {
+  ApiError,
+  createApiClient,
+  DEFAULT_STREAM_DEADLINE_MS,
+} from '../src/lib/apiClient.js';
 
 const encoder = new TextEncoder();
+
+test('default chat stream deadline leaves a small margin above the server limit', () => {
+  assert.ok(DEFAULT_STREAM_DEADLINE_MS > 90_000);
+  assert.ok(DEFAULT_STREAM_DEADLINE_MS <= 100_000);
+});
 
 test('stream parses NDJSON split across arbitrary chunks', async (t) => {
   const originalFetch = globalThis.fetch;
