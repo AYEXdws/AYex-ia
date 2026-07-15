@@ -196,9 +196,78 @@ def test_context_packet_fails_soft_per_local_source():
     assert packet.recent_session == ()
     assert packet.active_project is None
     assert packet.approved_memory == ()
-    assert packet.degraded_sources == ("recent_session", "active_project", "approved_memory")
+    assert packet.degraded_sources == ("recent_session", "approved_memory")
     assert "CURRENT_MESSAGE" in packet.render()
     assert "PROFILE" in packet.render()
+
+
+def test_smalltalk_and_personal_prompts_do_not_attach_incidental_project_context():
+    for mode, message in (("smalltalk", "Bugün biraz sohbet edelim."), ("personal", "Bugün kendimi yorgun hissediyorum.")):
+        services = _services()
+        services.chat_store.model_context = lambda session_id, turns: []
+        services.projects.list = lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("incidental active project lookup must not run")
+        )
+
+        packet = build_chat_context_packet(
+            services,
+            current_message=message,
+            session_id="s1",
+            user_id="ahmet",
+            mode=mode,
+            profile_context="Doğal konuş.",
+            repo_intel_context="AYEX-IA repo durumu ve aktif faz bilgisi.",
+        )
+        prompt = packet.render_provider_prompt()
+
+        assert packet.active_project is None
+        assert packet.approved_memory == ()
+        assert "ACTIVE_PROJECT" not in prompt
+        assert "APPROVED_MEMORY" not in prompt
+        assert "REPO_INTEL" not in prompt
+        assert "AYEX-IA repo durumu" not in prompt
+
+
+def test_project_work_prompt_preserves_canonical_project_and_repo_context():
+    services = _services()
+    services.chat_store.model_context = lambda session_id, turns: []
+
+    packet = build_chat_context_packet(
+        services,
+        current_message="AYEX-IA repo durumunu değerlendir.",
+        session_id="s1",
+        user_id="ahmet",
+        mode="project_work",
+        repo_intel_context="Repo doğrulaması: chat route testleri yeşil.",
+    )
+    prompt = packet.render_provider_prompt()
+
+    assert packet.active_project is not None
+    assert packet.active_project.project_id == "p1"
+    assert len(packet.approved_memory) == 1
+    assert "ACTIVE_PROJECT" in prompt
+    assert "APPROVED_MEMORY" in prompt
+    assert "REPO_INTEL" in prompt
+    assert "Chat Quality v1" in prompt
+
+
+def test_selected_project_id_does_not_force_context_outside_project_mode():
+    services = _services()
+    services.projects.get = lambda project_id: (_ for _ in ()).throw(
+        AssertionError("selected project lookup must not run for a personal turn")
+    )
+
+    packet = build_chat_context_packet(
+        services,
+        current_message="Seçili bağlamı kullan.",
+        session_id="s1",
+        user_id="ahmet",
+        mode="personal",
+        active_project_id="p1",
+    )
+
+    assert packet.active_project is None
+    assert packet.approved_memory == ()
 
 
 def test_provider_prompt_preserves_precedence_and_contains_current_message_once():

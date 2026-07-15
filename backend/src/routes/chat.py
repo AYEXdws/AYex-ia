@@ -307,6 +307,26 @@ class _ChatExecutionResult:
 
 
 @dataclass(frozen=True)
+class _CanonicalIntentRouter:
+    decision: ChatIntentDecision
+
+    def route(self, text: str) -> ChatIntentDecision:
+        _ = text
+        return self.decision
+
+
+class _CanonicalIntentServices:
+    """Delegate services while pinning one canonical intent decision for the turn."""
+
+    def __init__(self, services: BackendServices, decision: ChatIntentDecision):
+        self._services = services
+        self.intents = _CanonicalIntentRouter(decision)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._services, name)
+
+
+@dataclass(frozen=True)
 class _CockpitChatSummary:
     ok: bool
     system_state: str
@@ -377,7 +397,7 @@ def _run_chat_model_execution(
                     route_name="chat_power_pre_reasoning",
                 )
                 pre_text = str(getattr(pre_result, "text", "") or "").strip()
-                if pre_text:
+                if bool(getattr(pre_result, "ok", False)) and pre_text:
                     model_input = f"{model_input}\n\n[POWER_PRE_ANALYSIS]\n{pre_text[:1800]}"
                     logger.info(
                         "CHAT_MODEL_COLLAB pre_model=%s pre_tokens=%s",
@@ -392,8 +412,8 @@ def _run_chat_model_execution(
     if not fallback_chain:
         fallback_chain = [model_selection.model]
     attempt_models = fallback_chain[:max_attempts]
-    try:
-        for idx, candidate_model in enumerate(attempt_models):
+    for idx, candidate_model in enumerate(attempt_models):
+        try:
             result = services.model.run_action(
                 model_input,
                 workspace=workspace,
@@ -404,9 +424,12 @@ def _run_chat_model_execution(
                 response_style=response_style,
                 route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
             )
-            reply = str(getattr(result, "text", "") or "").strip()
-            used_model_for_reply = str(getattr(result, "used_model", "") or candidate_model)
-            if reply and len(reply) >= 10:
+            candidate_reply = str(getattr(result, "text", "") or "").strip()
+            result_ok = bool(getattr(result, "ok", False))
+            candidate_used_model = str(getattr(result, "used_model", "") or candidate_model)
+            if result_ok and len(candidate_reply) >= 10:
+                reply = candidate_reply
+                used_model_for_reply = candidate_used_model
                 if idx > 0:
                     logger.info(
                         "CHAT_MODEL_FAILOVER_SUCCESS attempt=%d model=%s",
@@ -414,16 +437,22 @@ def _run_chat_model_execution(
                         used_model_for_reply,
                     )
                 break
+            reply = ""
             logger.warning(
                 "CHAT_MODEL_FAILOVER_NEXT attempt=%d model=%s ok=%s text_len=%d",
                 idx + 1,
                 candidate_model,
-                bool(getattr(result, "ok", False)),
-                len(reply),
+                result_ok,
+                len(candidate_reply),
             )
-    except Exception as exc:
-        logger.error("CHAT_LLM_ERROR error=%s", str(exc))
-        reply = ""
+        except Exception as exc:
+            reply = ""
+            logger.warning(
+                "CHAT_MODEL_FAILOVER_NEXT attempt=%d model=%s error=%s",
+                idx + 1,
+                candidate_model,
+                str(exc),
+            )
     return _ChatExecutionResult(
         result=result,
         reply=reply,
@@ -450,13 +479,18 @@ def _normalize_cockpit_intent_text(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_text).strip()
 
 
-def _is_cockpit_status_query(text: str) -> bool:
+def _is_cockpit_status_query(text: str, *, intent_decision: ChatIntentDecision | None = None) -> bool:
     normalized = _normalize_cockpit_intent_text(text)
     if not normalized:
         return False
     if is_operator_intent_negative(text):
         return False
-    if classify_chat_intent(text).mode == "operator_status":
+    canonical_intent = (
+        intent_decision
+        if isinstance(intent_decision, ChatIntentDecision)
+        else classify_chat_intent(text)
+    )
+    if canonical_intent.mode == "operator_status":
         return True
     markers = (
         "ayex ia ne durumda",
@@ -1987,9 +2021,13 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     user_id = str(getattr(request.state, "user_id", "ayex"))
     request_id = str(getattr(request.state, "request_id", ""))
     project_id = str(payload.project_id or "").strip()
-    project_metrics = {"project_id": project_id, "project_context_attached": bool(project_id)}
-    ai_source = "model_direct"
     initial_intent_decision = classify_chat_intent(text)
+    project_metrics = {
+        "project_id": project_id,
+        "project_context_attached": bool(project_id)
+        and initial_intent_decision.mode in {"project_work", "operator_status", "action_request"},
+    }
+    ai_source = "model_direct"
     message_understanding = classify_message_v0(text, decision=initial_intent_decision)
     understanding_metrics = _message_understanding_metrics(message_understanding)
     answer_specificity_policy = build_answer_specificity_policy(message_understanding)
@@ -1997,7 +2035,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     memory_candidate_batch, memory_candidate_metrics = _extract_memory_candidate_preview(text)
     memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
     self_observation_query = _is_self_observation_query(text)
-    cockpit_status_query = _is_cockpit_status_query(text)
+    cockpit_status_query = _is_cockpit_status_query(text, intent_decision=initial_intent_decision)
     chat_mode = initial_intent_decision.mode
     project_work_turn = message_understanding.mode == "project_work"
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
@@ -2125,10 +2163,8 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             },
         )
     history = services.chat_store.model_context(session.id, turns=services.settings.model_context_turns)
-    live_data_query = _is_live_data_query(text)
-
     query_ctx = build_query_context(
-        services,
+        _CanonicalIntentServices(services, initial_intent_decision),
         text=text,
         session_id=session.id,
         user_id=user_id,
@@ -2137,7 +2173,8 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         include_intel=CHAT_EXTERNAL_INTEL_ENABLED,
         active_project_id=project_id,
     )
-    typed_intent_decision = getattr(query_ctx, "intent_decision", None)
+    query_intent_decision = getattr(query_ctx, "intent_decision", None)
+    typed_intent_decision = initial_intent_decision
     cognition_metrics = _cognition_metrics(query_ctx)
     conversation_repair_turn = query_ctx.response_mode == "conversation_repair"
     tool_evidence = collect_tool_evidence(
@@ -2153,7 +2190,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             latest_events = []
     proactive_brief = build_proactive_briefing(services.intel, user_id=user_id, limit=6) if CHAT_EXTERNAL_INTEL_ENABLED else {}
     market_decision_eligible = not project_work_turn
-    if isinstance(typed_intent_decision, ChatIntentDecision):
+    if isinstance(query_intent_decision, ChatIntentDecision):
         market_decision_eligible = (
             typed_intent_decision.domain == "external"
             and typed_intent_decision.intent == "decision"

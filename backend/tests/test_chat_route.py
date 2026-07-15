@@ -1441,3 +1441,91 @@ def test_chat_project_intent_blocks_power_pre_reasoning_even_if_route_is_power(m
     assert out.reply == "project strategy reply"
     assert len(services.model.calls) == 1
     assert services.model.calls[0]["kwargs"]["route_name"] == "chat_power_attempt1"
+
+
+def test_chat_model_failover_skips_long_result_when_ok_is_false():
+    results = [
+        SimpleNamespace(
+            ok=False,
+            text="Provider hata metni yeterince uzun olsa da kullanıcı cevabı değildir.",
+            used_model="primary-model",
+        ),
+        SimpleNamespace(ok=True, text="Fallback modelden geçerli cevap.", used_model="fallback-model"),
+    ]
+    calls = []
+
+    def run_action(*args, **kwargs):
+        calls.append({"args": args, "kwargs": kwargs})
+        return results[len(calls) - 1]
+
+    services = SimpleNamespace(
+        model=SimpleNamespace(run_action=run_action),
+        settings=SimpleNamespace(ayex_reasoning_model="reasoning-model"),
+    )
+    selection = SimpleNamespace(
+        model="primary-model",
+        route="chat",
+        fallback_chain=("primary-model", "fallback-model"),
+    )
+
+    execution = chat_route._run_chat_model_execution(
+        services=services,
+        text="Normal sohbet isteği",
+        workspace=None,
+        explicit_model="",
+        history=[],
+        model_selection=selection,
+        model_input="Normal sohbet isteği",
+        combined_profile_context="",
+        combined_memory_context="",
+        response_style="normal",
+    )
+
+    assert [call["kwargs"]["model"] for call in calls] == ["primary-model", "fallback-model"]
+    assert execution.reply == "Fallback modelden geçerli cevap."
+    assert execution.used_model_for_reply == "fallback-model"
+    assert execution.result.ok is True
+
+
+def test_chat_reuses_one_canonical_intent_for_query_context(monkeypatch):
+    services = _CheckpointServices(model_replies=["Doğal ve yeterli uzunlukta model cevabı."])
+    query_ctx = _patch_chat_checkpoint(monkeypatch)
+    original_classifier = chat_route.classify_chat_intent
+    classifier_calls = []
+    routed_decisions = []
+
+    def counting_classifier(text):
+        classifier_calls.append(text)
+        return original_classifier(text)
+
+    def build_with_pinned_intent(query_services, **kwargs):
+        decision = query_services.intents.route(kwargs["text"])
+        routed_decisions.append(decision)
+        query_ctx.intent_decision = decision
+        return query_ctx
+
+    monkeypatch.setattr(chat_route, "classify_chat_intent", counting_classifier)
+    monkeypatch.setattr(chat_route, "build_query_context", build_with_pinned_intent)
+    monkeypatch.setattr(
+        chat_route,
+        "append_state_message",
+        lambda services_arg, **kwargs: services.order.append(f"state:{kwargs['role']}"),
+    )
+    monkeypatch.setattr(
+        chat_route,
+        "record_state_decision",
+        lambda services_arg, **kwargs: services.order.append("record_decision"),
+    )
+
+    out = asyncio.run(
+        chat_route.chat(
+            ChatRequest(text="Bu yaklaşımı değerlendir ve doğal cevap ver."),
+            _FakeRequest(),
+            services=services,
+        )
+    )
+
+    assert out.reply == "Doğal ve yeterli uzunlukta model cevabı."
+    assert len(classifier_calls) == 1
+    assert len(routed_decisions) == 1
+    assert routed_decisions[0].mode == "smalltalk"

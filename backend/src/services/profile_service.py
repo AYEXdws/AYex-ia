@@ -61,7 +61,7 @@ class ProfileService:
         aliases = p.get("aliases") or []
         calls = p.get("preferred_calls") or []
         tone = str(p.get("communication_tone") or p.get("tone") or "net ve profesyonel")
-        style = str(p.get("response_style") or "kisa, dogal, odakli")
+        style = self._prompt_response_style(p.get("response_style"))
         goal = str(p.get("goal") or "")
         location = str(p.get("location") or "")
         prefs = p.get("preferences") or []
@@ -82,3 +82,16 @@ class ProfileService:
         if location:
             parts.append(f"Konum bilgisi: {location}.")
         return " ".join(parts)
+
+    @staticmethod
+    def _prompt_response_style(value: Any) -> str:
+        style = " ".join(str(value or "kisa, dogal, odakli").strip().lower().split())
+        legacy_natural_defaults = {
+            "kisa ve etkili",
+            "kisa, dogal, odakli",
+            "kısa ve etkili",
+            "kısa, doğal, odaklı",
+        }
+        if style in legacy_natural_defaults:
+            return "dogal ve etkili; kisa sorulari gereksiz uzatma"
+        return str(value or "dogal ve etkili").strip()

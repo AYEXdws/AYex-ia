@@ -41,6 +41,9 @@ _SOURCE_TRUST_POLICY = (
     "Legacy recalled context onunla çelişirse canonical state'i kullan; eski bilgiyi birleştirme "
     "veya güncelmiş gibi sunma."
 )
+_PROJECT_CONTEXT_MODES: frozenset[ChatMode] = frozenset(
+    {"project_work", "operator_status", "action_request"}
+)
 
 
 @dataclass(frozen=True)
@@ -209,6 +212,7 @@ def build_chat_context_packet(
 ) -> ChatContextPacket:
     """Build local context in a fixed precedence order and fail soft per source."""
     degraded: list[ContextSource] = []
+    project_context_requested = mode in _PROJECT_CONTEXT_MODES
     recent_session = _load_recent_session(
         services,
         session_id=session_id,
@@ -216,16 +220,25 @@ def build_chat_context_packet(
         turns=recent_turns,
         degraded=degraded,
     )
-    active_project = _load_active_project(
-        services,
-        active_project_id=active_project_id,
-        degraded=degraded,
+    active_project = (
+        _load_active_project(
+            services,
+            active_project_id=active_project_id,
+            degraded=degraded,
+        )
+        if project_context_requested
+        else None
     )
     approved_memory = _load_approved_memory(
         services,
         query=current_message,
-        project_id=active_project.project_id if active_project else active_project_id,
+        project_id=(
+            active_project.project_id
+            if active_project
+            else (active_project_id if project_context_requested else "")
+        ),
         limit=memory_limit,
+        allow_project_scoped=project_context_requested,
         degraded=degraded,
     )
     return ChatContextPacket(
@@ -235,7 +248,11 @@ def build_chat_context_packet(
         active_project=active_project,
         approved_memory=approved_memory,
         profile_context=_clean_text(profile_context, limit=1800),
-        repo_intel_context=_clean_text(repo_intel_context, limit=2200),
+        repo_intel_context=(
+            _clean_text(repo_intel_context, limit=2200)
+            if project_context_requested or mode == "live_data"
+            else ""
+        ),
         degraded_sources=tuple(_dedupe_sources(degraded)),
     )
 
@@ -310,6 +327,7 @@ def _load_approved_memory(
     query: str,
     project_id: str,
     limit: int,
+    allow_project_scoped: bool,
     degraded: list[ContextSource],
 ) -> tuple[ApprovedMemoryItem, ...]:
     try:
@@ -330,12 +348,15 @@ def _load_approved_memory(
         summary = _clean_text(row.get("content"), limit=700)
         if not summary:
             continue
+        row_project_id = _clean_text(row.get("project_id"), limit=120)
+        if row_project_id and not allow_project_scoped:
+            continue
         out.append(
             ApprovedMemoryItem(
                 memory_id=_clean_text(row.get("id"), limit=120),
                 category=_clean_text(row.get("category"), limit=80),
                 summary=summary,
-                project_id=_clean_text(row.get("project_id"), limit=120),
+                project_id=row_project_id,
             )
         )
     return tuple(out)
