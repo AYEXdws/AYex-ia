@@ -4,7 +4,7 @@
 - Integrated Reference: `codex/ayex-v1-local`
 - Documentation State: Updated on `codex/ayex-v1-local`
 - Product State: Local V1 candidate, not released
-- Mutation State: No real data migration, no push, no deployment
+- Mutation State: Real session migration completed; no push, no deployment
 
 ## 1. Handoff Kararı
 
@@ -20,7 +20,7 @@
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu bir **implementation handoff** ve **release candidate açıklaması**dır. Full release, owner acceptance, gerçek veri migration'ı, remote push veya deployment iddiası değildir.
+Bu bir **implementation handoff** ve **release candidate açıklaması**dır. Session migration daha sonra approval-gated olarak tamamlandı; full release, memory migration, kalan owner acceptance, remote push veya deployment iddiası değildir.
 
 ## 2. Faz Kapsamı
 
@@ -43,9 +43,8 @@ Bu bir **implementation handoff** ve **release candidate açıklaması**dır. Fu
 
 ### Kapsam dışı kalanlar
 
-- gerçek `.ayex`, `.env` veya kullanıcı payload'ı incelemesi
-- actual session data dry-run veya apply
-- actual memory inventory dry-run
+- gerçek `.env` veya private kullanıcı payload'ı incelemesi
+- actual memory migration/apply
 - secret history rewrite veya release kararı
 - push, tag, deployment veya public release
 - local model entegrasyonu
@@ -465,7 +464,7 @@ Apply preconditions:
 - `--confirm APPLY_CANONICAL_SESSION_MIGRATION`
 - owner review ve karar
 
-Tombstones skip edilir. Legacy message id/idempotency deterministik normalize edilir. Bu handoff'ta gerçek migration çalıştırılmadı.
+Tombstones skip edilir. Legacy message id/idempotency deterministik normalize edilir. 2026-07-15 owner onaylı gerçek apply `95` session ve `402` message taşıdı; backup ve legacy kaynaklar korundu.
 
 ### Memory inventory
 
@@ -477,7 +476,7 @@ Tool: `scripts/inventory_legacy_memory.py`
 - missing/unreadable sources fail-soft status üretir
 - source count ve file-size bounds vardır
 
-Bu handoff'ta gerçek memory inventory çalıştırılmadı.
+Gerçek memory üzerinde values-free inventory çalıştırıldı: `1` legacy row canonical active/applied kayda bağlı, orphan `0`. Memory apply/migration çalıştırılmadı.
 
 ## 14. Frozen Envanter ve Silinmeyenler
 
@@ -582,7 +581,7 @@ Gate şunları çalıştırır:
 2026-07-15 final integrated gate sonucu:
 
 - Python compile: geçti
-- Full backend: `955 passed`
+- Full backend: `956 passed`
 - Full frontend: `96 passed`
 - Frontend production build: geçti
 - Scoped `git diff --check`: geçti
@@ -608,9 +607,8 @@ Geçen izole browser smoke:
 - gerçek session values-free dry-run: `95` legacy session, `402` migration candidate message ve `0` issue
 - gerçek memory values-free dry-run: `1` legacy row, `1` linked active/applied canonical record, `0` orphan
 
-Kalan gerçek-data/provider acceptance:
+Kalan gerçek-data owner acceptance:
 
-- gerçek kullanıcı verisiyle desktop login ve session restore
 - mobile navigation/composer ve overflow
 - Plan create proposal, apply/reject/undo
 - Daily Operator personal-first focus
@@ -622,14 +620,14 @@ Kalan gerçek-data/provider acceptance:
 
 ## 16. Riskler ve Açık Kararlar
 
-Push ve release; latest owner browser acceptance, actual data dry-run/migration kararı ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
+Push ve release; memory/action owner acceptance, backup/legacy retention ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
 | Owner browser acceptance | Kısmi | Temel desktop/mobile ve izole gerçek-provider/session/cancel smoke geçti; gerçek-data memory/action senaryoları kalıyor |
-| Actual session dry-run | Geçti | `95` legacy session, `402` candidate message, `0` issue; apply yapılmadı |
+| Actual session migration | Geçti | Canonical `95` session/`402` message; integrity/API/browser kabulü temiz |
 | Actual memory inventory | Geçti | `1` legacy row canonical kayda bağlı, orphan yok; seed kaynağı istenmedi |
-| Real data migration | Yapılmadı | Dry-run review, backup/rollback plan ve ayrı confirmation |
+| Real data migration | Session tamamlandı | Repo dışı valid backup mevcut; memory migration yapılmadı |
 | Secret history / remote release | Açık | History exposure ve push/deploy kararı güvenlik incelemesiyle kapanır |
 | Single-user state model | Bilinçli sınır | Multi-user istenirse tenant-aware schema/auth redesign |
 | Provider native support | İzole kabul geçti | OpenAI native kısa stream yaklaşık `2.5 s` içinde geçti; cancel yarım cevabı persist etmedi ve aynı-key retry duplicate üretmedi |
@@ -639,23 +637,22 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 
 ## 17. Sonraki Üç Faz
 
-### Faz 1: Acceptance ve Read-only Data Kararı
+### Faz 1: Acceptance ve Retention Kararı
 
 Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak, fakat izinsiz data mutation yapmamak.
 
 - kod değişirse integrated release gate'i tekrar çalıştır
-- kalan gerçek-data session/memory/action owner acceptance
+- kalan gerçek-data memory/action owner acceptance
 - Plan ve Daily Operator kabulü
-- tamamlanan dry-run sonuçlarının migration kararına bağlanması
-- no apply, no push, no deployment
+- backup ve legacy retention kararının kapatılması
+- no additional data apply, no push, no deployment
 
 ### Faz 2: Migration ve Release Kararı
 
 Hedef: yalnız owner onayıyla data ve release kararlarını kapatmak.
 
-- izin verilirse values-free dry-run raporları
-- issue/count review
-- session apply gerekiyorsa explicit backup/rollback planı
+- session backup/legacy retention ve rollback penceresi
+- memory/action owner acceptance sonuçları
 - secret/history kararı
 - clean gate ve owner release sign-off
 - push/tag/deploy için ayrıca explicit karar
@@ -678,17 +675,18 @@ Bu handoff şu iddiaları yapar:
 
 - Entegre V1 kanonik sorumlulukları ve endpointleri dokümante edildi.
 - Session ve memory migration araçlarının dry-run/apply sınırları ayrıştırıldı.
+- Owner onaylı gerçek session migration, backup ve API/browser kabulü kaydedildi.
 - Provider-native streaming ve telemetry eski buffered-only anlatının yerine geçirildi.
 - Personal state, Plan, Daily Operator ve chat proposal command davranışları açıklandı.
 - V1 `document.create` sınırı ve deprecated compatibility endpointleri listelendi.
 - Frozen web/firmware/core envanteri ve mevcut olmayan alanlar kaydedildi.
 - Final integrated test ve temel browser smoke sonuçları kaydedildi.
-- Release, push, tam owner acceptance veya real data migration tamamlanmış gibi gösterilmedi.
+- Release, push veya tam owner acceptance tamamlanmış gibi gösterilmedi.
 
 Bu handoff şu iddiaları yapmaz:
 
 - V1 yayınlandı
-- gerçek veri migrate edildi
+- memory verisi migrate edildi
 - owner acceptance tamamlandı
 - secret history güvenli bulundu
 - remote push/deploy yapıldı

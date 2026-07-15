@@ -170,7 +170,7 @@ Canonical application `backend/src/index.py:app`'dir. `src/ayex_api/server.py` y
 5. Backup SQLite backup API ile alınır.
 6. Tombstone session'lar migrate edilmez; messages deterministic idempotency key ile eklenir.
 
-Bu akış kod olarak hazırdır. 2026-07-15 V1 entegrasyonunda gerçek kullanıcı verisi üzerinde dry-run veya apply çalıştırılmamıştır.
+Bu akış 2026-07-15 tarihinde owner onayıyla gerçek session verisine uygulandı. Repo dışı backup alındı; `95` session ve `402` message canonical SQLite'a taşındı. Legacy kaynaklar retention kararı için korundu. Memory migration çalıştırılmadı.
 
 ## 6. Chat Transport ve Persistence Akışı
 
@@ -387,7 +387,7 @@ Yerel teknik gate:
 - secret history kararını çözmez
 - commit, push veya deployment yapmaz
 
-Release için ayrıca latest desktop/mobile acceptance, data decision ve secret/history kararı gerekir.
+Release için ayrıca latest memory/action acceptance, backup/legacy retention ve secret/history kararı gerekir.
 
 Bu üç kapı kapanana kadar push ve release mimari olarak blocked kabul edilir.
 

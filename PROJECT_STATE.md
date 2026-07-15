@@ -18,9 +18,9 @@ AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değ
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. İzole gerçek-provider streaming, cancel/retry ve canonical session reload kabulü ile gerçek-data values-free dry-run tamamlandı; session migration apply ve secret-history kararları hâlâ açıktır.
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Gerçek-provider streaming/cancel/retry ve gerçek canonical session migration/API/browser kabulü tamamlandı; memory/action owner acceptance ile secret-history/release kararları hâlâ açıktır.
 
-Push ve release; owner acceptance, actual data kararı ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
+Push ve release; memory/action owner acceptance, backup/legacy retention ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
 
 ## 2. Ürün Tanımı ve Sınırı
 
@@ -75,14 +75,14 @@ V1 dışı alanlar:
 - JSONL `ChatStore` yalnız compatibility source olarak okunur.
 - Eski `session_memory`, canonical kayıt yoksa recovery/read fallback sağlar.
 - Compatibility kayıtlarına yeni runtime yazımı yapılmaz.
-- Legacy kaynakları SQLite'a taşımak ayrı bir veri migration kararıdır.
+- Legacy session kaynakları canonical SQLite'a taşındı; kaynakları silmek ayrı bir retention kararıdır.
 
 ### Migration truth
 
 - `scripts/migrate_chat_sessions.py` varsayılan dry-run'dır.
 - Apply, explicit backup path ve exact confirmation token olmadan çalışmaz.
-- Bu fazda gerçek runtime data migration yapılmadı.
-- Gerçek data üzerinde dry-run dahi owner kararı bekler.
+- Gerçek session migration owner onayı, repo dışı backup ve exact confirmation ile tamamlandı.
+- Canonical sonuç `95` session ve `402` message; legacy kaynaklar retention kararı için korundu.
 
 ## 5. Chat, Streaming ve Telemetry
 
@@ -221,7 +221,7 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 2026-07-15 tarihinde güncel integrated branch üzerinde:
 
 - `./scripts/verify_v1_local.sh` geçti.
-- Full backend: `955 passed`.
+- Full backend: `956 passed`.
 - Full frontend: `96 passed`.
 - Production build ve scoped `git diff --check` geçti.
 - Ana frontend chunk `115.31 kB` oldu; önceki chunk-size uyarısı giderildi.
@@ -230,17 +230,18 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 - Uzun native stream ilk delta sonrası kesildiğinde yarım assistant cevabı persist edilmedi. Aynı idempotency anahtarıyla retry sonunda `1` user ve `1` assistant mesajı kaldı; legacy yazım yine `0` oldu.
 - Tarayıcı konsolunda hata görülmedi.
 - Güncel backend gerçek runtime üzerinde yeniden başlatıldı; health, auth ve sekiz read-only operator/session/project/memory/action endpointi `200` döndü.
-- Values-free session dry-run: `95` legacy session, `402` migration candidate message, `0` issue; canonical session apply henüz yapılmadı.
+- Apply öncesi values-free session dry-run: `95` legacy session, `402` migration candidate message ve `0` issue.
 - Values-free memory dry-run: `1` legacy row, `1` linked canonical active/applied record, `0` orphan ve `1` prompt-eligible record.
 - Session migration geçici özel kopyada prova edildi: ilk apply `95` session/`402` message, ikinci apply `0/0`, integrity `ok`, orphan/duplicate `0`; backup restore başlangıç durumunu geri verdi.
+- Gerçek session migration tamamlandı: canonical `95/402`, integrity `ok`, orphan/duplicate/turn mismatch `0`; API bütün session/message kayıtlarını okudu ve browser reload smoke geçti.
 
-Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment üzerinden gerçek OpenAI çağrısı yaptı; credential değeri incelenmedi veya yazdırılmadı ve bütün state `/tmp` altında tutuldu. Gerçek session/memory verisi owner acceptance'ı hâlâ ayrı kapıdır.
+İzole smoke'lara ek olarak gerçek session state migration ve read-only API/browser acceptance tamamlandı. Credential veya private session içeriği rapora yazdırılmadı. Gerçek memory/action write lifecycle owner acceptance'ı hâlâ ayrı kapıdır.
 
 ## 12. Açık Riskler ve Kararlar
 
-1. Kalan owner acceptance: gerçek session, memory ve action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
+1. Kalan owner acceptance: gerçek memory ve action write lifecycle kullanıcı verisi üzerinde henüz kabul edilmedi.
 2. Actual data dry-run: session ve memory count-only dry-run tamamlandı; private payload basılmadı.
-3. Data migration: geçici rehearsal geçti; gerçek session apply için kalıcı backup/rollback ve exact confirmation kararı bekleniyor. Gerçek apply yapılmadı.
+3. Data migration: session apply tamamlandı; backup ve legacy retention süresi ile rollback penceresi kararlaştırılmalı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
 5. Single-user model: mevcut SQLite domain'leri multi-tenant isolation sağlamaz.
 6. Compatibility debt: legacy JSONL, `session_memory` ve frozen core dosyaları fiziksel olarak hâlâ mevcut olabilir.
@@ -248,17 +249,16 @@ Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment ü
 
 ## 13. Sonraki Üç Faz
 
-### Faz 1: V1 Owner Acceptance ve Read-only Data Decision
+### Faz 1: V1 Owner Acceptance ve Retention Decision
 
 - Geçen local release gate'i kod değişirse yeniden çalıştır.
-- Desktop/mobile temel smoke ile izole gerçek-provider stream, cancel/retry ve session reload tamamlandı; gerçek kullanıcı session restore, memory ve document lifecycle owner acceptance'ını tamamla.
-- Tamamlanan dry-run sayılarını owner ile değerlendir; session migration için backup/rollback ve exact apply kararı al.
-- Bu fazda data apply, push veya deployment yapma.
+- Desktop/mobile, gerçek-provider stream/cancel/retry ve gerçek canonical session restore tamamlandı.
+- Gerçek memory ve document lifecycle owner acceptance'ını tamamla.
+- Backup/legacy retention süresini belirle; push veya deployment yapma.
 
 ### Faz 2: Release ve Migration Kararı
 
-- Owner izin verirse önce yalnız dry-run envanterleri çalıştır ve issue/count raporunu incele.
-- Session migration gerekiyorsa backup, rollback ve exact confirmation planını ayrı onayla.
+- Tamamlanan session migration'ın retention ve rollback penceresini kapat.
 - Secret/history güvenlik kararını kapat.
 - Tüm gate'ler temizse local release commit/tag ve push/deploy için ayrı owner kararı al.
 
@@ -273,7 +273,7 @@ Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment ü
 
 AYEX-IA kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
 
-Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; owner acceptance, read-only data kararı ve secret-history kararını güvenli biçimde kapatmaktır.
+Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; memory/action owner acceptance, retention ve secret-history kararlarını güvenli biçimde kapatmaktır.
 
 İlgili belgeler:
 
@@ -281,3 +281,4 @@ Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; owner acce
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md)
 - [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md)
+- [Session migration apply](docs/ayex-ia-session-migration-apply-2026-07-15.md)

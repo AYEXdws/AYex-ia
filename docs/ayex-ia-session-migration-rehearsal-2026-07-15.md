@@ -1,5 +1,7 @@
 # AYEX-IA Session Migration Rehearsal — 2026-07-15
 
+> Sonraki durum: Gerçek apply daha sonra kullanıcı onayıyla tamamlandı. Güncel sonuç için [Session Migration Apply](ayex-ia-session-migration-apply-2026-07-15.md) raporuna bakın.
+
 ## 1. Amaç
 
 Gerçek AYEX-IA session kaynaklarını değiştirmeden, canonical SQLite session migration akışının geçici bir yerel kopyada güvenli, bütünlüklü ve idempotent çalıştığını doğrulamak.
@@ -122,4 +124,4 @@ Gerçek apply yine de otomatik olarak güvenli kabul edilmez. Gerçek migration 
 
 ## 11. Net Verdict
 
-AYEX-IA session migration is technically ready for an approval-gated real apply, but no real migration has been performed yet.
+Bu rehearsal tamamlandığı anda gerçek migration henüz yapılmamıştı. Sonraki approval-gated apply ayrı raporda kaydedilmiştir.

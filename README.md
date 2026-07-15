@@ -43,7 +43,7 @@ Bu deponun `codex/ayex-v1-local` dalı **yerel V1 sürüm adayıdır**. Bu tanı
 - Prompt'a yalnız `lifecycle_status='active'` ve `review_status='applied_to_memory'` olan, canonical `memory_records` kaydına bağlı içerik girer.
 - Orphan legacy satırlar, yalnız approved ama uygulanmamış adaylar ve rolled-back kayıtlar prompt'a girmez.
 - `scripts/inventory_legacy_memory.py` salt okunur, values-free envanter üretir; değer veya içerik döndürmez ve apply modu yoktur.
-- Gerçek kullanıcı verisi üzerinde envanter veya migrasyon bu dokümantasyon fazında çalıştırılmadı.
+- Gerçek kullanıcı verisi üzerinde values-free memory envanteri çalıştırıldı; memory migrasyonu çalıştırılmadı.
 
 ### Kişisel plan ve Daily Operator
 
@@ -102,7 +102,8 @@ Kökte ayrı bir `firmware/` dizini yoktur. Eski `automation/n8n`, public page v
 - Session data migration önce dry-run raporu ile değerlendirilir.
 - `--apply` ancak owner kararı, mevcut olmayan explicit backup path ve `APPLY_CANONICAL_SESSION_MIGRATION` confirmation token ile çalıştırılabilir.
 - Memory envanteri yalnız values-free dry-run'dır; apply yolu yoktur.
-- 2026-07-15 tarihinde gerçek `.ayex` üzerinde yalnız values-free/count-only session ve memory dry-run çalıştırıldı. İçerik, mesaj, evidence veya credential yazdırılmadı; apply/migration çalıştırılmadı. Provider smoke sırasında runtime mevcut environment yapılandırmasını yükledi; credential değeri incelenmedi, yazdırılmadı veya dokümana alınmadı.
+- 2026-07-15 dry-run aşamasında gerçek `.ayex` üzerinde yalnız values-free/count-only session ve memory envanteri çalıştırıldı. İçerik, mesaj, evidence veya credential yazdırılmadı. Provider smoke sırasında runtime mevcut environment yapılandırmasını yükledi; credential değeri incelenmedi, yazdırılmadı veya dokümana alınmadı.
+- Session migration, owner onayı ve repo dışı backup ile sonradan tamamlandı: `95` session ve `402` message canonical SQLite'a taşındı. Legacy kaynaklar korundu.
 
 ## Yerel Doğrulama
 
@@ -115,16 +116,16 @@ Gerçek repo `.env*` ve `.ayex` okumalarını, provider network erişimini ve ru
 
 Script compile, backend testleri, frontend testleri, production build ve scoped `git diff --check` çalıştırır. Model çağrısı, stage, commit veya push yapmaz. Browser ve owner acceptance bu scriptin dışındadır.
 
-2026-07-15 son kapı `955` backend ve `96` frontend testiyle geçti. Production bundle bölündü; ana frontend chunk `115.31 kB` seviyesine indi ve Vite chunk uyarısı kalktı. İzole geçici runtime üzerinde desktop/mobile temel smoke'a ek olarak gerçek OpenAI streaming, kısa başarılı yanıt, reload sonrası tekil session history, native stream cancel/retry ve boş runtime action sayaçları doğrulandı. Kısa provider cevabı yaklaşık `2.5 s` içinde tamamlandı; tarayıcı konsolunda hata görülmedi. Gerçek `.ayex` ve kullanıcı verisi bu doğrulamaya dahil edilmedi.
+2026-07-15 son kapı `956` backend ve `96` frontend testiyle geçti. Production bundle bölündü; ana frontend chunk `115.31 kB` seviyesine indi ve Vite chunk uyarısı kalktı. İzole geçici runtime üzerinde desktop/mobile temel smoke'a ek olarak gerçek OpenAI streaming, kısa başarılı yanıt, reload sonrası tekil session history, native stream cancel/retry ve boş runtime action sayaçları doğrulandı. Kısa provider cevabı yaklaşık `2.5 s` içinde tamamlandı; tarayıcı konsolunda hata görülmedi. Release gate gerçek `.ayex` ve kullanıcı verisinden izole kaldı; gerçek session migration ve read-only API/browser kabulü ayrı, approval-gated akışta tamamlandı.
 
 ## Açık Kararlar
 
-1. Gerçek provider streaming, cancel/retry ve izole canonical session restore geçti; gerçek kullanıcı verisine bağlı restore için kalan owner acceptance tamamlanmalı.
-2. Gerçek session/memory values-free dry-run tamamlandı. Session migration için backup, rollback ve exact apply onayı verilip verilmeyeceği owner tarafından kararlaştırılmalı.
+1. Gerçek provider streaming/cancel/retry ve gerçek canonical session API/browser restore kabulü geçti.
+2. Session migration tamamlandı; backup ve legacy kaynakların retention süresi kararlaştırılmalı.
 3. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
 4. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
 
-Owner acceptance, actual data kararı ve secret-history incelemesi kapanana kadar push ve release blocked durumdadır.
+Memory/action owner acceptance, backup/legacy retention ve secret-history incelemesi kapanana kadar push ve release blocked durumdadır.
 
 ## Doküman Haritası
 
@@ -134,6 +135,7 @@ Owner acceptance, actual data kararı ve secret-history incelemesi kapanana kada
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): aktif yürütme sırası
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md): entegre teknik teslim ve doğrulama kaydı
 - [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md): geçici kopyada apply, idempotency ve backup/restore kabulü
+- [Session migration apply](docs/ayex-ia-session-migration-apply-2026-07-15.md): gerçek `95/402` apply, kalıcı backup ve API/browser kabulü
 
 ## Kural
 
