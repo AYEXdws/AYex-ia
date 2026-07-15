@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,11 @@ class ProjectIngestionResult(BaseModel):
     ingestion_version: str = INGESTION_VERSION
 
 
-def ingest_ayex_project_knowledge(project_root: Path | None = None) -> ProjectIngestionResult:
+def ingest_ayex_project_knowledge(
+    project_root: Path | None = None,
+    *,
+    canonical_state: Mapping[str, Any] | None = None,
+) -> ProjectIngestionResult:
     root = (project_root or Path(__file__).resolve().parents[3]).resolve()
     sources = _collect_sources(root)
     used = [source for source in sources if source.used]
@@ -57,13 +62,7 @@ def ingest_ayex_project_knowledge(project_root: Path | None = None) -> ProjectIn
     decisions = _derive_decisions(source_text)
     risks = _derive_risks(source_text)
     open_loops = _derive_open_loops(source_text)
-    current_phase = "context_engine_v0"
-    next_focus = "project knowledge ingestion -> memory candidate pipeline -> multi-project context expansion"
-
-    if "phase c2" in source_text or "context packet integration" in source_text:
-        current_phase = "context_engine_v0"
-    else:
-        warnings.append("context_engine_phase_source_partial")
+    current_phase, next_focus = _canonical_project_position(canonical_state, warnings=warnings)
 
     project_record = ProjectKnowledgeRecord(
         project_id=AYEX_PROJECT_ID,
@@ -104,9 +103,13 @@ def merge_project_ingestion_into_bundle(bundle: ContextBundle, result: ProjectIn
     return runtime
 
 
-def build_runtime_context_bundle_with_project_ingestion(project_root: Path | None = None) -> tuple[ContextBundle, ProjectIngestionResult]:
+def build_runtime_context_bundle_with_project_ingestion(
+    project_root: Path | None = None,
+    *,
+    canonical_state: Mapping[str, Any] | None = None,
+) -> tuple[ContextBundle, ProjectIngestionResult]:
     bundle = load_default_seed_context_bundle(project_root)
-    result = ingest_ayex_project_knowledge(project_root)
+    result = ingest_ayex_project_knowledge(project_root, canonical_state=canonical_state)
     return merge_project_ingestion_into_bundle(bundle, result), result
 
 
@@ -123,7 +126,7 @@ def summarize_project_ingestion(result: ProjectIngestionResult) -> dict[str, Any
         "project": {
             "project_id": record.project_id if record else "",
             "current_phase": record.current_phase if record else "",
-            "next_focus": record.next_focus if record else "",
+            "next_focus": (record.next_focus or "") if record else "",
             "milestone_count": len(record.milestones) if record else 0,
             "open_loop_count": len(record.open_loops) if record else 0,
             "risk_count": len(record.risks) if record else 0,
@@ -169,6 +172,42 @@ def _combined_lower_text(root: Path, sources: list[ProjectIngestionSourceSummary
             source.used = False
             source.notes.append("read_failed")
     return "\n".join(parts)
+
+
+def _canonical_project_position(
+    canonical_state: Mapping[str, Any] | None,
+    *,
+    warnings: list[str],
+) -> tuple[str, str | None]:
+    if not canonical_state:
+        warnings.append("canonical_project_state_unavailable")
+        return "unknown", None
+
+    project_id = _compact_metadata(canonical_state.get("project_id") or canonical_state.get("id"), limit=120)
+    if project_id and project_id != AYEX_PROJECT_ID:
+        warnings.append("canonical_project_state_project_mismatch")
+        return "unknown", None
+
+    current_phase = _compact_metadata(canonical_state.get("current_phase"), limit=240)
+    next_focus = _compact_metadata(
+        canonical_state.get("current_focus") or canonical_state.get("next_focus"),
+        limit=600,
+    )
+    if not next_focus:
+        next_actions = canonical_state.get("next_actions")
+        if isinstance(next_actions, (list, tuple)):
+            actions = [_compact_metadata(item, limit=240) for item in next_actions[:3]]
+            next_focus = " | ".join(action for action in actions if action) or None
+
+    if not current_phase:
+        warnings.append("canonical_project_phase_unknown")
+    if not next_focus:
+        warnings.append("canonical_project_focus_unknown")
+    return current_phase or "unknown", next_focus
+
+
+def _compact_metadata(value: Any, *, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
 
 
 def _derive_milestones(text: str) -> list[ProjectMilestone]:

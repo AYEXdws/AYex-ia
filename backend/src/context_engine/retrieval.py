@@ -121,20 +121,36 @@ def retrieve_context(bundle: ContextBundle, request: ContextRetrievalRequest) ->
     notes: list[str] = []
     candidates: list[RetrievedContextItem] = []
     query_tokens = _query_tokens(request.query)
+    durable_identity = _approved_durable_items(bundle.identity_items)
+    durable_preferences = _approved_durable_items(bundle.preference_items)
+    durable_patterns = _approved_durable_items(bundle.behavioral_patterns)
+    durable_temporal = _approved_durable_items(bundle.temporal_context)
+    durable_item_count = sum(
+        len(items)
+        for items in (durable_identity, durable_preferences, durable_patterns, durable_temporal)
+    )
+    persistent_item_count = sum(
+        len(items)
+        for items in (
+            bundle.identity_items,
+            bundle.preference_items,
+            bundle.behavioral_patterns,
+            bundle.temporal_context,
+        )
+    )
+    if durable_item_count < persistent_item_count:
+        notes.append("unapproved_durable_context_excluded")
 
     if RetrievalDomain.IDENTITY in domains:
-        candidates.extend(_identity_items(bundle.identity_items, query_tokens=query_tokens, request=request))
+        candidates.extend(_identity_items(durable_identity, query_tokens=query_tokens, request=request))
     if RetrievalDomain.PREFERENCE in domains:
-        candidates.extend(_preference_items(bundle.preference_items, query_tokens=query_tokens, request=request))
+        candidates.extend(_preference_items(durable_preferences, query_tokens=query_tokens, request=request))
     if RetrievalDomain.BEHAVIORAL_PATTERN in domains:
-        include_patterns = request.include_candidate_patterns or intent == RetrievalIntent.SELF_UNDERSTANDING
-        if include_patterns:
-            notes.append("candidate_behavioral_patterns_included_for_review")
-            candidates.extend(_behavioral_items(bundle.behavioral_patterns, query_tokens=query_tokens, request=request))
-        elif bundle.behavioral_patterns:
-            notes.append("candidate_behavioral_patterns_excluded_by_default")
+        candidates.extend(_behavioral_items(durable_patterns, query_tokens=query_tokens, request=request))
+        if len(durable_patterns) < len(bundle.behavioral_patterns):
+            notes.append("candidate_behavioral_patterns_excluded_from_durable_context")
     if RetrievalDomain.TEMPORAL in domains:
-        candidates.extend(_temporal_items(bundle.temporal_context, query_tokens=query_tokens, request=request))
+        candidates.extend(_temporal_items(durable_temporal, query_tokens=query_tokens, request=request))
     if RetrievalDomain.PROJECT in domains:
         candidates.extend(_project_items(bundle.projects, query_tokens=query_tokens, request=request))
     if RetrievalDomain.WORKSPACE in domains:
@@ -249,14 +265,14 @@ def _behavioral_items(items: list[BehavioralPatternItem], *, query_tokens: set[s
             freshness_state=item.freshness_state,
         )
         score += 0.1
-        reasons.append("candidate_pattern_review_required")
+        reasons.append("approved_behavioral_pattern")
         out.append(
             RetrievedContextItem(
                 domain=RetrievalDomain.BEHAVIORAL_PATTERN,
                 item_id=item.context_id,
                 relevance_score=score,
                 reason_codes=reasons,
-                summary=f"Hypothesis: {_short_statement(item.statement, limit=150)}",
+                summary=_short_statement(item.statement, limit=150),
                 approval_status=item.approval_status.value,
                 freshness_state=item.freshness_state.value,
             )
@@ -293,13 +309,14 @@ def _temporal_items(items: list[TemporalContextItem], *, query_tokens: set[str],
 def _project_items(items: list[ProjectKnowledgeRecord], *, query_tokens: set[str], request: ContextRetrievalRequest) -> list[RetrievedContextItem]:
     out = []
     for project in items:
+        current_phase, next_focus = _safe_project_position(project)
         text_parts = [
             project.project_id,
             project.display_name,
             project.purpose,
             project.product_thesis or "",
-            project.current_phase,
-            project.next_focus or "",
+            current_phase,
+            next_focus or "",
             " ".join(decision.title + " " + decision.rationale for decision in project.decisions),
             " ".join(loop.title for loop in project.open_loops),
         ]
@@ -329,7 +346,7 @@ def _project_items(items: list[ProjectKnowledgeRecord], *, query_tokens: set[str
                 item_id=project.project_id,
                 relevance_score=score,
                 reason_codes=reasons,
-                summary=_project_summary(project),
+                summary=_project_summary(project, current_phase=current_phase, next_focus=next_focus),
                 approval_status=ContextApprovalStatus.APPROVED.value,
                 freshness_state=FreshnessState.FRESH.value,
                 project_id=project.project_id,
@@ -382,9 +399,6 @@ def _base_score(
     if approval_status == ContextApprovalStatus.APPROVED:
         score += 0.2
         reasons.append("approved_context")
-    elif approval_status == ContextApprovalStatus.CANDIDATE:
-        score += 0.05
-        reasons.append("candidate_context")
     if freshness_state == FreshnessState.FRESH:
         score += 0.2
         reasons.append("fresh_context")
@@ -394,16 +408,30 @@ def _base_score(
     return max(0.0, score), reasons or ["domain_selected"]
 
 
-def _project_summary(project: ProjectKnowledgeRecord) -> str:
-    loops = ", ".join(loop.title for loop in project.open_loops[:3])
-    risks = ", ".join(risk.title for risk in project.risks[:2])
+def _project_summary(
+    project: ProjectKnowledgeRecord,
+    *,
+    current_phase: str,
+    next_focus: str | None,
+) -> str:
     parts = [
-        f"{project.display_name}: phase={project.current_phase}",
-        f"next={project.next_focus}" if project.next_focus else "",
-        f"open_loops={loops}" if loops else "",
-        f"risks={risks}" if risks else "",
+        f"{project.display_name}: phase={current_phase}",
+        f"thesis={project.product_thesis}" if project.product_thesis else "",
+        f"next={next_focus}" if next_focus else "",
     ]
     return _short_statement("; ".join(part for part in parts if part), limit=240)
+
+
+def _approved_durable_items(items: list[Any]) -> list[Any]:
+    return [item for item in items if item.approval_status == ContextApprovalStatus.APPROVED]
+
+
+def _safe_project_position(project: ProjectKnowledgeRecord) -> tuple[str, str | None]:
+    current_phase = " ".join(str(project.current_phase or "").split())
+    next_focus = " ".join(str(project.next_focus or "").split()) or None
+    if _normalize(current_phase) == "context_engine_v0":
+        return "unknown", None
+    return current_phase or "unknown", next_focus
 
 
 def _summary_counts(items: list[RetrievedContextItem]) -> dict[str, int]:

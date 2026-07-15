@@ -306,6 +306,10 @@ def test_chat_project_status_query_uses_context_engine_packet():
     provider_prompt = services.model.last_args[0]
     assert "AYEX CONTEXT PACKET" in provider_prompt
     assert "AYEX-IA" in provider_prompt
+    assert "phase=unknown" in provider_prompt
+    assert "context_engine_v0" not in provider_prompt
+    assert "project knowledge ingestion" not in provider_prompt.lower()
+    assert "memory candidate review pipeline" not in provider_prompt.lower()
     assert out.metrics["project_ingestion_used"] is True
     assert out.metrics["project_ingestion_ok"] is True
 
@@ -465,18 +469,18 @@ def test_chat_product_vision_query_uses_context_engine_packet():
     assert "project" in out.metrics["context_selected_domains"]
 
 
-def test_chat_self_understanding_query_marks_candidate_patterns_safely():
+def test_chat_self_understanding_query_does_not_inject_candidate_patterns():
     services = _FakeServices(model_text="Bu konu gecici bir hipotez gibi ele alinmali.")
     payload = ChatRequest(text="Ben bu uzun altyapı işlerinden neden bu kadar sıkıldım?")
 
     out = asyncio.run(chat(payload, _FakeRequest(), services=services))
 
-    assert out.metrics["context_packet_used"] is True
+    assert out.metrics["context_packet_used"] is False
     assert out.metrics["context_retrieval_intent"] == "self_understanding"
-    assert out.metrics["context_candidate_pattern_count"] >= 1
+    assert out.metrics["context_candidate_pattern_count"] == 0
     provider_prompt = services.model.last_args[0]
-    assert "candidate_pattern_warning" in provider_prompt
-    assert "hypotheses for review" in provider_prompt
+    assert "candidate_pattern_warning" not in provider_prompt
+    assert "hypotheses for review" not in provider_prompt
 
 
 def test_chat_quick_local_reply_skips_model_for_trivial_greeting():

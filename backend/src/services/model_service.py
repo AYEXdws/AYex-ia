@@ -56,7 +56,8 @@ class ModelService:
 
         model_name = self._resolve_model(model)
         normalized_model = normalize_model_for_openai(model_name)
-        context = self._sanitize_history(history or [], max_turns=self.settings.model_context_turns)
+        canonical_history = self._without_trailing_current_prompt(history or [], prompt)
+        context = self._sanitize_history(canonical_history, max_turns=self.settings.model_context_turns)
         context_messages = len(context)
         token_budget = self._compute_token_budget(prompt, response_style=response_style)
         system_prompt = self._compose_system_prompt(profile_context, memory_context, response_style=response_style)
@@ -70,11 +71,7 @@ class ModelService:
 
         if self.anthropic_client and _is_claude_model(normalized_model):
             try:
-                claude_messages = context or [{"role": "user", "content": prompt}]
-                if claude_messages[-1]["role"] != "user":
-                    claude_messages = [*claude_messages, {"role": "user", "content": prompt}]
-                else:
-                    claude_messages = [*claude_messages, {"role": "assistant", "content": "."}, {"role": "user", "content": prompt}]
+                claude_messages = [*context, {"role": "user", "content": prompt}]
                 claude_result: ClaudeChatResult = self.anthropic_client.chat(
                     model=normalized_model,
                     system=system_prompt,
@@ -106,7 +103,7 @@ class ModelService:
         try:
             enriched = self._compose_direct_prompt(
                 prompt=prompt,
-                history=history or [],
+                history=context,
                 profile_context=profile_context,
                 memory_context=memory_context,
             )
@@ -187,6 +184,23 @@ class ModelService:
                 continue
             clean.append({"role": role, "content": content[:2200]})
         return clean
+
+    def _without_trailing_current_prompt(
+        self,
+        history: list[dict[str, str]],
+        prompt: str,
+    ) -> list[dict[str, str]]:
+        canonical = " ".join(prompt.split())
+        for index in range(len(history) - 1, -1, -1):
+            item = history[index]
+            role = str(item.get("role") or "").strip().lower()
+            content = str(item.get("content") or "").strip()
+            if role not in {"user", "assistant"} or not content:
+                continue
+            if role == "user" and " ".join(content.split()) == canonical:
+                return [*history[:index], *history[index + 1 :]]
+            break
+        return list(history)
 
     def _compose_system_prompt(self, profile_context: str | None, memory_context: str | None, response_style: str = "normal") -> str:
         base = self.settings.model_instructions.strip()

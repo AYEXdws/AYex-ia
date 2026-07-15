@@ -60,7 +60,9 @@ def test_ingest_real_repo_sources_safely():
     assert result.ok is True
     assert result.project_record is not None
     assert result.project_record.project_id == "ayex-ia"
-    assert result.project_record.current_phase == "context_engine_v0"
+    assert result.project_record.current_phase == "unknown"
+    assert result.project_record.next_focus is None
+    assert "canonical_project_state_unavailable" in result.warnings
     assert any(item.milestone_id == "ayex-ms-chat-context-packet-c2-v0" for item in result.project_record.milestones)
 
 
@@ -73,18 +75,37 @@ def test_missing_project_state_and_docs_fail_soft(tmp_path):
     assert all(source.used is False for source in result.source_summaries)
 
 
-def test_fixture_docs_extract_context_engine_current_focus(tmp_path):
+def test_fixture_docs_do_not_promote_historical_context_engine_phase_to_current(tmp_path):
     _write_fixture_docs(tmp_path)
 
     result = ingest_ayex_project_knowledge(tmp_path)
 
     assert result.ok is True
     assert result.project_record is not None
-    assert result.project_record.current_phase == "context_engine_v0"
-    assert "project knowledge ingestion" in str(result.project_record.next_focus)
+    assert result.project_record.current_phase == "unknown"
+    assert result.project_record.next_focus is None
     milestone_ids = {item.milestone_id for item in result.project_record.milestones}
     assert "ayex-ms-context-engine-architecture-v0" in milestone_ids
     assert "ayex-ms-chat-context-packet-c2-v0" in milestone_ids
+
+
+def test_canonical_state_supplies_current_phase_and_focus(tmp_path):
+    _write_fixture_docs(tmp_path)
+
+    result = ingest_ayex_project_knowledge(
+        tmp_path,
+        canonical_state={
+            "project_id": "ayex-ia",
+            "current_phase": "v1_quality_acceptance",
+            "current_focus": "Evaluate Daily Operator answer quality",
+        },
+    )
+
+    assert result.ok is True
+    assert result.project_record is not None
+    assert result.project_record.current_phase == "v1_quality_acceptance"
+    assert result.project_record.next_focus == "Evaluate Daily Operator answer quality"
+    assert "canonical_project_state_unavailable" not in result.warnings
 
 
 def test_extraction_is_conservative_when_sources_are_partial(tmp_path):
@@ -116,11 +137,18 @@ def test_merge_helper_enriches_runtime_bundle_without_mutating_seed():
 
 
 def test_build_runtime_context_bundle_with_project_ingestion_uses_runtime_merge():
-    bundle, result = build_runtime_context_bundle_with_project_ingestion()
+    bundle, result = build_runtime_context_bundle_with_project_ingestion(
+        canonical_state={
+            "project_id": "ayex-ia",
+            "current_phase": "v1_local_operator_candidate",
+            "next_actions": ["Run quality acceptance scenarios"],
+        }
+    )
 
     assert result.ok is True
     project = next(project for project in bundle.projects if project.project_id == "ayex-ia")
-    assert project.current_phase == "context_engine_v0"
+    assert project.current_phase == "v1_local_operator_candidate"
+    assert project.next_focus == "Run quality acceptance scenarios"
     assert any(loop.loop_id == "ayex-loop-project-knowledge-ingestion-d1-v0" for loop in project.open_loops)
 
 
@@ -135,7 +163,8 @@ def test_summary_excludes_absolute_paths_and_raw_large_file_bodies(tmp_path):
     assert "AYEX-IA is Ahmet's personal IA operating core" not in blob
     assert "The Context Engine is the primary reason" not in blob
     assert "source_count" in summary
-    assert summary["project"]["current_phase"] == "context_engine_v0"
+    assert summary["project"]["current_phase"] == "unknown"
+    assert summary["project"]["next_focus"] == ""
 
 
 def test_ingestion_does_not_mutate_fixture_files(tmp_path):

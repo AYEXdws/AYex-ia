@@ -19,6 +19,19 @@ def test_default_model_instructions_do_not_embed_old_external_sources(monkeypatc
     assert "proje-state baglamini kullan" in low
 
 
+def test_default_model_instructions_do_not_embed_user_age_or_project_facts(monkeypatch, tmp_path):
+    monkeypatch.delenv("AYEX_MODEL_INSTRUCTIONS", raising=False)
+    monkeypatch.setenv("AYEX_DATA_DIR", str(tmp_path / "data"))
+
+    instructions = load_settings().model_instructions.lower()
+
+    for stale_fact in ("17 yasinda", "amasya", "12. sinif", "yks", "mindbloom", "hal projelerini"):
+        assert stale_fact not in instructions
+    assert "saglanan profili" in instructions
+    assert "canonical proje state" in instructions
+    assert "bilinmeyen kabul et" in instructions
+
+
 def test_memory_review_auto_enqueue_defaults_disabled(monkeypatch, tmp_path):
     monkeypatch.delenv("AYEX_MEMORY_REVIEW_AUTO_ENQUEUE_ENABLED", raising=False)
     monkeypatch.setenv("AYEX_DATA_DIR", str(tmp_path / "data"))
