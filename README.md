@@ -133,6 +133,7 @@ Owner acceptance, actual data kararı ve secret-history incelemesi kapanana kada
 - [PHASES.md](PHASES.md): uzun vadeli ürün fazları
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): aktif yürütme sırası
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md): entegre teknik teslim ve doğrulama kaydı
+- [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md): geçici kopyada apply, idempotency ve backup/restore kabulü
 
 ## Kural
 

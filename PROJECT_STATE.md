@@ -232,6 +232,7 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 - Güncel backend gerçek runtime üzerinde yeniden başlatıldı; health, auth ve sekiz read-only operator/session/project/memory/action endpointi `200` döndü.
 - Values-free session dry-run: `95` legacy session, `402` migration candidate message, `0` issue; canonical session apply henüz yapılmadı.
 - Values-free memory dry-run: `1` legacy row, `1` linked canonical active/applied record, `0` orphan ve `1` prompt-eligible record.
+- Session migration geçici özel kopyada prova edildi: ilk apply `95` session/`402` message, ikinci apply `0/0`, integrity `ok`, orphan/duplicate `0`; backup restore başlangıç durumunu geri verdi.
 
 Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment üzerinden gerçek OpenAI çağrısı yaptı; credential değeri incelenmedi veya yazdırılmadı ve bütün state `/tmp` altında tutuldu. Gerçek session/memory verisi owner acceptance'ı hâlâ ayrı kapıdır.
 
@@ -239,7 +240,7 @@ Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment ü
 
 1. Kalan owner acceptance: gerçek session, memory ve action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
 2. Actual data dry-run: session ve memory count-only dry-run tamamlandı; private payload basılmadı.
-3. Data migration: session apply için backup/rollback ve exact confirmation kararı bekleniyor; bu fazda apply yapılmadı.
+3. Data migration: geçici rehearsal geçti; gerçek session apply için kalıcı backup/rollback ve exact confirmation kararı bekleniyor. Gerçek apply yapılmadı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
 5. Single-user model: mevcut SQLite domain'leri multi-tenant isolation sağlamaz.
 6. Compatibility debt: legacy JSONL, `session_memory` ve frozen core dosyaları fiziksel olarak hâlâ mevcut olabilir.
@@ -279,3 +280,4 @@ Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; owner acce
 - [README.md](README.md)
 - [ARCHITECTURE.md](ARCHITECTURE.md)
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md)
+- [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md)
