@@ -286,7 +286,7 @@ def test_build_query_context_ignores_conflicting_legacy_router_mode():
                 "version": 1,
             },
         ),
-        state=SimpleNamespace(search_long_term_memory=lambda **kwargs: []),
+        state=SimpleNamespace(search_canonical_memory_records=lambda **kwargs: []),
         intel=SimpleNamespace(),
     )
 
@@ -358,7 +358,7 @@ def test_build_query_context_places_canonical_project_before_legacy_recall():
             },
         ),
         state=SimpleNamespace(
-            search_long_term_memory=lambda **kwargs: [
+            search_canonical_memory_records=lambda **kwargs: [
                 {
                     "id": "m1",
                     "category": "decision",
@@ -415,7 +415,7 @@ def test_build_query_context_sanitizes_legacy_recall_without_hiding_canonical_st
                 "version": 4,
             },
         ),
-        state=SimpleNamespace(search_long_term_memory=lambda **kwargs: []),
+        state=SimpleNamespace(search_canonical_memory_records=lambda **kwargs: []),
         intel=SimpleNamespace(),
     )
 

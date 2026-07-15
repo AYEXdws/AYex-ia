@@ -27,7 +27,7 @@ CONTEXT_PRECEDENCE: tuple[ContextSource, ...] = (
 CONTEXT_PRECEDENCE_POLICY = (
     "Final prompt context order: current_message -> recent_session -> active_project -> "
     "approved_memory -> profile -> repo_intel. Use recent_session to interpret the current request, "
-    "but use canonical active_project for project facts. Approved memory and legacy recall must never "
+    "but use canonical active_project for project facts. Approved memory and supporting recall must never "
     "overwrite conflicting canonical Project State."
 )
 
@@ -38,7 +38,7 @@ _PRIVATE_PATH_RE = re.compile(r"(?<!\w)(?:/Users/|/home/|/private/|/var/|~/)[^\s
 _SOURCE_TRUST_POLICY = (
     "Kaynak güveni: Kullanıcının niyetini mevcut mesaj ve yakın oturumdan anla. "
     "Proje gerçeklerinde canonical Project State authoritative kaynaktır. "
-    "Legacy recalled context onunla çelişirse canonical state'i kullan; eski bilgiyi birleştirme "
+    "Supporting recalled context onunla çelişirse canonical state'i kullan; eski bilgiyi birleştirme "
     "veya güncelmiş gibi sunma."
 )
 _PROJECT_CONTEXT_MODES: frozenset[ChatMode] = frozenset(
@@ -333,7 +333,7 @@ def _load_approved_memory(
     try:
         state = getattr(services, "state")
         rows = list(
-            getattr(state, "search_long_term_memory")(
+            getattr(state, "search_canonical_memory_records")(
                 query=query,
                 project_id=project_id,
                 limit=max(1, min(10, limit)),
@@ -344,6 +344,8 @@ def _load_approved_memory(
         degraded.append("approved_memory")
         return ()
     out: list[ApprovedMemoryItem] = []
+    seen_memory_ids: set[str] = set()
+    seen_summaries: set[str] = set()
     for row in rows[: max(1, min(10, limit))]:
         summary = _clean_text(row.get("content"), limit=700)
         if not summary:
@@ -351,9 +353,16 @@ def _load_approved_memory(
         row_project_id = _clean_text(row.get("project_id"), limit=120)
         if row_project_id and not allow_project_scoped:
             continue
+        memory_id = _clean_text(row.get("id"), limit=120)
+        summary_key = _comparable(summary)
+        if (memory_id and memory_id in seen_memory_ids) or summary_key in seen_summaries:
+            continue
+        if memory_id:
+            seen_memory_ids.add(memory_id)
+        seen_summaries.add(summary_key)
         out.append(
             ApprovedMemoryItem(
-                memory_id=_clean_text(row.get("id"), limit=120),
+                memory_id=memory_id,
                 category=_clean_text(row.get("category"), limit=80),
                 summary=summary,
                 project_id=row_project_id,

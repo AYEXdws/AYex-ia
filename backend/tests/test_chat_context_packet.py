@@ -37,7 +37,7 @@ def _services():
             },
         ),
         state=SimpleNamespace(
-            search_long_term_memory=lambda **kwargs: [
+            search_canonical_memory_records=lambda **kwargs: [
                 {
                     "id": "m1",
                     "category": "decision",
@@ -81,6 +81,47 @@ def test_context_packet_has_fixed_precedence_and_deduplicates_current_message():
     assert "must never overwrite conflicting canonical Project State" in rendered
 
 
+def test_context_packet_uses_canonical_search_only_and_deduplicates_memory():
+    calls: list[dict] = []
+    services = _services()
+    services.state.search_long_term_memory = lambda **kwargs: (_ for _ in ()).throw(
+        AssertionError("legacy fallback must not run")
+    )
+    services.state.search_canonical_memory_records = lambda **kwargs: calls.append(kwargs) or [
+        {
+            "id": "canonical-1",
+            "category": "decision",
+            "content": "Use canonical memory only.",
+            "project_id": "p1",
+        },
+        {
+            "id": "canonical-1",
+            "category": "decision",
+            "content": "Use canonical memory only.",
+            "project_id": "p1",
+        },
+        {
+            "id": "canonical-2",
+            "category": "preference",
+            "content": "  Use   canonical memory only.  ",
+            "project_id": "p1",
+        },
+    ]
+
+    packet = build_chat_context_packet(
+        services,
+        current_message="Canonical memory",
+        session_id="s1",
+        user_id="ahmet",
+        mode="project_work",
+    )
+
+    assert calls == [{"query": "Canonical memory", "project_id": "p1", "limit": 4}]
+    assert len(packet.approved_memory) == 1
+    assert packet.approved_memory[0].memory_id == "canonical-1"
+    assert packet.render_provider_prompt().count("Use canonical memory only.") == 1
+
+
 def test_context_packet_loads_explicit_project_without_consulting_active_fallback():
     selected_calls: list[str] = []
     memory_projects: list[str] = []
@@ -102,7 +143,7 @@ def test_context_packet_loads_explicit_project_without_consulting_active_fallbac
         return []
 
     services.projects.get_state = get_state
-    services.state.search_long_term_memory = search_memory
+    services.state.search_canonical_memory_records = search_memory
 
     packet = build_chat_context_packet(
         services,
@@ -128,7 +169,7 @@ def test_context_packet_selected_project_provider_failure_is_fail_soft():
     services = _services()
     services.projects.list = lambda **kwargs: (_ for _ in ()).throw(AssertionError("fallback must not run"))
     services.projects.get_state = fail_state
-    services.state.search_long_term_memory = lambda **kwargs: memory_projects.append(
+    services.state.search_canonical_memory_records = lambda **kwargs: memory_projects.append(
         str(kwargs.get("project_id") or "")
     ) or []
 
@@ -180,7 +221,7 @@ def test_context_packet_fails_soft_per_local_source():
     services = SimpleNamespace(
         chat_store=SimpleNamespace(model_context=fail),
         projects=SimpleNamespace(list=fail, get_state=fail),
-        state=SimpleNamespace(search_long_term_memory=fail),
+        state=SimpleNamespace(search_canonical_memory_records=fail),
     )
 
     packet = build_chat_context_packet(

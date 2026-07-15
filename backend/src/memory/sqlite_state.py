@@ -1046,46 +1046,112 @@ class SQLiteStateStore:
                 conn.close()
         return row
 
-    def search_long_term_memory(self, *, query: str, project_id: str = "", limit: int = 6) -> list[dict[str, Any]]:
+    def search_canonical_memory_records(
+        self,
+        *,
+        query: str,
+        project_id: str = "",
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        """Return bounded prompt-safe content for active, applied canonical memories."""
+
         tokens = {token for token in query.lower().split() if len(token) >= 3}
+        selected_project_id = str(project_id or "").strip()
+        bounded_limit = max(1, min(20, int(limit or 6)))
         with self._lock:
             conn = self._connect()
             try:
                 rows = conn.execute(
                     """
-                    SELECT ltm.* FROM long_term_memory ltm
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM memory_records mr
-                        WHERE mr.long_term_memory_id = ltm.id AND mr.lifecycle_status != 'active'
-                    )
+                    SELECT
+                        mr.id AS memory_id,
+                        mr.memory_type AS category,
+                        mr.project_id AS project_id,
+                        mr.content_hash AS content_hash,
+                        ltm.memory_key AS memory_key,
+                        ltm.content AS content,
+                        ltm.weight AS weight,
+                        ltm.updated_at AS updated_at
+                    FROM memory_records mr
+                    JOIN long_term_memory ltm ON ltm.id = mr.long_term_memory_id
+                    WHERE mr.lifecycle_status = 'active'
+                      AND mr.review_status = 'applied_to_memory'
+                      AND (
+                          (? = '' AND COALESCE(mr.project_id, '') = '')
+                          OR
+                          (? <> '' AND COALESCE(mr.project_id, '') IN ('', ?))
+                      )
                     ORDER BY ltm.updated_at DESC
                     LIMIT 200
-                    """
+                    """,
+                    (selected_project_id, selected_project_id, selected_project_id),
                 ).fetchall()
             finally:
                 conn.close()
         scored: list[tuple[float, dict[str, Any]]] = []
         for row in rows:
-            item = self._long_term_row_to_dict(row)
-            score = float(item.get("weight") or 1.0)
+            item = {
+                "id": str(row["memory_id"]),
+                "category": str(row["category"] or ""),
+                "content": str(row["content"] or ""),
+                "project_id": str(row["project_id"] or ""),
+            }
+            if not item["content"].strip():
+                continue
+            score = float(row["weight"] or 1.0)
             haystack = " ".join(
                 [
                     str(item.get("category") or ""),
-                    str(item.get("memory_key") or ""),
+                    str(row["memory_key"] or ""),
                     str(item.get("content") or ""),
                     str(item.get("project_id") or ""),
                 ]
             ).lower()
-            if project_id and str(item.get("project_id") or "").strip() == project_id:
+            if selected_project_id and str(item.get("project_id") or "").strip() == selected_project_id:
                 score += 1.5
             if tokens:
                 matches = sum(1 for token in tokens if token in haystack)
-                if matches <= 0 and project_id and str(item.get("project_id") or "").strip() != project_id:
+                if (
+                    matches <= 0
+                    and selected_project_id
+                    and str(item.get("project_id") or "").strip() != selected_project_id
+                ):
                     continue
                 score += matches * 0.9
-            scored.append((score, item))
-        scored.sort(key=lambda pair: (pair[0], pair[1].get("updated_at", "")), reverse=True)
-        return [item for _, item in scored[: max(1, min(20, int(limit or 6)))]]
+            scored.append(
+                (
+                    score,
+                    {
+                        **item,
+                        "_content_hash": str(row["content_hash"] or ""),
+                        "_updated_at": str(row["updated_at"] or ""),
+                    },
+                )
+            )
+        scored.sort(key=lambda pair: (pair[0], pair[1]["_updated_at"]), reverse=True)
+
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for _, item in scored:
+            dedupe_key = item["_content_hash"] or "|".join(
+                (
+                    item["category"].strip().lower(),
+                    item["project_id"].strip().lower(),
+                    " ".join(item["content"].lower().split()),
+                )
+            )
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+            out.append({key: item[key] for key in ("id", "category", "content", "project_id")})
+            if len(out) >= bounded_limit:
+                break
+        return out
+
+    def search_long_term_memory(self, *, query: str, project_id: str = "", limit: int = 6) -> list[dict[str, Any]]:
+        """Compatibility alias; legacy-only rows are intentionally not searchable."""
+
+        return self.search_canonical_memory_records(query=query, project_id=project_id, limit=limit)
 
     def apply_memory_record(
         self,
