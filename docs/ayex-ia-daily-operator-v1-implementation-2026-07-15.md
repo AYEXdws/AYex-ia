@@ -1,8 +1,8 @@
 # AYEX-IA Daily Operator V1 Implementation ve Handoff
 
 - Date: 2026-07-15
-- Integrated Reference: `codex/ayex-v1-integration`
-- Documentation Branch: `codex/ayex-v1-docs`
+- Integrated Reference: `codex/ayex-v1-local`
+- Documentation State: Updated on `codex/ayex-v1-local`
 - Product State: Local V1 candidate, not released
 - Mutation State: No real data migration, no push, no deployment
 
@@ -582,11 +582,11 @@ Gate şunları çalıştırır:
 2026-07-15 final integrated gate sonucu:
 
 - Python compile: geçti
-- Full backend: `950 passed`
+- Full backend: `955 passed`
 - Full frontend: `96 passed`
 - Frontend production build: geçti
 - Scoped `git diff --check`: geçti
-- Bilinen build notu: ana frontend chunk `503.06 kB`; işlevsel hata değil, performans borcudur
+- Ana frontend chunk: `115.31 kB`; önceki Vite chunk-size uyarısı giderildi
 
 ### Owner acceptance durumu
 
@@ -600,12 +600,15 @@ Geçen izole browser smoke:
 - teknik sayaçların yalnız Sistem görünümünde kalması
 - yatay/dikey document overflow olmaması
 - browser console error sayısı `0`
+- gerçek OpenAI native stream ile kısa `Hazırım.` cevabı başarılı
+- reload sonrası konuşma alanında `1` user ve `1` assistant mesajı; canonical DB'de `2` mesaj, legacy `session_memory` içinde `0` yeni satır
+- temiz `AYEX_DATA_DIR` ile memory, approval ve patch sayaçları `0`; repo `.ayex` verisi izole runtime'a sızmadı
 
 Kalan gerçek-data/provider acceptance:
 
-- desktop login ve session restore
+- gerçek kullanıcı verisiyle desktop login ve session restore
 - mobile navigation/composer ve overflow
-- provider-native delta ve cancel/retry davranışı
+- provider-native cancel/retry davranışı
 - Plan create proposal, apply/reject/undo
 - Daily Operator personal-first focus
 - focus pin/clear
@@ -620,13 +623,13 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
-| Owner browser acceptance | Kısmi | Temel izole desktop/mobile smoke geçti; provider/session/memory/action gerçek-data senaryoları kalıyor |
+| Owner browser acceptance | Kısmi | Temel desktop/mobile ve izole gerçek-provider/session smoke geçti; cancel/retry ve gerçek-data memory/action senaryoları kalıyor |
 | Actual session dry-run | Karar bekliyor | Owner values-free/count-only çalıştırmaya izin verir veya reddeder |
 | Actual memory inventory | Karar bekliyor | Owner explicit DB/seed kaynaklarıyla read-only inventory kararını verir |
 | Real data migration | Yapılmadı | Dry-run review, backup/rollback plan ve ayrı confirmation |
 | Secret history / remote release | Açık | History exposure ve push/deploy kararı güvenlik incelemesiyle kapanır |
 | Single-user state model | Bilinçli sınır | Multi-user istenirse tenant-aware schema/auth redesign |
-| Provider native support | Runtime bağımlı | Configured provider/model ile owner acceptance ve latency ölçümü |
+| Provider native support | Kısmi geçti | OpenAI native kısa stream yaklaşık `2.5 s` içinde geçti; cancel/retry kabulü kaldı |
 | Plan update/archive UX | Kısmi | Backend contract mevcut; first-class UI akışı ayrı ürün kararı |
 | Local model | Post-V1 | Routing, quality, privacy ve fallback contract |
 | Physical/public surfaces | Post-V1 | Ayrı device/public trust ve deployment contract |
@@ -638,8 +641,8 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak, fakat izinsiz data mutation yapmamak.
 
 - kod değişirse integrated release gate'i tekrar çalıştır
-- kalan provider/session/memory/action owner acceptance
-- provider-native stream/cancel kabulü
+- kalan gerçek-data session/memory/action owner acceptance
+- provider-native cancel/retry kabulü
 - Plan ve Daily Operator kabulü
 - actual session/memory dry-run izin kararı
 - no apply, no push, no deployment

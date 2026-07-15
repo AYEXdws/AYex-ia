@@ -1,7 +1,7 @@
 # AYEX-IA PROJECT STATE
 
 - Last Updated: 2026-07-15
-- Reference Branch: `codex/ayex-v1-integration`
+- Reference Branch: `codex/ayex-v1-local`
 - Owner: Ahmet / AYEXdws
 - Status: Local V1 Daily Operator candidate; not released, not pushed
 - Operating Model: Local-first, bearer-protected, single-user
@@ -18,7 +18,7 @@ AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değ
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Son commitlerden sonra owner browser acceptance, gerçek veri dry-run kararı ve secret-history kararı tamamlanmamıştır.
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. İzole gerçek-provider streaming ve canonical session reload kabulü tamamlandı; provider cancel/retry, gerçek veri dry-run kararı ve secret-history kararı hâlâ açıktır.
 
 Push ve release; owner acceptance, actual data kararı ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
 
@@ -221,17 +221,19 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 2026-07-15 tarihinde güncel integrated branch üzerinde:
 
 - `./scripts/verify_v1_local.sh` geçti.
-- Full backend: `950 passed`.
+- Full backend: `955 passed`.
 - Full frontend: `96 passed`.
 - Production build ve scoped `git diff --check` geçti.
+- Ana frontend chunk `115.31 kB` oldu; önceki chunk-size uyarısı giderildi.
 - `1280x800` ve `390x844` izole browser smoke geçti: login, Daily Operator focus pinleme, Plan lazy-load, Sistem görünümü, composer erişilebilirliği ve overflow doğrulandı.
+- Ek izole provider smoke'ta kısa native stream cevabı tek kez gösterildi; reload sonrası `1` user ve `1` assistant mesajı kaldı, legacy `session_memory` yazımı `0` oldu ve boş runtime action sayacı `0` döndü.
 - Tarayıcı konsolunda hata görülmedi.
 
-Bu doğrulama gerçek `.ayex`, `.env`, credential veya provider network çağrısı kullanmadı. Model-native first-token/cancel davranışı gerçek provider ile ve gerçek session/memory verisiyle owner acceptance hâlâ ayrı kapıdır.
+Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment üzerinden gerçek OpenAI çağrısı yaptı; credential değeri incelenmedi veya yazdırılmadı ve bütün state `/tmp` altında tutuldu. Provider cancel/retry ile gerçek session/memory verisi owner acceptance'ı hâlâ ayrı kapıdır.
 
 ## 12. Açık Riskler ve Kararlar
 
-1. Kalan owner acceptance: provider-native stream/cancel, gerçek session restore ve gerçek memory/action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
+1. Kalan owner acceptance: provider-native cancel/retry ile gerçek session, memory ve action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
 2. Actual data dry-run: gerçek session/memory kaynaklarında values-free dry-run çalıştırma kararı verilmedi.
 3. Data migration: dry-run sonucu olmadan apply düşünülmez; bu fazda apply yapılmadı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
@@ -244,7 +246,7 @@ Bu doğrulama gerçek `.ayex`, `.env`, credential veya provider network çağrı
 ### Faz 1: V1 Owner Acceptance ve Read-only Data Decision
 
 - Geçen local release gate'i kod değişirse yeniden çalıştır.
-- Desktop/mobile temel smoke tamamlandı; gerçek provider stream/cancel, session restore, memory ve document lifecycle owner acceptance'ını tamamla.
+- Desktop/mobile temel smoke ve izole gerçek-provider stream/session reload tamamlandı; cancel/retry, gerçek kullanıcı session restore, memory ve document lifecycle owner acceptance'ını tamamla.
 - Gerçek session ve memory için values-free dry-run izni konusunda owner kararı al.
 - Bu fazda data apply, push veya deployment yapma.
 
