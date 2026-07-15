@@ -20,17 +20,6 @@ def test_custom_data_dir_isolates_operator_and_action_metadata(tmp_path, monkeyp
     _configure_isolated_runtime(monkeypatch, isolated_data)
 
     monkeypatch.setattr(operator_route, "PROJECT_ROOT", fake_project)
-    monkeypatch.setattr(actions_review_route, "ACTION_APPROVAL_LOG_PATH", repo_data / "action_approvals.jsonl")
-    monkeypatch.setattr(actions_review_route, "ACTION_AUDIT_LOG_PATH", repo_data / "action_audit.jsonl")
-    monkeypatch.setattr(actions_review_route, "PATCH_PROPOSAL_DIR", repo_data / "patch_proposals")
-    monkeypatch.setattr(actions_review_route, "PATCH_APPLY_EVENT_PATH", repo_data / "patch_apply_events.jsonl")
-    monkeypatch.setattr(actions_review_route, "PATCH_RECOVERY_EVENT_PATH", repo_data / "patch_recovery_events.jsonl")
-    monkeypatch.setattr(action_route, "ACTION_APPROVAL_LOG_PATH", repo_data / "action_approvals.jsonl")
-    monkeypatch.setattr(action_route, "ACTION_AUDIT_LOG_PATH", repo_data / "action_audit.jsonl")
-    monkeypatch.setattr(action_route, "PATCH_PROPOSAL_DIR", repo_data / "patch_proposals")
-    monkeypatch.setattr(action_route, "PATCH_BACKUP_ROOT", repo_data / "patch_backups")
-    monkeypatch.setattr(action_route, "PATCH_APPLY_EVENT_PATH", repo_data / "patch_apply_events.jsonl")
-
     status = operator_route.operator_status()
     review = actions_review_route.review_actions()
     snapshot = snapshot_route.operator_snapshot()
@@ -57,6 +46,27 @@ def test_custom_data_dir_isolates_operator_and_action_metadata(tmp_path, monkeyp
     assert action_paths.patch_proposal_dir == isolated_data / "patch_proposals"
     assert action_paths.patch_backup_root == isolated_data / "patch_backups"
     assert action_paths.patch_apply_event_path == isolated_data / "patch_apply_events.jsonl"
+
+
+def test_explicit_action_path_overrides_remain_testable_with_configured_data_dir(tmp_path, monkeypatch):
+    isolated_data = tmp_path / "isolated" / "data"
+    explicit_data = tmp_path / "explicit"
+    _configure_isolated_runtime(monkeypatch, isolated_data)
+
+    monkeypatch.setattr(action_route, "ACTION_APPROVAL_LOG_PATH", explicit_data / "approvals.jsonl")
+    monkeypatch.setattr(action_route, "PATCH_PROPOSAL_DIR", explicit_data / "proposals")
+    monkeypatch.setattr(actions_review_route, "ACTION_APPROVAL_LOG_PATH", explicit_data / "approvals.jsonl")
+    monkeypatch.setattr(actions_review_route, "PATCH_PROPOSAL_DIR", explicit_data / "proposals")
+
+    action_paths = action_route._action_runtime_paths()
+    review_paths = actions_review_route._action_runtime_paths()
+
+    assert action_paths.action_approval_log_path == explicit_data / "approvals.jsonl"
+    assert action_paths.patch_proposal_dir == explicit_data / "proposals"
+    assert action_paths.action_audit_log_path == isolated_data / "action_audit.jsonl"
+    assert review_paths.action_approval_log_path == explicit_data / "approvals.jsonl"
+    assert review_paths.patch_proposal_dir == explicit_data / "proposals"
+    assert review_paths.action_audit_log_path == isolated_data / "action_audit.jsonl"
 
 
 def test_explicit_empty_data_dir_fails_closed(monkeypatch):

@@ -30,7 +30,7 @@ from backend.src.actions.execution_contract import build_agent_execution_contrac
 from backend.src.actions.patch_apply import PATCH_APPLY_SCOPE, execute_patch_apply
 from backend.src.actions.patch_approval import PATCH_APPROVAL_CREATE_SCOPE, parse_patch_approval_request, patch_binding_summary
 from backend.src.actions.result_report import build_agent_result_report, summarize_agent_result_report
-from backend.src.config.runtime_paths import RuntimePaths, data_dir_is_configured, resolve_runtime_paths
+from backend.src.config.runtime_paths import RuntimePaths, resolve_runtime_paths
 from backend.src.routes.deps import get_services
 from backend.src.schemas import ActionRequest, ActionResponse
 from backend.src.services.container import BackendServices
@@ -46,26 +46,54 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 ACTION_EXTERNAL_INTEL_ENABLED = False
-ACTION_AUDIT_LOG_PATH = Path(".ayex/action_audit.jsonl")
-ACTION_APPROVAL_LOG_PATH = Path(".ayex/action_approvals.jsonl")
-PATCH_PROPOSAL_DIR = Path(".ayex/patch_proposals")
+_DEFAULT_ACTION_AUDIT_LOG_PATH = Path(".ayex/action_audit.jsonl")
+_DEFAULT_ACTION_APPROVAL_LOG_PATH = Path(".ayex/action_approvals.jsonl")
+_DEFAULT_PATCH_PROPOSAL_DIR = Path(".ayex/patch_proposals")
+_DEFAULT_PATCH_BACKUP_ROOT = Path(".ayex/patch_backups")
+_DEFAULT_PATCH_APPLY_EVENT_PATH = Path(".ayex/patch_apply_events.jsonl")
+ACTION_AUDIT_LOG_PATH = _DEFAULT_ACTION_AUDIT_LOG_PATH
+ACTION_APPROVAL_LOG_PATH = _DEFAULT_ACTION_APPROVAL_LOG_PATH
+PATCH_PROPOSAL_DIR = _DEFAULT_PATCH_PROPOSAL_DIR
 PATCH_APPLY_PROJECT_ROOT = Path(".")
-PATCH_BACKUP_ROOT = Path(".ayex/patch_backups")
-PATCH_APPLY_EVENT_PATH = Path(".ayex/patch_apply_events.jsonl")
+PATCH_BACKUP_ROOT = _DEFAULT_PATCH_BACKUP_ROOT
+PATCH_APPLY_EVENT_PATH = _DEFAULT_PATCH_APPLY_EVENT_PATH
 V1_ACTION_EXECUTION_REASON = "action_execution_not_available"
+
+
+def _explicit_path_or_configured(*, configured: Path, current: Path, default: Path) -> Path:
+    current_path = Path(current)
+    return configured if current_path == default else current_path
 
 
 def _action_runtime_paths() -> RuntimePaths:
     paths = resolve_runtime_paths()
-    if data_dir_is_configured():
-        return paths
     return replace(
         paths,
-        action_approval_log_path=Path(ACTION_APPROVAL_LOG_PATH),
-        action_audit_log_path=Path(ACTION_AUDIT_LOG_PATH),
-        patch_proposal_dir=Path(PATCH_PROPOSAL_DIR),
-        patch_backup_root=Path(PATCH_BACKUP_ROOT),
-        patch_apply_event_path=Path(PATCH_APPLY_EVENT_PATH),
+        action_approval_log_path=_explicit_path_or_configured(
+            configured=paths.action_approval_log_path,
+            current=ACTION_APPROVAL_LOG_PATH,
+            default=_DEFAULT_ACTION_APPROVAL_LOG_PATH,
+        ),
+        action_audit_log_path=_explicit_path_or_configured(
+            configured=paths.action_audit_log_path,
+            current=ACTION_AUDIT_LOG_PATH,
+            default=_DEFAULT_ACTION_AUDIT_LOG_PATH,
+        ),
+        patch_proposal_dir=_explicit_path_or_configured(
+            configured=paths.patch_proposal_dir,
+            current=PATCH_PROPOSAL_DIR,
+            default=_DEFAULT_PATCH_PROPOSAL_DIR,
+        ),
+        patch_backup_root=_explicit_path_or_configured(
+            configured=paths.patch_backup_root,
+            current=PATCH_BACKUP_ROOT,
+            default=_DEFAULT_PATCH_BACKUP_ROOT,
+        ),
+        patch_apply_event_path=_explicit_path_or_configured(
+            configured=paths.patch_apply_event_path,
+            current=PATCH_APPLY_EVENT_PATH,
+            default=_DEFAULT_PATCH_APPLY_EVENT_PATH,
+        ),
     )
 
 

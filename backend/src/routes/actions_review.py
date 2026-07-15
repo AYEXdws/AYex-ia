@@ -17,7 +17,7 @@ from backend.src.actions.approval_store import (
     load_approval_state,
     load_approval_states,
 )
-from backend.src.config.runtime_paths import RuntimePaths, data_dir_is_configured, resolve_runtime_paths
+from backend.src.config.runtime_paths import RuntimePaths, resolve_runtime_paths
 from backend.src.schemas import (
     ActionReviewDecisionRequest,
     ActionReviewDecisionResponse,
@@ -32,11 +32,16 @@ router = APIRouter()
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 AYEX_DIR = PROJECT_ROOT / ".ayex"
-ACTION_APPROVAL_LOG_PATH = AYEX_DIR / "action_approvals.jsonl"
-ACTION_AUDIT_LOG_PATH = AYEX_DIR / "action_audit.jsonl"
-PATCH_PROPOSAL_DIR = AYEX_DIR / "patch_proposals"
-PATCH_APPLY_EVENT_PATH = AYEX_DIR / "patch_apply_events.jsonl"
-PATCH_RECOVERY_EVENT_PATH = AYEX_DIR / "patch_recovery_events.jsonl"
+_DEFAULT_ACTION_APPROVAL_LOG_PATH = AYEX_DIR / "action_approvals.jsonl"
+_DEFAULT_ACTION_AUDIT_LOG_PATH = AYEX_DIR / "action_audit.jsonl"
+_DEFAULT_PATCH_PROPOSAL_DIR = AYEX_DIR / "patch_proposals"
+_DEFAULT_PATCH_APPLY_EVENT_PATH = AYEX_DIR / "patch_apply_events.jsonl"
+_DEFAULT_PATCH_RECOVERY_EVENT_PATH = AYEX_DIR / "patch_recovery_events.jsonl"
+ACTION_APPROVAL_LOG_PATH = _DEFAULT_ACTION_APPROVAL_LOG_PATH
+ACTION_AUDIT_LOG_PATH = _DEFAULT_ACTION_AUDIT_LOG_PATH
+PATCH_PROPOSAL_DIR = _DEFAULT_PATCH_PROPOSAL_DIR
+PATCH_APPLY_EVENT_PATH = _DEFAULT_PATCH_APPLY_EVENT_PATH
+PATCH_RECOVERY_EVENT_PATH = _DEFAULT_PATCH_RECOVERY_EVENT_PATH
 MAX_REVIEW_ITEMS = 10
 MAX_TEXT_CHARS = 140
 
@@ -280,16 +285,39 @@ def _read_low_risk_proposals(db_path: str | Path) -> tuple[list[dict[str, Any]],
 
 def _action_runtime_paths() -> RuntimePaths:
     paths = resolve_runtime_paths(default_data_dir=AYEX_DIR)
-    if data_dir_is_configured():
-        return paths
     return replace(
         paths,
-        action_approval_log_path=Path(ACTION_APPROVAL_LOG_PATH),
-        action_audit_log_path=Path(ACTION_AUDIT_LOG_PATH),
-        patch_proposal_dir=Path(PATCH_PROPOSAL_DIR),
-        patch_apply_event_path=Path(PATCH_APPLY_EVENT_PATH),
-        patch_recovery_event_path=Path(PATCH_RECOVERY_EVENT_PATH),
+        action_approval_log_path=_explicit_path_or_configured(
+            configured=paths.action_approval_log_path,
+            current=ACTION_APPROVAL_LOG_PATH,
+            default=_DEFAULT_ACTION_APPROVAL_LOG_PATH,
+        ),
+        action_audit_log_path=_explicit_path_or_configured(
+            configured=paths.action_audit_log_path,
+            current=ACTION_AUDIT_LOG_PATH,
+            default=_DEFAULT_ACTION_AUDIT_LOG_PATH,
+        ),
+        patch_proposal_dir=_explicit_path_or_configured(
+            configured=paths.patch_proposal_dir,
+            current=PATCH_PROPOSAL_DIR,
+            default=_DEFAULT_PATCH_PROPOSAL_DIR,
+        ),
+        patch_apply_event_path=_explicit_path_or_configured(
+            configured=paths.patch_apply_event_path,
+            current=PATCH_APPLY_EVENT_PATH,
+            default=_DEFAULT_PATCH_APPLY_EVENT_PATH,
+        ),
+        patch_recovery_event_path=_explicit_path_or_configured(
+            configured=paths.patch_recovery_event_path,
+            current=PATCH_RECOVERY_EVENT_PATH,
+            default=_DEFAULT_PATCH_RECOVERY_EVENT_PATH,
+        ),
     )
+
+
+def _explicit_path_or_configured(*, configured: Path, current: Path, default: Path) -> Path:
+    current_path = Path(current)
+    return configured if current_path == default else current_path
 
 
 def _patch_unsafe_reasons(safety: dict[str, Any]) -> list[str]:
