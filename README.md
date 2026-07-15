@@ -102,7 +102,7 @@ Kökte ayrı bir `firmware/` dizini yoktur. Eski `automation/n8n`, public page v
 - Session data migration önce dry-run raporu ile değerlendirilir.
 - `--apply` ancak owner kararı, mevcut olmayan explicit backup path ve `APPLY_CANONICAL_SESSION_MIGRATION` confirmation token ile çalıştırılabilir.
 - Memory envanteri yalnız values-free dry-run'dır; apply yolu yoktur.
-- Bu branchte gerçek `.ayex` veya kullanıcı payload'ı okunmadı ve gerçek data migration çalıştırılmadı. Provider smoke sırasında runtime mevcut environment yapılandırmasını yükledi; credential değeri incelenmedi, yazdırılmadı veya dokümana alınmadı.
+- 2026-07-15 tarihinde gerçek `.ayex` üzerinde yalnız values-free/count-only session ve memory dry-run çalıştırıldı. İçerik, mesaj, evidence veya credential yazdırılmadı; apply/migration çalıştırılmadı. Provider smoke sırasında runtime mevcut environment yapılandırmasını yükledi; credential değeri incelenmedi, yazdırılmadı veya dokümana alınmadı.
 
 ## Yerel Doğrulama
 
@@ -120,7 +120,7 @@ Script compile, backend testleri, frontend testleri, production build ve scoped 
 ## Açık Kararlar
 
 1. Gerçek provider streaming, cancel/retry ve izole canonical session restore geçti; gerçek kullanıcı verisine bağlı restore için kalan owner acceptance tamamlanmalı.
-2. Gerçek session ve memory verisi için yalnız dry-run envanterinin çalıştırılıp çalıştırılmayacağı owner tarafından kararlaştırılmalı.
+2. Gerçek session/memory values-free dry-run tamamlandı. Session migration için backup, rollback ve exact apply onayı verilip verilmeyeceği owner tarafından kararlaştırılmalı.
 3. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
 4. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
 

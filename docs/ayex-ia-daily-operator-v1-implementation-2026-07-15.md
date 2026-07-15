@@ -604,6 +604,9 @@ Geçen izole browser smoke:
 - reload sonrası konuşma alanında `1` user ve `1` assistant mesajı; canonical DB'de `2` mesaj, legacy `session_memory` içinde `0` yeni satır
 - uzun native stream ilk delta sonrası kesildiğinde assistant persistence yapılmadı; aynı idempotency anahtarlı retry sonunda yalnız `1` user ve `1` assistant mesajı oluştu
 - temiz `AYEX_DATA_DIR` ile memory, approval ve patch sayaçları `0`; repo `.ayex` verisi izole runtime'a sızmadı
+- güncel backend gerçek runtime üzerinde yeniden başlatıldı; health/auth ve read-only operator/session/project/memory/action endpointleri `200` döndü
+- gerçek session values-free dry-run: `95` legacy session, `402` migration candidate message ve `0` issue
+- gerçek memory values-free dry-run: `1` legacy row, `1` linked active/applied canonical record, `0` orphan
 
 Kalan gerçek-data/provider acceptance:
 
@@ -624,8 +627,8 @@ Push ve release; latest owner browser acceptance, actual data dry-run/migration 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
 | Owner browser acceptance | Kısmi | Temel desktop/mobile ve izole gerçek-provider/session/cancel smoke geçti; gerçek-data memory/action senaryoları kalıyor |
-| Actual session dry-run | Karar bekliyor | Owner values-free/count-only çalıştırmaya izin verir veya reddeder |
-| Actual memory inventory | Karar bekliyor | Owner explicit DB/seed kaynaklarıyla read-only inventory kararını verir |
+| Actual session dry-run | Geçti | `95` legacy session, `402` candidate message, `0` issue; apply yapılmadı |
+| Actual memory inventory | Geçti | `1` legacy row canonical kayda bağlı, orphan yok; seed kaynağı istenmedi |
 | Real data migration | Yapılmadı | Dry-run review, backup/rollback plan ve ayrı confirmation |
 | Secret history / remote release | Açık | History exposure ve push/deploy kararı güvenlik incelemesiyle kapanır |
 | Single-user state model | Bilinçli sınır | Multi-user istenirse tenant-aware schema/auth redesign |
@@ -643,7 +646,7 @@ Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak,
 - kod değişirse integrated release gate'i tekrar çalıştır
 - kalan gerçek-data session/memory/action owner acceptance
 - Plan ve Daily Operator kabulü
-- actual session/memory dry-run izin kararı
+- tamamlanan dry-run sonuçlarının migration kararına bağlanması
 - no apply, no push, no deployment
 
 ### Faz 2: Migration ve Release Kararı

@@ -18,7 +18,7 @@ AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değ
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. İzole gerçek-provider streaming, cancel/retry ve canonical session reload kabulü tamamlandı; gerçek veri dry-run kararı ve secret-history kararı hâlâ açıktır.
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. İzole gerçek-provider streaming, cancel/retry ve canonical session reload kabulü ile gerçek-data values-free dry-run tamamlandı; session migration apply ve secret-history kararları hâlâ açıktır.
 
 Push ve release; owner acceptance, actual data kararı ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
 
@@ -229,14 +229,17 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 - Ek izole provider smoke'ta kısa native stream cevabı tek kez gösterildi; reload sonrası `1` user ve `1` assistant mesajı kaldı, legacy `session_memory` yazımı `0` oldu ve boş runtime action sayacı `0` döndü.
 - Uzun native stream ilk delta sonrası kesildiğinde yarım assistant cevabı persist edilmedi. Aynı idempotency anahtarıyla retry sonunda `1` user ve `1` assistant mesajı kaldı; legacy yazım yine `0` oldu.
 - Tarayıcı konsolunda hata görülmedi.
+- Güncel backend gerçek runtime üzerinde yeniden başlatıldı; health, auth ve sekiz read-only operator/session/project/memory/action endpointi `200` döndü.
+- Values-free session dry-run: `95` legacy session, `402` migration candidate message, `0` issue; canonical session apply henüz yapılmadı.
+- Values-free memory dry-run: `1` legacy row, `1` linked canonical active/applied record, `0` orphan ve `1` prompt-eligible record.
 
 Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment üzerinden gerçek OpenAI çağrısı yaptı; credential değeri incelenmedi veya yazdırılmadı ve bütün state `/tmp` altında tutuldu. Gerçek session/memory verisi owner acceptance'ı hâlâ ayrı kapıdır.
 
 ## 12. Açık Riskler ve Kararlar
 
 1. Kalan owner acceptance: gerçek session, memory ve action kayıtları kullanıcı verisi üzerinde henüz kabul edilmedi.
-2. Actual data dry-run: gerçek session/memory kaynaklarında values-free dry-run çalıştırma kararı verilmedi.
-3. Data migration: dry-run sonucu olmadan apply düşünülmez; bu fazda apply yapılmadı.
+2. Actual data dry-run: session ve memory count-only dry-run tamamlandı; private payload basılmadı.
+3. Data migration: session apply için backup/rollback ve exact confirmation kararı bekleniyor; bu fazda apply yapılmadı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
 5. Single-user model: mevcut SQLite domain'leri multi-tenant isolation sağlamaz.
 6. Compatibility debt: legacy JSONL, `session_memory` ve frozen core dosyaları fiziksel olarak hâlâ mevcut olabilir.
@@ -248,7 +251,7 @@ Temel smoke gerçek `.ayex` kullanmadı. Ek provider smoke mevcut environment ü
 
 - Geçen local release gate'i kod değişirse yeniden çalıştır.
 - Desktop/mobile temel smoke ile izole gerçek-provider stream, cancel/retry ve session reload tamamlandı; gerçek kullanıcı session restore, memory ve document lifecycle owner acceptance'ını tamamla.
-- Gerçek session ve memory için values-free dry-run izni konusunda owner kararı al.
+- Tamamlanan dry-run sayılarını owner ile değerlendir; session migration için backup/rollback ve exact apply kararı al.
 - Bu fazda data apply, push veya deployment yapma.
 
 ### Faz 2: Release ve Migration Kararı
