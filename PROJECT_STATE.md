@@ -1,289 +1,273 @@
-# AYEX-IA — PROJECT STATE
-
-Last Updated: 2026-07-14
-Owner: Ahmet / AYEXdws
-Status: V1 local operator candidate; not released
-Project Type: Layered cognitive system with physical, personal, and public surfaces
-
----
-Related Core Docs:
-- CORE_IDENTITY.md
-- VISION.md
-- PHASES.md
-- ARCHITECTURE.md
-
-## 1. Project Definition
-
-AYEX-IA, sıradan bir yapay zeka asistanı değildir.
-AYEX-IA aynı zamanda yalnızca bir project manager, project executor veya Codex clone değildir.
-
-Bu proje; fiziksel donanım (ESP32, mikrofon, hoparlör ve ileride sensörler), dijital bilişsel çekirdek (hafıza, analiz, görev yürütme, araç kullanımı) ve kamusal çıktı yüzeyi (ayexdws.com.tr üzerinde analiz, haber, içgörü ve sunum katmanı) arasında kurulan çok katmanlı bir varlık sistemidir.
-
-Ana kimlik:
-AYEX-IA, Ahmet'in personal IA operating core'udur. Bu çekirdek context, memory, decisions, tasks, safe actions, digital workflows, personal reasoning ve gelecekteki device/tool entegrasyonlarını yönetir.
-
-Bu sistemin amacı yalnızca cevap vermek değil:
-- Ahmet’in düşünme stilini teknolojiye dönüştürmek,
-- Ahmet’in zihinsel ve operasyonel kapasitesini genişletmek,
-- Ahmet'in en net stratejik düşünme stiline doğru hareket etmek,
-- bağlamı ve hafızayı güvenilir taşımak,
-- karar ve task state'lerini yönetmek,
-- dış dünyadan veri toplayıp anlamlı içgörüye çevirmek,
-- gerektiğinde Ahmet’e yardımcı olmak,
-- gerektiğinde Ahmet’i temsil etmek,
-- gerektiğinde kamusal yüzeyde değer üretmektir.
-
----
-
-## 2. Origin Story
-
-Projenin çıkış noktası, YouTube’da görülen bir örnekten sonra fiziksel bir sesli zihin arayüzü kurma fikridir.
-
-İlk kıvılcım:
-- ESP32
-- mikrofon modülü
-- hoparlör modülü
-- yerel cihazla entegrasyon
-- sesli AI etkileşimi
-
-Ahmet bu sistemi yalnızca tekrar etmek istemedi.
-Zamanla fikir büyüdü ve sistem, tek bir konuşan cihaz olmaktan çıkarak:
-- fiziksel bedeni olan,
-- dijital zekâ katmanına sahip,
-- kişisel bağlamla çalışan,
-- kamusal içerik üretebilen
-bir yapıya evrildi.
-
----
-
-## 3. Core Identity
-
-AYEX-IA:
-- sadece araç değildir,
-- sadece chatbot değildir,
-- sadece otomasyon sistemi değildir,
-- sadece haber motoru değildir.
-- sadece proje takip sistemi değildir.
-- sadece Codex benzeri proje executor'ı değildir.
-
-AYEX-IA, Ahmet’in dikkat tarzını, estetik imzasını, anlam arayışını, kurucu iradesini ve seçici zihinsel filtresini teknoloji içinde taşıyan bir çekirdek sistemdir.
-
-Sistem Ahmet’in karikatürü olmayacak;
-onun değer yapısını ve zihinsel ilkesini taşıyacaktır.
-
-Proje yürütme ve kod üretimi bu sistemde önemli bir capability module'dur; fakat project-state bütün sistemin kendisi değil, state domain'lerinden biridir.
-
----
-
-## 4. System Axes
-
-### A. Physical Axis
-Dünyayla doğrudan temas eden beden.
-
-Current / possible elements:
-- ESP32
-- microphone module
-- speaker module
-- MacBook local integration
-- future Raspberry Pi integration
-- future sensors for expanded context reading
-
-### B. Cognitive Axis
-Düşünme, analiz, hafıza ve görev yürütme çekirdeği.
-
-Includes:
-- models
-- memory/context logic
-- reasoning
-- personal decisions
-- tasks and routines
-- task execution
-- tool usage
-- project assistance
-- software production support
-- user-aware interaction
-
-Primary runtime surfaces:
-- `/chat`: düşünme, konuşma, context, memory ve karar yüzeyi
-- `/action`: güvenli execution, tool kullanımı ve onaylı aksiyon yüzeyi
-
-Future state domains:
-- goals
-- routines
-- personal decisions
-- business ops
-- devices
-- creative work
-- research
-- projects
-
-### C. Public Axis
-Dış dünyaya sunulan değer ve görünür yüz.
-
-Main surface:
-- `ayexdws.com.tr`
-
-Possible public outputs:
-- crypto/piyasa analizi
-- haber akışları
-- anlamlandırılmış veri sunumları
-- gösterim panelleri
-- curated insight pages
-
----
-
-## 5. Current Vision
-
-Uzun vadede AYEX-IA:
-- Ahmet’in kişisel sistem çekirdeği olacak,
-- context, memory, decisions, tasks ve safe actions yönetecek,
-- yazılım ve araştırma işlerinde destek verecek,
-- kamusal bilgi yüzeyi üretecek,
-- fiziksel cihaz üzerinden de etkileşim kuracak,
-- ileride daha otonom iş akışları üstlenebilecek.
-
-Ancak bu vizyonun tamamı tek seferde inşa edilmeyecek.
-Sistem, çekirdekten dış halkalara doğru büyütülecek.
-
----
-
-## 6. Current Technical Reality
-
-### Physical Reality
-- ESP32 modülü alındı
-- mikrofon ve hoparlör modülleri bağlandı
-- MacBook üzerinde lokal entegrasyon denendi / kuruldu
-
-### Server Reality
-- ayrı bir sunucu satın alındı / kullanılmak isteniyor
-- amaç: fiziksel cihaz + güçlü model + web yüzeyi arasında birleşik yapı kurmak
-
-### Runtime Reality
-- Backend API: `backend/src/index.py`
-- Frontend: `frontend/src/*`
-- Compatibility wrapper: `src/ayex_api/server.py`
-- Canonical operator packet: `GET /operator/snapshot`
-- Session continuity: chat JSONL + SQLite fallback
-- Project, decision, permission and action state: SQLite + audited local metadata
-- Memory lifecycle: candidate review, approve/reject, explicit apply, audit, cross-store reconciliation ve undo çalışır
-- Safe Actions v1: yalnızca `document.create` için proposal, exact session-bound approval, execute, reconciliation ve hash-guarded undo çalışır
-- Self-observation: dosya/byte/süre bütçeli, symlink-safe, on-demand repo observation; freshness/fingerprint doğrulaması; optional model-assisted Reader/Architect ve proposal-only change direction çalışır
-
-### Important Top-Level Folders
-- `backend/src` → API, routes, services, middleware, intel-style logic
-- `frontend/src` → login + chat UI + user interaction surface
-- `src/ayex_core` → core / legacy logic
-- `src/ayex_api` → compatibility surface
-
-### Deployment Flow
-- Üç ajan ayrı worktree/branch alanında çalışır
-- State & Trust Lead sözleşmeyi dondurur ve entegrasyonu yapar
-- Backend full suite, frontend build ve browser smoke kapıları geçilir
-- Push ve deployment yalnızca Ahmet'in açık kararıyla yapılır
-
----
-
-## 7. Current Functional Intent
-
-Sistem şu alanlarda rol alabilmeli:
-
-### Personal Support
-- konuşma
-- düşünce yardımcılığı
-- bilgi süzme
-- karar desteği
-- task ve rutin desteği
-- proje desteği
-- yazılım geliştirme yardımı
-- günlük yaşamda bağlamsal yardımcı rol
-
-### Operational Support
-- veri toplama
-- araç kullanımı
-- akış yönetimi
-- görev zinciri
-- safe action boundary
-- development assistance
-- future semi-autonomous workflows
-
-### Public Publishing
-- n8n veya diğer akışlardan veri alma
-- veriyi sadeleştirme
-- anlamlandırılmış sunum üretme
-- ayexdws.com.tr üzerinde yayınlama
-
----
-
-## 8. Non-Negotiable Truths
-
-- Bu proje basit bir chatbot değildir.
-- Bu proje tek bir model üzerine kurulamaz.
-- Bu proje yalnızca teknik değil, kimliksel bir projedir.
-- Bu proje modüler olmak zorundadır.
-- Bu proje Ahmet’in zihinsel imzasını taşırken kontrolünü kaybetmemelidir.
-- Bu proje büyük olabilir, ama kaotik olmamalıdır.
-- Project execution ana kimlik değil, modüldür.
-- Project-state tek state domain'i değil, ilk görünür domain'lerden biridir.
-
----
-
-## 9. Current Problems
-
-- compatibility operator yüzeyleri korunuyor; yeni ürün akışı `SystemSnapshot` etrafında çalışıyor
-- active project state güncelliği kullanıcı girdisine bağlıdır; stale state hâlâ yanlış yönlendirme riski taşır
-- session, long memory, project memory ve review queue farklı persistence yollarında
-- compatibility JSONL kaynakları ile canonical SQLite arasında geçiş borcu tamamen bitmedi
-- provider-native token streaming yok; NDJSON taşıma status/heartbeat verir ve model cevabını hazır olduktan sonra buffered delta parçalarına böler
-- model-assisted Reader/Architect opsiyoneldir ve deterministic sanitization tam DLP değildir
-- repo observation stale, partial veya doğrulanamayan durumda change proposal fail-closed davranır
-- JSONL compatibility kayıtları ile SQLite canonical state tek transaction değildir; reconciliation durumu ve recovery akışı bu borcu yönetir
-- action yürütme genel amaçlı değildir; v1 yalnızca `document.create` operasyonunu açar
-- self-edit proposal seviyesindedir; patch apply/commit/push bilinçli olarak kapalıdır
-
----
-
-## 10. Current Priority
-
-Immediate priority:
-- Daily Operator cevap kalitesini gerçek kullanıcı senaryolarıyla değerlendirmek
-- context, model, postprocess ve persistence sürelerini ayrı telemetriyle ölçmek
-- eski düşük güvenli memory candidate için kullanıcı kararı alınana kadar apply yapmamak
-
-Near-term priority:
-- provider-native streaming için cancellation ve partial-persistence sözleşmesini dondurmak
-- memory/action lifecycle için daha açık audit geçmişi ve manuel reconciliation operator runbook'u
-- repo observation performansını cache/fingerprint ile iyileştirmek
-- release/push kararından önce secret-safe diff ve history kararını yeniden kontrol etmek
-
-Later priority:
-- n8n orchestration
-- stronger automation
-- physical layer expansion
-- deeper public publishing system
-
----
-
-## 11. Next Actions
-
-1. Daily Operator quality acceptance gerçek kullanım senaryolarıyla çalıştırılır
-2. Chat aşama telemetrisi eklenir ve performans bütçeleri kaydedilir
-3. Provider-native streaming v1.1B ayrı güvenlik sözleşmesiyle uygulanır
-4. Secret/history cleanup kararı release ve push öncesi kesinleştirilir
-5. Eski memory candidate kullanıcı tarafından approve veya reject edilir; otomatik apply yapılmaz
-6. Goals, Routines ve Tasks domain'leri proposal-first tasarlanır
-
----
-
-## 12. Status Summary
-
-This project is not a toy assistant.
-This is a verified local v1 candidate of a layered system that aims to become:
-
-- a personal cognitive extension,
-- a physical interaction body,
-- and a public insight surface.
-
-The main danger is not lack of ambition.
-The main danger is uncontrolled sprawl.
-
-The current task is to make the existing spine truthful, current, and usable every day.
+# AYEX-IA PROJECT STATE
+
+- Last Updated: 2026-07-15
+- Reference Commit: `ca0ac63`
+- Owner: Ahmet / AYEXdws
+- Status: Local V1 Daily Operator candidate; not released, not pushed
+- Operating Model: Local-first, bearer-protected, single-user
+
+## 1. Karar Özeti
+
+AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değildir. `ca0ac63` itibarıyla sistem şu alanları aynı kontrollü runtime içinde birleştirir:
+
+- canonical SQLite sessions
+- provider-native chat streaming ve bounded idempotency
+- canonical active+applied memory prompt kuralı
+- proposal-first Goals, Tasks ve Routines
+- personal-first Daily Operator odağı
+- yalnız `document.create` için write-capable action lifecycle
+- working-tree read-only repo/self observation
+
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Son commitlerden sonra owner browser acceptance, gerçek veri dry-run kararı ve secret-history kararı tamamlanmamıştır.
+
+Push ve release; owner acceptance, actual data kararı ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
+
+## 2. Ürün Tanımı ve Sınırı
+
+AYEX-IA, Ahmet'in kişisel bilişsel ve operasyonel çekirdeğidir. Chat, bu çekirdeğe erişen bir komut yüzeyidir; kanonik gerçek değildir.
+
+V1 başarı ölçütleri:
+
+1. Eski ve yeni konuşmalar güvenilir görünür, yeni yazımlar tek kanonik store'a gider.
+2. Chat doğru bağlamı seçer, provider çıktısını gerçek zamanlı taşıyabilir ve duplicate tur üretmez.
+3. Yalnız incelenmiş ve uygulanmış hafıza prompt'a girer.
+4. Hedef, görev ve rutin değişiklikleri önce teklif olur.
+5. Daily Operator kişisel öncelikleri proje ve sistem bakımından önce değerlendirir.
+6. Yazma yetkisi dar, açık onaylı ve geri alınabilirdir.
+7. Repo gözlemi kod veya working-tree mutation'ı yapmaz.
+
+V1 dışı alanlar:
+
+- multi-user veya tenant-isolated ürün
+- genel amaçlı shell/filesystem execution
+- autonomous patch apply, commit, push veya deployment
+- local model runtime entegrasyonu
+- aktif physical device ürünleştirmesi
+- public publishing sistemi
+
+## 3. Entegre Teknik Gerçek
+
+| Alan | Kanonik sorumluluk | Güncel durum |
+| --- | --- | --- |
+| API | `backend/src/index.py` | Aktif FastAPI entrypoint ve bearer-protected router bileşimi |
+| UI | `frontend/src` | Operator, chat, Plan, project, memory, action ve system workspace'leri |
+| State | `SQLiteStateStore` | Session, project, memory, personal state, daily focus, action ve repo metadata |
+| Sessions | `SessionRepository` | Yeni session/message/summary yazımlarında kanonik SQLite facade |
+| Chat | `backend/src/routes/chat.py` | Intent, context, idempotency, streaming, cancellation, telemetry ve persistence orchestration |
+| Model | `ModelService` | OpenAI Responses ve Anthropic için buffered ve provider-native yollar |
+| Memory | `search_canonical_memory_records` | Yalnız active+applied kayıtların prompt'a seçilmesi |
+| Personal state | `PersonalStateService` | Goal/task/routine proposal create/update/archive ve apply/reject/undo |
+| Daily Operator | `SystemSnapshot` + daily focus policy | Kişisel önceliklerden başlayan tek güvenilir günlük odak |
+| Actions | `LowRiskActionService` | Yalnız `document.create` için approval-bound lifecycle |
+| Repo/self | `RepoObservationService` | Bounded, redacted, read-only observation ve proposal-only yön |
+
+## 4. Oturum ve Süreklilik
+
+### Canonical model
+
+- `chat_sessions`, `chat_messages` ve `session_summaries` SQLite tabloları yeni yazımların kanonik yeridir.
+- `SessionRepository`, `services.sessions` ve compatibility adı olarak `services.chat_store` üzerinden aynı facade'ı sunar.
+- Session delete soft-delete/tombstone'dur.
+- Message idempotency key için session-scoped unique index vardır.
+
+### Compatibility model
+
+- JSONL `ChatStore` yalnız compatibility source olarak okunur.
+- Eski `session_memory`, canonical kayıt yoksa recovery/read fallback sağlar.
+- Compatibility kayıtlarına yeni runtime yazımı yapılmaz.
+- Legacy kaynakları SQLite'a taşımak ayrı bir veri migration kararıdır.
+
+### Migration truth
+
+- `scripts/migrate_chat_sessions.py` varsayılan dry-run'dır.
+- Apply, explicit backup path ve exact confirmation token olmadan çalışmaz.
+- Bu fazda gerçek runtime data migration yapılmadı.
+- Gerçek data üzerinde dry-run dahi owner kararı bekler.
+
+## 5. Chat, Streaming ve Telemetry
+
+- `POST /chat` tam JSON cevabı verir.
+- `POST /chat/stream` provider-native delta, status, heartbeat ve done event'leri üretir.
+- Provider streaming yoksa, henüz delta yayınlanmadan buffered fallback kullanılabilir.
+- Provider delta başladıktan sonra failover yapılmaz; yarım cevap ikinci provider cevabıyla karıştırılmaz.
+- Disconnect, timeout ve explicit cancellation provider stream'i kapatır; tamamlanmamış assistant cevabı persist edilmez.
+- Explicit request key `/chat` ve `/chat/stream` arasında aynı mantıksal turu bağlar.
+- Persisted user/assistant messages role-specific deterministic idempotency key alır.
+- Stage telemetry yalnız metadata taşır: intent, context, provider, first token, postprocess, persistence ve total süreleri.
+
+Known limitation:
+
+- Native streaming model/provider desteğine bağlıdır; local fast veya compatibility cevaplar buffered delta olarak taşınabilir.
+- In-memory idempotency registry process sınırındadır; persisted explicit message key duplicate message yazımını ayrıca sınırlar.
+
+## 6. Canonical Hafıza
+
+Prompt eligibility kuralı iki koşulun birlikte sağlanmasını ister:
+
+```text
+lifecycle_status = active
+review_status = applied_to_memory
+```
+
+Ek kurallar:
+
+- Kayıt canonical `memory_records` ile `long_term_memory` bağlantısına sahip olmalıdır.
+- Project-scoped memory yalnız ilgili project context modlarında seçilir.
+- Global memory project dışı turlarda kullanılabilir.
+- Orphan legacy kayıt, approved-but-unapplied kayıt, candidate ve rolled-back kayıt prompt'a girmez.
+- Compatibility `search_long_term_memory` çağrısı aynı canonical arama kuralına yönlenir.
+
+`scripts/inventory_legacy_memory.py`:
+
+- SQLite'ı read-only URI ve `PRAGMA query_only` ile açar.
+- Yalnız counts/status/schema durumu üretir.
+- Memory, project, workspace veya session değerlerini çıktılamaz.
+- Apply modu sunmaz.
+- Bu fazda gerçek veri üzerinde çalıştırılmadı.
+
+## 7. Goals, Tasks, Routines ve Plan
+
+Personal state item türleri:
+
+- `goal`
+- `task`
+- `routine`
+
+Proposal operasyonları:
+
+- `create`
+- `update`
+- `archive`
+
+Lifecycle:
+
+1. Kullanıcı, Plan UI veya açık chat komutu ile teklif oluşturur.
+2. Canonical item değişmez; proposal `pending_review` kalır.
+3. Apply, create dışı operasyonlarda exact expected version ister.
+4. Apply/reject atomik ve auditlidir.
+5. Uygulanan teklif, current version ve snapshot hash değişmediyse undo edilebilir.
+6. Sensitive-looking içerik, private path, `.env` veya `.ayex` referansı fail-closed kalır.
+
+Frontend Plan workspace:
+
+- Hedefler, Görevler ve Rutinler sekmelerini gösterir.
+- Canonical state ile proposal listesini ayrı yükler ve kısmi hatada doğrulanmış tarafı korur.
+- Yeni kayıt formu doğrudan item yaratmaz, create proposal üretir.
+- Apply, reject ve uygun durumda undo kontrollerini sunar.
+- Backend update/archive destekler; doğrudan inline update/archive formu bu ilk Plan UI diliminde first-class değildir.
+
+Chat commands:
+
+- Açık `görev ekle: ...`, `hedef oluştur: ...`, `rutin planla: ...` biçimleri create proposal üretir.
+- Komut prefix'i, ayraç ve bounded title gereklidir.
+- Soru, alıntı, birleşik komut, belirsiz veya private-looking içerik mutation üretmez.
+- Chat proposal oluşturduğunda auto-apply ve memory enqueue yapmaz.
+
+## 8. Personal-first Daily Operator
+
+Canonical focus seçim sırası:
+
+1. Bugün için user-pinned focus
+2. Gecikmiş veya blocked kritik task
+3. Aktif goal'a bağlı sıradaki task
+4. Aktif project'e bağlı sıradaki task
+5. Stale project doğrulama ihtiyacı veya canonical project next action
+6. Bekleyen memory review
+7. Bekleyen action/approval
+8. Repo release blocker
+
+`GET /operator/snapshot` ve `GET /operator/today` read-only özet üretir. Focus mutation ayrı endpointlerdedir:
+
+- `POST /operator/focus`: İstanbul yerel tarihi için focus pinler; isteğe bağlı goal/task/routine bağı doğrulanır.
+- `DELETE /operator/focus`: yalnız bugünün pinini kaldırır.
+
+Focus metni ve item binding'i sensitivity/private-path kontrollerinden geçer ve audit kaydı üretir.
+
+## 9. V1 Action ve Repo Sınırı
+
+### Action
+
+- Kanonik write-capable operation yalnız `document.create`.
+- Proposal, exact user/session/payload/target bağlı signed single-use approval ve ayrı `confirm=true` execute gerekir.
+- Retry/undo aynı kullanıcı ve session bağını yeniden doğrular.
+- Undo, output hash değişmişse fail-closed kalır.
+- `/action` V1 web modunda execution'a ulaşmadan bloklanır.
+- `POST /actions/execute` deprecated compatibility endpointidir ve V1 web modunda bloklanır.
+- Generic filesystem write, patch apply/restore ve shell execute V1 action proposal'ı olamaz.
+
+### Repo/self observation
+
+- Observation explicit ve on-demand'dir; login sırasında otomatik scan yoktur.
+- Scanner sensitive/generated ağaçları budar, symlink ve root dışı path'i reddeder.
+- Observation output bounded metadata, partial reason, freshness ve fingerprint taşır.
+- Stale, partial veya doğrulanamayan observation change proposal üretmez.
+- Change proposal raw code, diff veya patch içermez; repo write, apply, commit ve push kapalıdır.
+- Eski self-plan endpointleri deprecated compatibility yüzeyleridir.
+
+## 10. Frozen ve Silinmiş Alanlar
+
+`ca0ac63` tracked inventory:
+
+- `backend/src/routes/web.py`: 1 tracked file, mevcut ve frozen; canonical app'e register edilmiyor.
+- `esp32-client`: 4 tracked file, mevcut; V1 Daily Operator release kapsamı dışında firmware istemcisi.
+- `arduino`: 2 tracked sketch, mevcut ve frozen.
+- `src/ayex_core`: 7 tracked file, mevcut legacy core.
+- `src/ayex_api`: 2 tracked file, mevcut compatibility wrapper.
+
+Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection ve n8n export scripti mevcut değildir. V1 dokümantasyonu mevcut frozen kodu silmez ve daha önce kaldırılan public/feed alanlarını geri getirmez.
+
+## 11. Verification Truth
+
+Önceki handoff'lar focused backend suites, frontend node tests, production build, compile, privacy/sensitivity regresyonları ve browser smoke sonuçları taşır. Ancak canonical sessions, native streaming, canonical memory, personal state, Daily Operator focus ve chat personal proposal commitleri bu eski toplamların ardından entegre edilmiştir.
+
+Bu nedenle:
+
+- Bu dokümanda final integrated test sayısı iddia edilmez.
+- Güncel release gate `./scripts/verify_v1_local.sh` ile temiz integrated commit üzerinde yeniden çalıştırılmalıdır.
+- Latest desktop/mobile owner browser acceptance ayrıca yapılmalıdır.
+- Dokümantasyon commit'i runtime testlerinin yerine geçmez.
+
+## 12. Açık Riskler ve Kararlar
+
+1. Owner browser acceptance: yeni Plan, Daily Operator ve native stream akışları gerçek local runtime'da birlikte kabul edilmedi.
+2. Actual data dry-run: gerçek session/memory kaynaklarında values-free dry-run çalıştırma kararı verilmedi.
+3. Data migration: dry-run sonucu olmadan apply düşünülmez; bu fazda apply yapılmadı.
+4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
+5. Single-user model: mevcut SQLite domain'leri multi-tenant isolation sağlamaz.
+6. Compatibility debt: legacy JSONL, `session_memory` ve frozen core dosyaları fiziksel olarak hâlâ mevcut olabilir.
+7. Post-V1 scope: local model, physical device ve public publishing için ayrı contract ve acceptance gerekir.
+
+## 13. Sonraki Üç Faz
+
+### Faz 1: V1 Owner Acceptance ve Read-only Data Decision
+
+- Clean `ca0ac63` türevi üzerinde local release gate çalıştır.
+- Desktop/mobile browser'da session restore, native stream, Plan proposal review, Daily Operator focus, memory ve document lifecycle doğrula.
+- Gerçek session ve memory için values-free dry-run izni konusunda owner kararı al.
+- Bu fazda data apply, push veya deployment yapma.
+
+### Faz 2: Release ve Migration Kararı
+
+- Owner izin verirse önce yalnız dry-run envanterleri çalıştır ve issue/count raporunu incele.
+- Session migration gerekiyorsa backup, rollback ve exact confirmation planını ayrı onayla.
+- Secret/history güvenlik kararını kapat.
+- Tüm gate'ler temizse local release commit/tag ve push/deploy için ayrı owner kararı al.
+
+### Faz 3: Post-V1 Genişleme
+
+- Local model entegrasyonunu ölçülebilir routing/fallback contract'ıyla ele al.
+- Physical device hattını `esp32-client` üzerinden yeni bir device contract ile yeniden aç.
+- Public publishing'i kişisel çekirdekten ayrı trust ve deployment sınırıyla tasarla.
+- Genel amaçlı execution veya self-edit autonomy'yi bu fazların varsayılanı yapma.
+
+## 14. Status Summary
+
+AYEX-IA `ca0ac63` seviyesinde kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
+
+Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; owner acceptance, read-only data kararı ve secret-history kararını güvenli biçimde kapatmaktır.
+
+İlgili belgeler:
+
+- [README.md](README.md)
+- [ARCHITECTURE.md](ARCHITECTURE.md)
+- [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md)

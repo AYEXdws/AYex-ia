@@ -1,349 +1,410 @@
-# AYEX-IA — ARCHITECTURE
+# AYEX-IA ARCHITECTURE
 
-Last Updated: 2026-07-14
+- Last Updated: 2026-07-15
+- Reference Commit: `ca0ac63`
+- Release State: Local V1 candidate, not released
 
----
+## 1. Mimari İlke
 
-## 1. Architectural Philosophy
+AYEX-IA'nın V1 mimarisi bir chat uygulaması değil, güven sınırları açık bir kişisel state ve operator sistemidir.
 
-AYEX-IA, bir cevap motoru değil;
-çok katmanlı bir varlık sistemidir.
+Temel ilkeler:
 
-Bu sistemin mimarisi yalnızca teknik işlevi değil,
-aynı zamanda şu üç şeyi de korumalıdır:
-- Ahmet’in zihinsel imzası
-- modüler büyüme
-- kontrol edilebilir karmaşıklık
+- canonical state, compatibility kaynağından üstündür
+- read ile write sorumlulukları ayrıdır
+- her kalıcı kişisel değişiklik önce proposal olur
+- provider akışı tamamlanmadan assistant cevabı kanonik sayılmaz
+- action yetkisi operation allowlist ile daraltılır
+- repo gözlemi working-tree mutation'ı yapmaz
+- local-first ve single-user varsayımı açıkça korunur
+- post-V1 physical/public genişleme V1 çekirdeğine karıştırılmaz
 
----
+## 2. V1 Runtime Topolojisi
 
-## 2. Primary Axes
+```text
+React Operator UI
+  |-- Chat workspace
+  |-- Plan workspace
+  |-- Project / Memory / Action / System views
+  |
+FastAPI: backend/src/index.py
+  |-- SessionRepository
+  |-- Chat orchestration + ModelService
+  |-- ProjectService / PersonalStateService
+  |-- Memory lifecycle / LowRiskActionService
+  |-- Operator snapshot + daily focus policy
+  |-- RepoObservationService
+  |
+SQLiteStateStore
+  |-- canonical sessions and summaries
+  |-- canonical project and personal state
+  |-- canonical memory lifecycle
+  |-- daily focus, action and repo metadata
+  |
+Read-only compatibility inputs
+  |-- JSONL ChatStore
+  |-- legacy session_memory
+  |-- frozen core / compatibility modules
+```
 
-### A. Physical Axis
-Sistemin dünyayla doğrudan etkileşen bedeni.
+Canonical application `backend/src/index.py:app`'dir. `src/ayex_api/server.py` yalnız bu app'i re-export eder. `backend/src/routes/web.py` V1 app'e register edilmez.
 
-Possible components:
-- ESP32
-- microphone module
-- speaker module
-- local machine bridge
-- Raspberry Pi or similar future compute bridge
-- future context/signal/sensor modules
+## 3. Sorumluluk Haritası
 
-Purpose:
-- voice input/output
-- physical presence
-- real-world interface
-- future environmental and state signals
+### `backend/src/index.py`
 
----
+- FastAPI app ve middleware composition
+- bearer-protected route registration
+- SPA static delivery
+- `AYEX_WEB_MVP_ONLY` durumunda audio/tts/event compatibility yüzeylerinin koşullu kaydı
 
-### B. Cognitive Axis
-Sistemin asıl düşünme, anlama, hatırlama ve üretme çekirdeği.
+### `SQLiteStateStore`
 
-Purpose:
-- user interaction
-- context handling
-- reasoning
-- task decomposition
-- tool usage
-- personal support
-- project support
-- software-related assistance
-- future autonomous task handling
+- schema initialization ve idempotent schema migration kayıtları
+- canonical SQL transaction sınırları
+- session, project, memory, personal state, focus, action ve repo metadata persistence
+- version, hash, tombstone ve audit primitives
 
----
+`SQLiteStateStore` legacy data migration kararı vermez. Schema'nın hazır olması eski gerçek verinin taşındığı anlamına gelmez.
 
-### C. Public Axis
-Sistemin dış dünyaya görünür olan etkisi.
+### `SessionRepository`
 
-Main surface:
-- `ayexdws.com.tr`
+- yeni session/message/summary yazımlarının tek facade'ı
+- canonical SQLite read/write
+- JSONL ve `session_memory` için read-only compatibility merge
+- soft-delete/tombstone enforcement
+- message idempotency ve recovery-oriented read semantics
 
-Purpose:
-- insight publishing
-- curated news/data presentation
-- crypto/market/public intelligence surface
-- structured public-facing interpretation
+`BackendServices.chat_store` adı compatibility için korunur, fakat nesne artık `SessionRepository`'dir.
 
----
+### `backend/src/routes/chat.py`
 
-## 3. Internal Layer Model
+- canonical intent ve mode seçimi
+- context packet hazırlığı
+- request idempotency claim/replay
+- provider stream callback ve cancellation orchestration
+- postprocess, completed-response persistence ve stage telemetry
+- explicit personal proposal command short path
 
-### Layer 1 — Interaction Layer
-User/system contact surface.
+### `ModelService` ve provider client'ları
 
-Includes:
-- chat UI
-- voice interaction surface
-- possible device interface
-- future public presentation surfaces
+- buffered model çağrısı
+- OpenAI Responses provider-native streaming
+- Anthropic provider-native streaming
+- provider-specific usage/model metadata normalizasyonu
+- stream unavailable, cancelled ve interrupted ayrımı
 
-Responsibilities:
-- input collection
-- response display
-- mode switching
-- experience continuity
+### `ChatContextPacket` ve memory search
 
----
+- fixed context precedence
+- project-context mode gating
+- canonical active+applied memory lookup
+- prompt redaction ve bounded context rendering
 
-### Layer 2 — Identity & Context Layer
-Sistemin kişisel bağlamı ve davranış ilkeleri.
+### `ProjectService` ve `PersonalStateService`
 
-Responsibilities:
-- user-specific context
-- style/tone boundaries
-- memory continuity
-- “how this system should behave” logic
-- alignment with Ahmet’s principles
+- Project State ile Goal/Task/Routine domain'lerini ayrı tutar
+- proposal create/list/apply/reject/undo lifecycle'ları
+- expected version, before snapshot, hash ve audit enforcement
+- private/sensitive content fail-closed validation
 
----
+### Operator katmanı
 
-### Layer 3 — Cognitive Core
-Asıl düşünme ve işlem merkezi.
+- `build_system_snapshot`: tek normalize operator packet
+- `PersonalStateService.daily_snapshot`: kişisel günlük state metadata'sı
+- `build_system_snapshot._select_daily_focus`: deterministic personal-first focus policy
+- `operator_daily_focus`: bugünün explicit user pin'i ve audit'i
 
-Responsibilities:
-- intent interpretation
-- analysis
-- response generation
-- planning
-- task sequencing
-- generation assistance
-- reasoning + synthesis
+### `LowRiskActionService`
 
----
+- yalnız `document.create`
+- persisted proposal
+- user/session/payload/target bound signed single-use approval
+- explicit execute, retry/reconciliation ve hash-guarded undo
 
-### Layer 4 — Tool & Execution Layer
-Araçlar, dış sistemler ve görev yürütme yüzeyi.
+### `RepoObservationService`
 
-Responsibilities:
-- tool calls
-- external integrations
-- workflow interaction
-- data fetch/write operations
-- dev/project assistance flows
-
-Examples:
-- n8n
-- APIs
-- repos
-- deployment helpers
-- future custom integrations
-
----
-
-### Layer 5 — Insight & Publishing Layer
-Toplanan/verilen bilginin kullanıcıya veya kamuya anlamlı biçimde sunulması.
-
-Responsibilities:
-- event shaping
-- insight generation
-- summarization
-- publishing preparation
-- public presentation formatting
-
----
-
-### Layer 6 — Trust / Control Layer
-Karmaşıklığı ve riski sınırlayan katman.
-
-Responsibilities:
-- source trust
-- permission boundaries
-- safety
-- validation
-- fallback logic
-- anti-chaos controls
-
----
-
-## 4. Current Runtime Map
-
-### Backend
-Path: `backend/src/index.py`
-
-Role:
-- API entrypoint
-- authenticated routing and service connection
-- `/operator/snapshot` üzerinden canonical safe operator packet
-- SQLite project/session/decision/permission state
-- reviewed memory lifecycle, cross-store reconciliation ve approval-bound action boundaries
-- canonical `ProjectState`, `ChatContextPacket`, `MemoryRecord`, `ActionProposal` and `SystemSnapshot` contracts
-- bounded repo observation jobs and proposal-only self-change records
+- on-demand bounded scanner
+- redacted metadata ve v2 fingerprint
+- optional model-assisted Reader/Architect reasoning
+- fresh observation'a bağlı proposal-only direction
+- repo write, patch, commit ve push yetkisi yok
 
 ### Frontend
-Path: `frontend/src/*`
 
-Role:
-- user-facing interaction surface
-- login, session continuity and active project selection
-- daily operator briefing and chat command surface
-- developer/self-observation details loaded as deferred secondary state
-- repo scanning is explicit/on-demand; login never launches the legacy scanner fan-out
+- session restore ve chat transport continuity
+- Daily Operator command strip
+- Plan workspace ve proposal review
+- Project State, Memory ve Action review
+- Repo observation'ın explicit/on-demand tetiklenmesi
+- partial/degraded kaynakları doğrulanmış başarı gibi göstermeme
 
-### V1 Trust Contracts
+## 4. Kanonik Veri Doğruları
 
-- `SystemSnapshot`: health, focus, pending work, repo state, performance and freshness
-- `ProjectState`: purpose, phase, focus, loops, decisions, risks and next actions
-- `ChatContextPacket`: fixed source precedence with canonical project and approved memory
-- `MemoryRecord`: reviewed apply version, audit state, reconciliation status ve rollback lifecycle
-- `ActionProposal`: `document.create` ile sınırlandırılmış intent, exact approval binding, execution, reconciliation ve undo state
-- `RepoObservation`: redacted metadata, scan budget, partial reasons, v2 fingerprint, freshness ve deterministic/model-assisted reasoning mode
+| Domain | Canonical store | Compatibility source | Write kuralı |
+| --- | --- | --- | --- |
+| Sessions | SQLite `chat_sessions`, `chat_messages`, `session_summaries` | JSONL ChatStore, `session_memory` | Yeni runtime writes yalnız `SessionRepository` |
+| Project State | SQLite project state/proposal/audit tabloları | legacy project projection | Proposal + exact version apply |
+| Personal State | SQLite item/proposal/audit tabloları | Yok | Goal/task/routine proposal-first |
+| Daily Focus | SQLite `operator_daily_focus` ve audit | Derived snapshot focus | Yalnız explicit POST/DELETE pin mutation |
+| Memory | SQLite `memory_records` lifecycle + linked `long_term_memory` | review queue JSONL | Review, approve, explicit apply, reconciliation, undo |
+| Action | SQLite proposal/execution metadata + approval record | legacy action routes | Yalnız `document.create` lifecycle |
+| Repo observation | SQLite observation/proposal metadata | working-tree metadata | Observation read-only; proposal repo'yu değiştirmez |
 
-### Compatibility Layer
-Path: `src/ayex_api/server.py`
+## 5. Session ve Data Migration Akışı
 
-Role:
-- legacy/compatibility bridge
-- support for older integration paths
+### Runtime akışı
 
-### Legacy/Core Space
-Path: `src/ayex_core`
+1. Session create veya chat turn `SessionRepository.ensure_session` üzerinden canonical SQLite session üretir.
+2. User ve tamamlanmış assistant messages SQLite'a yazılır.
+3. List/read sırasında canonical kayıt önce gelir.
+4. Canonical kayıt yoksa JSONL veya `session_memory` read-only recovery kaynağı olabilir.
+5. Tombstone varsa compatibility kayıt görünmez.
 
-Role:
-- core or historical logic that may still influence current runtime
-- should be audited and documented
+### Data migration akışı
 
----
+1. `scripts/migrate_chat_sessions.py` default dry-run snapshot toplar.
+2. Rapor yalnız counts ve issue codes üretir.
+3. Owner dry-run sonucunu incelemeden apply yapılmaz.
+4. Apply için mevcut state DB, mevcut olmayan ayrı backup path ve exact `APPLY_CANONICAL_SESSION_MIGRATION` token gerekir.
+5. Backup SQLite backup API ile alınır.
+6. Tombstone session'lar migrate edilmez; messages deterministic idempotency key ile eklenir.
 
-## 5. Architectural Principles
+Bu akış kod olarak hazırdır. `ca0ac63` dokümantasyon fazında gerçek kullanıcı verisi üzerinde dry-run veya apply çalıştırılmamıştır.
 
-- one spine, many modules
-- identity before feature sprawl
-- physical, cognitive and public layers must remain distinct
-- tools serve the core, not replace it
-- no uncontrolled expansion
-- insight over noise
-- structure before acceleration
-- modular growth over giant tangled build
+## 6. Chat Transport ve Persistence Akışı
 
----
+1. Request bearer auth ve bounded request idempotency kimliği alır.
+2. Intent bir kez belirlenir.
+3. Session ve current user message idempotent biçimde persist edilir.
+4. `ChatContextPacket` fixed precedence ile hazırlanır.
+5. Model route seçilir.
+6. Stream endpointi callback sağladıysa `ModelService.stream_action` provider-native delta üretmeyi dener.
+7. Provider native stream açılmadan unavailable olursa buffered fallback kullanılabilir.
+8. İlk delta çıktıktan sonra failover kapalıdır.
+9. Cancellation/disconnect/timeout provider token'ını kapatır ve tamamlanmamış assistant persistence'ını engeller.
+10. Tam cevap postprocess edilir, assistant message idempotent biçimde yazılır ve done event'i safe metrics ile döner.
 
-## 6. Conceptual Data / Action Flow
+Stage telemetry:
 
-### Personal Flow
-1. User speaks/writes
-2. Interaction layer receives input and active project identity
-3. Canonical snapshot and context packet select current state
-4. Cognitive core analyzes with fixed source precedence
-5. Read-only response or explicit proposal is produced
-6. Any mutation passes approval, audit and rollback boundaries
+- `intent_ms`
+- `context_ms`
+- `provider_ms`
+- `first_token_ms`
+- `postprocess_ms`
+- `persistence_ms`
+- `total_ms` / `turn_ms`
 
-### Project State Review Flow
-1. UI veya chat yalnızca canonical `ProjectState` için bounded bir değişiklik teklifi üretir
-2. `GET /projects/{id}/state-proposals` private referansları ve sensitive-looking değerleri redacted gösterir
-3. Kullanıcı belirli teklifi açıkça apply veya reject eder; otomatik karar yoktur
-4. Apply, beklenen canonical version ile `BEGIN IMMEDIATE` transaction içinde karşılaştırılır
-5. Teklif apply anında yeniden sensitive/private-reference kontrolünden geçer
-6. Canonical state, compatibility projection, proposal status ve audit tek transaction içinde güncellenir
-7. Replay, yanlış proje, stale version ve doğrulanamayan içerik fail-closed davranır
+Telemetry message content, prompt veya provider raw payload'ı değildir.
 
-Apply öncesi canonical state snapshot ve integrity hash saklanır. `POST /projects/{id}/state-proposals/{proposal_id}/undo`; açık neden, exact canonical version ve değişmemiş applied state ister. Undo state sürümünü geri saymaz; önceki içeriği yeni bir canonical version olarak yazar. Başka bir state mutation araya girdiyse eski teklif fail-closed kalır ve yeni proposal gerekir.
+## 7. Context ve Memory Akışı
 
-### Repo Intelligence Flow
-1. User explicitly starts an observation
-2. Scanner traversal sırasında `.env*`, `.ayex`, generated/private runtime trees ve symlink yolları budar
-3. Dosya sayısı, dosya başına byte, toplam byte ve süre bütçeleri uygulanır
-4. Deterministic Reader bounded metadata summaries üretir; bütçe kesintileri `partial` olarak işaretlenir
-5. Observation fingerprint güncelliği proposal öncesi ve sonrasında doğrulanır
-6. Optional model adapters yalnızca allowlisted metadata alır ve fail-soft davranır
-7. Architect proposal-only yön döndürür
-8. Stale, partial veya doğrulanamayan observation fail-closed olur; diff, patch, apply, commit veya push yolu açılmaz
+Context precedence:
 
-### Memory and Action Consistency Flow
-1. JSONL review/approval kayıtları compatibility ve event-history sınırını taşır
-2. SQLite canonical lifecycle, audit, execution ve undo state'ini taşır
-3. Her mutation stable operation/audit kimliği ile hazırlanır
-4. Cross-store adım tamamlanamazsa reconciliation status kalıcı olarak işaretlenir
-5. Retry aynı operation kimliğiyle idempotent recovery yapar veya fail-closed kalır
-6. Bu düzen iki store'u tek transaction yapmaz; aradaki farkı görünür, denetlenebilir ve recoverable kılar
+1. current message
+2. recent session
+3. active project
+4. approved memory
+5. profile
+6. optional repo/intel metadata
 
-Memory review route'u runtime `BackendSettings.memory_review_queue_path` ile aynı configured queue'yu kullanır. Tekrar approve/reject çağrıları audit üretmeden `409` ile kapanır. Apply veya undo HTTP 200 dönse bile frontend yalnız `ok=true`, synchronized reconciliation ve `reconciliation_required=false` koşullarında başarı gösterir.
+Buradaki `approved memory` etiketi prompt eligibility için yeterli değildir. Runtime sorgusu yalnız şu canonical kesişimi seçer:
 
-Düşük riskli action listesi ham target, payload, hash veya approval kaydı döndürmeden execution kimliği, reconciliation durumu ve izinli recovery yönünü taşır. Reload veya yeni sekmede frontend bu safe metadata ile retry/undo kimliğini yeniden kurar; backend aynı user, session, signed approval ve deterministic execution binding'i yeniden doğrular. `executing`, `approval_sync_required`, `undo_pending` ve manuel reconciliation durumları tamamlanmış başarı olarak sunulmaz.
+```sql
+memory_records.lifecycle_status = 'active'
+AND memory_records.review_status = 'applied_to_memory'
+AND memory_records.long_term_memory_id mevcut linked içeriğe işaret eder
+```
 
-### Chat Transport Truth
-1. `/chat` tam JSON cevap yoludur
-2. `/chat/stream` status ve heartbeat event'lerini erken verebilir
-3. Model cevabı hazır olduktan sonra içerik buffered NDJSON delta parçaları olarak taşınır
-4. Bu transport provider-native token streaming değildir
-5. Stream ve request fallback aynı bounded idempotency kimliğini kullanır; belirsiz retry aynı mantıksal gönderimi çoğaltmaz
-6. Smalltalk/personal turlar seçili proje kimliği UI'da bulunsa bile canonical intent project-scoped değilse proje/repo context'i prompt'a eklemez
-7. Provider-native streaming açılmadan önce cancellation, partial reply ve yalnız tamamlanmış cevabın persistence'a yazılması sözleşmesi dondurulur
+Project scope varsa global ve aynı project kayıtları seçilebilir; project scope yoksa project-specific kayıt prompt'a girmez. Legacy orphan, unapplied candidate ve rolled-back kayıtlar compatibility alias üzerinden de aranamaz.
 
-### Operator Truth Flow
-1. Project, memory, action and repo sources expose safe metadata
-2. `SystemSnapshot` normalizes counts, health, focus and freshness
-3. Frontend and chat consume the same packet
-4. Compatibility endpoints remain available but cannot invent a different truth
+Values-free inventory ayrı bir operasyonel araçtır:
 
-### Multi-Agent Development Flow
-1. State & Trust Lead freezes contracts and migrations
-2. Cognition Agent consumes contracts in chat/context modules
-3. Product Agent consumes public API contracts in frontend modules
-4. Handoffs include base commit, tests, risks and API impact
-5. Integration runs full backend, frontend, browser and privacy gates
+- DB read-only URI ile açılır.
+- schema ve count bilgisi üretir.
+- seed JSON'larda yalnız grup ve approval status sayar.
+- value, statement, path, project adı veya session içeriği döndürmez.
+- apply modu yoktur.
 
-### Public Flow
-1. External data arrives
-2. Tool/execution layer gathers or triggers it
-3. Insight/publishing layer shapes it
-4. Public surface displays it on `ayexdws.com.tr`
+## 8. Proposal-first State Akışları
 
-### Physical Flow
-1. Device receives sound/input
-2. Local/bridge system transfers signal
-3. Cognitive core processes it
-4. Output returns through device/body
+### Project State
 
----
+1. Proposal bounded field set ile oluşturulur.
+2. Canonical state değişmez.
+3. List response redacted change preview ve canonical version taşır.
+4. Apply exact expected version ve tekrar sensitivity/private-reference validation ister.
+5. Canonical state, compatibility projection, proposal status ve audit tek SQLite transaction içinde değişir.
+6. Undo current applied version, before snapshot ve integrity hash ister; state version geri sayılmaz.
 
-## 7. What This Architecture Is NOT
+### Personal State
 
-- tek parça chatbot altyapısı değil
-- sadece otomasyon yığını değil
-- sadece haber sitesi sistemi değil
-- sadece hardware projesi değil
-- sadece agent swarm fantezisi değil
+1. Item type `goal`, `task` veya `routine` olur.
+2. Operation `create`, `update` veya `archive` olur.
+3. Proposal source yalnız `user` veya `chat` olabilir.
+4. Update/archive target ve expected version ister.
+5. Apply/reject atomiktir; undo applied version ve snapshot hash'e bağlıdır.
+6. Goal, task ve routine referansları apply sınırında doğrulanır.
 
----
+### Chat personal proposal short path
 
-## 8. Expansion Direction
+1. Anchored explicit command algılanır.
+2. Ayraç ve bounded title doğrulanır.
+3. Ambiguous/private-looking içerik fail-closed kalır.
+4. Accepted komut local create proposal üretir.
+5. Canonical item değişmez, model çağrısı ve memory enqueue yapılmaz.
+6. Aynı explicit idempotency key ikinci proposal üretmez.
 
-Allowed expansion:
-- better public insight presentation
-- stronger personal support
-- deeper execution capabilities
-- richer physical interfaces
+## 9. Personal-first Daily Operator Akışı
 
-Disallowed expansion:
-- kimliksiz feature ekleme
-- dokümansız entegrasyon büyütme
-- her fikri çekirdeğe bağlamadan sisteme atma
-- fiziksel cihazı erken aşamada çekirdeğin önüne koyma
-- stale/partial repo observation üzerinden self-change üretme
-- kullanıcı onayı olmadan memory, action, patch, commit veya push mutation'ı
+`SystemSnapshot` project-only bir dashboard değildir. Focus seçimi şu öncelik sırasını kullanır:
 
----
+1. User-pinned focus
+2. Critical overdue/blocked task
+3. Active goal'a bağlı task
+4. Active project'e bağlı task
+5. Stale project doğrulama veya project next action
+6. Memory review
+7. Action/approval review
+8. Repo release blocker
 
-## 9. Release Boundary
+`GET /operator/snapshot` ve `GET /operator/today` read-only kalır. Mutation yalnız:
 
-V1 local candidate şu sınırlar içinde değerlendirilir:
-- canonical operator ve project state
-- context precedence kullanan chat
-- reviewed ve undo edilebilir memory lifecycle
-- yalnızca `document.create` için approval-bound action lifecycle
-- bounded/fresh repo observation ve proposal-only self-improvement
+- `POST /operator/focus`
+- `DELETE /operator/focus`
 
-Release gate; compile, backend/frontend test, frontend production build, `git diff --check`, desktop/mobile browser smoke, gerçek kullanıcı acceptance ve secret/history kararından oluşur. Yerel gate scripti macOS sandbox ile gerçek repo `.env*`/`.ayex` okumalarını ve network erişimini işletim sistemi seviyesinde reddeder.
+üzerinden, bugünün `Europe/Istanbul` local date kaydında yapılır. Optional personal item binding item existence ve type ile doğrulanır. Focus ve why metinleri sensitivity/private-path guard'dan geçer.
 
----
+## 10. Public V1 Endpoint Aileleri
 
-## 10. Core Architectural Truth
+### Sessions ve chat
 
-AYEX-IA should evolve as:
-- a physical body,
-- a cognitive extension,
-- and a public insight surface,
+- `GET /sessions`
+- `POST /sessions`
+- `GET /sessions/{session_id}/messages`
+- `DELETE /sessions/{session_id}`
+- `POST /sessions/{session_id}/messages/{message_id}/decision-feedback`
+- `POST /chat`
+- `POST /chat/stream`
 
-all connected by one disciplined core.
+### Operator ve personal state
+
+- `GET /operator/snapshot`
+- `GET /operator/today`
+- `POST /operator/focus`
+- `DELETE /operator/focus`
+- `GET /personal/state`
+- `GET /personal/state/{item_id}`
+- `GET /personal/state-proposals`
+- `POST /personal/state-proposals`
+- `POST /personal/state-proposals/{proposal_id}/apply`
+- `POST /personal/state-proposals/{proposal_id}/reject`
+- `POST /personal/state-proposals/{proposal_id}/undo`
+
+### Project, memory, action ve self
+
+- Project State proposal create/list/apply/reject/undo
+- Memory review/records, approve/reject/apply ve undo
+- `document.create` proposal list/create/approve/execute ve execution retry/undo
+- Repo observation create/latest ve change proposal create
+
+Tam endpoint matrisi [implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md) içindedir.
+
+## 11. Action ve Legacy Deprecation Sınırı
+
+V1 write-capable allowlist:
+
+```text
+document.create
+```
+
+Kanonik lifecycle `/actions/proposals` ve ilişkili approval/execute/retry/undo endpointleridir.
+
+Legacy davranış:
+
+- `/action`, `AYEX_WEB_MVP_ONLY=true` iken execution service'e ulaşmadan bloklanır.
+- `POST /actions/execute` OpenAPI'da deprecated ve V1 web modunda blokludur.
+- Generic `filesystem.write`, patch apply/restore ve shell execution V1 proposal operasyonu değildir.
+- Legacy `approved=true` kanonik document lifecycle onayı yerine geçmez.
+
+Deprecated self-plan endpointleri:
+
+- `GET /self/improvement-plan`
+- `GET /self/branch-publication-plan`
+- `GET /self/reader-agent-v1-plan`
+- `GET /self/architect-agent-v1-plan`
+- `GET /self/proposal-only-patch-plan`
+
+Bu endpointlerin mevcut olması aktif ürün sorumluluğu veya write yetkisi anlamına gelmez.
+
+## 12. Repo Observation Güven Sınırı
+
+Canonical self-observation akışı:
+
+- `POST /self/observations`
+- `GET /self/observations/latest`
+- `POST /self/change-proposals`
+
+Guarantees:
+
+- working-tree read-only
+- `.env*`, `.ayex` ve generated/private tree pruning
+- root boundary ve symlink rejection
+- file count, per-file byte, total byte ve time budget
+- partial/freshness/fingerprint görünürlüğü
+- stale veya unverifiable observation için fail-closed proposal
+- response içinde raw source, diff, patch veya credential olmaması
+- apply, commit, push ve deploy yolunun bulunmaması
+
+## 13. Frozen Envanter
+
+| Alan | `ca0ac63` durumu | V1 sorumluluğu |
+| --- | --- | --- |
+| `backend/src/routes/web.py` | Mevcut, 1 tracked file | Frozen; canonical app'e register edilmez |
+| `esp32-client` | Mevcut, 4 tracked file | Firmware istemcisi; V1 release kapsamı dışında |
+| `arduino` | Mevcut, 2 tracked sketch | Legacy firmware prototypes; frozen |
+| `src/ayex_core` | Mevcut, 7 tracked file | Legacy core; yeni davranış eklenmez |
+| `src/ayex_api` | Mevcut, 2 tracked file | Canonical app compatibility re-export |
+| `firmware/` | Yok | Ayrı runtime alanı yok |
+| `automation/n8n` | Yok | Geri getirilmedi |
+
+Frozen, silinmiş demek değildir. Yukarıdaki mevcut dosyalar bu dokümantasyon fazında korunur. Buna karşılık eski public/feed dosyaları mevcut değildir ve V1 tarafından yeniden açılmaz.
+
+## 14. Release ve Deployment Sınırı
+
+Yerel teknik gate:
+
+1. Python compile
+2. Full backend tests
+3. Frontend node tests
+4. Frontend production build
+5. Scoped `git diff --check`
+
+`scripts/verify_v1_local.sh` gerçek `.env*`/`.ayex` okumalarını ve network erişimini sandbox ile engeller. Bu gate:
+
+- owner browser acceptance yerine geçmez
+- gerçek data dry-run/migration kararı vermez
+- secret history kararını çözmez
+- commit, push veya deployment yapmaz
+
+Release için ayrıca latest desktop/mobile acceptance, data decision ve secret/history kararı gerekir.
+
+Bu üç kapı kapanana kadar push ve release mimari olarak blocked kabul edilir.
+
+## 15. Post-V1 Genişleme
+
+Post-V1 alanlar ayrı contract ve acceptance ile ele alınmalıdır:
+
+- local model routing, quality ve fallback
+- physical device transport ve firmware lifecycle
+- public insight/publishing trust boundary
+- multi-user istenirse tenant isolation ve authorization redesign
+- yeni write-capable operation türleri için ayrı threat model
+
+Genel amaçlı execution veya autonomous self-edit, bu genişlemelerin varsayılan sonucu değildir.
+
+İlgili belgeler:
+
+- [README.md](README.md)
+- [PROJECT_STATE.md](PROJECT_STATE.md)
+- [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md)
