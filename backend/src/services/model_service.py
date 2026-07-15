@@ -3,9 +3,16 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
+from typing import Generator
 
 from backend.src.config.env import BackendSettings, normalize_model_for_openai
 from backend.src.services.anthropic_client import AnthropicClient, ClaudeChatResult
+from backend.src.services.chat_streaming import (
+    ProviderCancellation,
+    ProviderStreamCancelled,
+    ProviderStreamInterrupted,
+    ProviderStreamingUnavailable,
+)
 from backend.src.services.openai_client import OpenAIDirectClient
 from backend.src.utils.logging import get_logger
 
@@ -151,6 +158,150 @@ class ModelService:
                 model_locked=False,
                 response_style=response_style,
             )
+
+    def stream_action(
+        self,
+        text: str,
+        workspace: str | None = None,
+        model: str | None = None,
+        history: list[dict[str, str]] | None = None,
+        profile_context: str | None = None,
+        memory_context: str | None = None,
+        response_style: str = "normal",
+        route_name: str = "action",
+        cancellation: ProviderCancellation | None = None,
+    ) -> Generator[str, None, ModelResult]:
+        """Yield provider-native deltas, returning the completed model result."""
+
+        _ = workspace
+        prompt = (text or "").strip()
+        if not prompt:
+            return ModelResult(ok=False, text="Bos mesaj gonderilemez.", raw={"error": "empty_prompt"})
+
+        model_name = self._resolve_model(model)
+        normalized_model = normalize_model_for_openai(model_name)
+        canonical_history = self._without_trailing_current_prompt(history or [], prompt)
+        context = self._sanitize_history(canonical_history, max_turns=self.settings.model_context_turns)
+        context_messages = len(context)
+        token_budget = self._compute_token_budget(prompt, response_style=response_style)
+        system_prompt = self._compose_system_prompt(profile_context, memory_context, response_style=response_style)
+        cache_key = self._cache_key(model=normalized_model, prompt=prompt, system_prompt=system_prompt, history=context)
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        if cancellation is not None and cancellation.is_set():
+            raise ProviderStreamCancelled("model stream cancelled")
+
+        if self.anthropic_client and _is_claude_model(normalized_model):
+            emitted = False
+            try:
+                claude_messages = [*context, {"role": "user", "content": prompt}]
+                provider_stream = self.anthropic_client.stream_chat(
+                    model=normalized_model,
+                    system=system_prompt,
+                    messages=claude_messages,
+                    max_tokens=token_budget,
+                    temperature=0.7,
+                    cancellation=cancellation,
+                )
+                while True:
+                    try:
+                        delta = next(provider_stream)
+                    except StopIteration as stopped:
+                        claude_result = stopped.value
+                        break
+                    emitted = True
+                    yield delta
+                result = ModelResult(
+                    ok=True,
+                    text=claude_result.text,
+                    raw={"provider": "anthropic", "_mode": "native_stream"},
+                    source="anthropic_direct",
+                    latency_ms=claude_result.latency_ms,
+                    token_budget=token_budget,
+                    context_messages=context_messages,
+                    input_tokens=claude_result.input_tokens,
+                    output_tokens=claude_result.output_tokens,
+                    used_model=claude_result.model,
+                    model_locked=False,
+                    response_style=response_style,
+                )
+                self._cache_set(cache_key, result)
+                return result
+            except ProviderStreamCancelled:
+                raise
+            except (AttributeError, NotImplementedError) as exc:
+                if emitted:
+                    raise ProviderStreamInterrupted("Anthropic stream interrupted") from exc
+                raise ProviderStreamingUnavailable("Anthropic streaming unavailable") from exc
+            except Exception as exc:
+                if cancellation is not None and cancellation.is_set():
+                    raise ProviderStreamCancelled("Anthropic stream cancelled") from exc
+                if emitted:
+                    raise ProviderStreamInterrupted("Anthropic stream interrupted") from exc
+                logger.warning("CLAUDE_STREAM_FALLBACK error=%s fallback=%s", exc, self.settings.ayex_fast_model)
+                model_name = (self.settings.ayex_fast_model or "gpt-4o-mini").strip()
+                normalized_model = normalize_model_for_openai(model_name)
+
+        enriched = self._compose_direct_prompt(
+            prompt=prompt,
+            history=context,
+            profile_context=profile_context,
+            memory_context=memory_context,
+        )
+        response_temperature: float | None = 0.2
+        if "gpt-5" in str(normalized_model or "").lower():
+            response_temperature = None
+
+        emitted = False
+        try:
+            provider_stream = self.openai.stream_responses(
+                prompt=enriched,
+                model=model_name,
+                instructions=system_prompt,
+                max_output_tokens=token_budget,
+                route_name=route_name,
+                temperature=response_temperature,
+                cancellation=cancellation,
+            )
+            while True:
+                try:
+                    delta = next(provider_stream)
+                except StopIteration as stopped:
+                    response = stopped.value
+                    break
+                emitted = True
+                yield delta
+            in_tokens, out_tokens = self._extract_usage_tokens(response.raw)
+            result = ModelResult(
+                ok=True,
+                text=response.text,
+                raw={**response.raw, "_mode": "native_stream", "_normalized_model": normalized_model},
+                source="openai_direct",
+                latency_ms=response.latency_ms,
+                token_budget=token_budget,
+                context_messages=context_messages,
+                input_tokens=in_tokens,
+                output_tokens=out_tokens,
+                used_model=response.used_model,
+                model_locked=False,
+                response_style=response_style,
+            )
+            self._cache_set(cache_key, result)
+            return result
+        except ProviderStreamCancelled:
+            raise
+        except (AttributeError, NotImplementedError) as exc:
+            if emitted:
+                raise ProviderStreamInterrupted("OpenAI stream interrupted") from exc
+            raise ProviderStreamingUnavailable("OpenAI streaming unavailable") from exc
+        except Exception as exc:
+            if cancellation is not None and cancellation.is_set():
+                raise ProviderStreamCancelled("OpenAI stream cancelled") from exc
+            if emitted:
+                raise ProviderStreamInterrupted("OpenAI stream interrupted") from exc
+            raise
 
     def _compose_direct_prompt(
         self,

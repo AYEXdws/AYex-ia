@@ -90,6 +90,30 @@ def test_latency_routing_signal_requires_enough_samples(tmp_path):
     assert out["pressure"] is False
 
 
+def test_latency_routing_uses_provider_stage_instead_of_total_turn(tmp_path):
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    rows = [
+        {
+            "role": "assistant",
+            "source": "model_direct",
+            "latency_ms": 9000,
+            "metrics": {"provider_ms": provider_ms, "turn_ms": 9000},
+        }
+        for provider_ms in (300, 400, 500)
+    ]
+    (session_dir / "session.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    out = build_latency_routing_signal(tmp_path)
+
+    assert out["available"] is True
+    assert out["p95_latency_ms"] == 500
+    assert out["pressure"] is False
+
+
 def test_runtime_latency_signal_uses_bounded_metadata_without_files():
     with chat_telemetry._RUNTIME_LATENCY_LOCK:
         chat_telemetry._RUNTIME_LATENCIES.clear()

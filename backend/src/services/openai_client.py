@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Generator
 
 from openai import OpenAI
 
 from backend.src.config.env import BackendSettings, normalize_model_for_openai, openai_api_key
+from backend.src.services.chat_streaming import ProviderCancellation, ProviderStreamCancelled
 from backend.src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -104,11 +105,110 @@ class OpenAIDirectClient:
             )
             raise
 
+    def stream_responses(
+        self,
+        *,
+        prompt: str,
+        model: str,
+        instructions: str,
+        max_output_tokens: int,
+        route_name: str,
+        temperature: float | None = 0.2,
+        cancellation: ProviderCancellation | None = None,
+    ) -> Generator[str, None, OpenAIChatResult]:
+        """Yield native Responses API text deltas and return final metadata."""
+
+        started = time.perf_counter()
+        original_model = (model or "").strip()
+        normalized_model = normalize_model_for_openai(original_model)
+        call_params: dict[str, Any] = {
+            "model": normalized_model,
+            "input": prompt,
+            "instructions": instructions,
+            "max_output_tokens": max_output_tokens,
+            "store": False,
+        }
+        if temperature is not None and "gpt-5" not in normalized_model.lower():
+            call_params["temperature"] = temperature
+
+        logger.info(
+            "OPENAI_STREAM_START route=%s original_model=%s normalized_model=%s",
+            route_name,
+            original_model,
+            normalized_model,
+        )
+        try:
+            client = self._client_instance()
+            stream_factory = getattr(client.responses, "stream", None)
+            if not callable(stream_factory):
+                raise AttributeError("OpenAI Responses streaming is unavailable")
+
+            chunks: list[str] = []
+            with stream_factory(**call_params) as stream:
+                if cancellation is not None:
+                    cancellation.register(getattr(stream, "close", None))
+                try:
+                    for event in stream:
+                        if cancellation is not None and cancellation.is_set():
+                            raise ProviderStreamCancelled("OpenAI stream cancelled")
+                        delta = self._extract_stream_delta(event)
+                        if delta:
+                            chunks.append(delta)
+                            yield delta
+                    if cancellation is not None and cancellation.is_set():
+                        raise ProviderStreamCancelled("OpenAI stream cancelled")
+                    final_response = stream.get_final_response()
+                finally:
+                    if cancellation is not None:
+                        cancellation.clear()
+
+            raw = final_response.model_dump() if hasattr(final_response, "model_dump") else {}
+            text = "".join(chunks)
+            if not text.strip():
+                text = self._extract_text(raw)
+            if not text.strip():
+                raise RuntimeError("Empty model text")
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            used_model = self._extract_model(raw, normalized_model)
+            logger.info(
+                "OPENAI_STREAM_SUCCESS route=%s model=%s latency_ms=%s",
+                route_name,
+                used_model,
+                latency_ms,
+            )
+            return OpenAIChatResult(
+                text=text,
+                used_model=used_model,
+                latency_ms=latency_ms,
+                raw=raw,
+            )
+        except Exception as exc:
+            logger.error(
+                "OPENAI_STREAM_ERROR route=%s original_model=%s normalized_model=%s error=%s",
+                route_name,
+                original_model,
+                normalized_model,
+                exc,
+            )
+            raise
+
     def _extract_model(self, raw: dict[str, Any], fallback: str) -> str:
         model = raw.get("model")
         if isinstance(model, str) and model.strip():
             return model.strip()
         return fallback
+
+    def _extract_stream_delta(self, event: Any) -> str:
+        event_type = str(getattr(event, "type", "") or "")
+        if event_type == "response.output_text.delta":
+            delta = getattr(event, "delta", "")
+            return delta if isinstance(delta, str) else ""
+        if hasattr(event, "model_dump"):
+            raw = event.model_dump()
+            if isinstance(raw, dict) and str(raw.get("type") or "") == "response.output_text.delta":
+                delta = raw.get("delta")
+                return delta if isinstance(delta, str) else ""
+        return ""
 
     def _extract_text(self, raw: dict[str, Any]) -> str:
         output_text = raw.get("output_text")

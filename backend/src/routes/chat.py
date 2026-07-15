@@ -42,6 +42,13 @@ from backend.src.self_observation.repo_scanner import (
     build_verified_apply_loop,
 )
 from backend.src.services.container import BackendServices
+from backend.src.services.chat_streaming import (
+    ChatTurnTimings,
+    ProviderCancellation,
+    ProviderStreamCancelled,
+    ProviderStreamInterrupted,
+    ProviderStreamingUnavailable,
+)
 from backend.src.services.live_feed_status import build_live_inventory, render_live_inventory_reply
 from backend.src.services.intent_router import ChatIntentDecision, classify_chat_intent, is_operator_intent_negative
 from backend.src.services.market_decision import (
@@ -87,6 +94,7 @@ class _ChatIdempotencyEntry:
     completed: threading.Event
     response: ChatResponse | None = None
     error: str = ""
+    session_id: str = ""
 
 
 _CHAT_IDEMPOTENCY_LOCK = threading.RLock()
@@ -304,6 +312,7 @@ class _ChatExecutionResult:
     reply: str
     model_input: str
     used_model_for_reply: str
+    transport_mode: str = "buffered"
 
 
 @dataclass(frozen=True)
@@ -376,10 +385,14 @@ def _run_chat_model_execution(
     combined_memory_context: str,
     response_style: str,
     power_preflight_allowed: bool = True,
+    stream_callback: Any = None,
+    stream_cancellation: ProviderCancellation | None = None,
+    timings: ChatTurnTimings | None = None,
 ) -> _ChatExecutionResult:
     result = None
     reply = ""
     used_model_for_reply = explicit_model or model_selection.model
+    transport_mode = "buffered"
     # Power sorularda iki model birlikte calisir:
     # Sonnet analiz cikarir, Power model son karari verir.
     if model_selection.route == "power" and not explicit_model and power_preflight_allowed:
@@ -413,21 +426,72 @@ def _run_chat_model_execution(
         fallback_chain = [model_selection.model]
     attempt_models = fallback_chain[:max_attempts]
     for idx, candidate_model in enumerate(attempt_models):
+        attempt_streamed = False
         try:
-            result = services.model.run_action(
-                model_input,
-                workspace=workspace,
-                model=candidate_model,
-                history=history,
-                profile_context=combined_profile_context,
-                memory_context=combined_memory_context,
-                response_style=response_style,
-                route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
-            )
-            candidate_reply = str(getattr(result, "text", "") or "").strip()
+            stream_action = getattr(services.model, "stream_action", None)
+            if callable(stream_callback) and callable(stream_action):
+                try:
+                    stream = stream_action(
+                        model_input,
+                        workspace=workspace,
+                        model=candidate_model,
+                        history=history,
+                        profile_context=combined_profile_context,
+                        memory_context=combined_memory_context,
+                        response_style=response_style,
+                        route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
+                        cancellation=stream_cancellation,
+                    )
+                    while True:
+                        try:
+                            delta = next(stream)
+                        except StopIteration as stopped:
+                            result = stopped.value
+                            break
+                        text_delta = str(delta or "")
+                        if not text_delta:
+                            continue
+                        if not attempt_streamed and timings is not None:
+                            timings.mark_first_token()
+                        attempt_streamed = True
+                        stream_callback(text_delta)
+                    transport_mode = "native" if attempt_streamed else "buffered_fallback"
+                except ProviderStreamingUnavailable:
+                    result = services.model.run_action(
+                        model_input,
+                        workspace=workspace,
+                        model=candidate_model,
+                        history=history,
+                        profile_context=combined_profile_context,
+                        memory_context=combined_memory_context,
+                        response_style=response_style,
+                        route_name=f"chat_{model_selection.route}_attempt{idx + 1}_buffered",
+                    )
+                    transport_mode = "buffered_fallback"
+                except (ProviderStreamCancelled, ProviderStreamInterrupted):
+                    raise
+                except Exception as exc:
+                    if attempt_streamed:
+                        raise ProviderStreamInterrupted("provider stream interrupted") from exc
+                    raise
+            else:
+                result = services.model.run_action(
+                    model_input,
+                    workspace=workspace,
+                    model=candidate_model,
+                    history=history,
+                    profile_context=combined_profile_context,
+                    memory_context=combined_memory_context,
+                    response_style=response_style,
+                    route_name=f"chat_{model_selection.route}_attempt{idx + 1}",
+                )
+                if callable(stream_callback):
+                    transport_mode = "buffered_fallback"
+            raw_candidate_reply = str(getattr(result, "text", "") or "")
+            candidate_reply = raw_candidate_reply if attempt_streamed else raw_candidate_reply.strip()
             result_ok = bool(getattr(result, "ok", False))
             candidate_used_model = str(getattr(result, "used_model", "") or candidate_model)
-            if result_ok and len(candidate_reply) >= 10:
+            if result_ok and len(candidate_reply.strip()) >= 10:
                 reply = candidate_reply
                 used_model_for_reply = candidate_used_model
                 if idx > 0:
@@ -445,6 +509,8 @@ def _run_chat_model_execution(
                 result_ok,
                 len(candidate_reply),
             )
+        except (ProviderStreamCancelled, ProviderStreamInterrupted):
+            raise
         except Exception as exc:
             reply = ""
             logger.warning(
@@ -458,6 +524,7 @@ def _run_chat_model_execution(
         reply=reply,
         model_input=model_input,
         used_model_for_reply=used_model_for_reply,
+        transport_mode=transport_mode,
     )
 
 
@@ -688,8 +755,10 @@ def _build_quick_local_chat_response(
     memory_review_enqueue_metrics: dict[str, Any],
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
+    idempotency_key: str = "",
 ) -> ChatResponse:
-    assistant_message = services.chat_store.append_message(
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
         session_id,
         role="assistant",
         text=reply,
@@ -706,15 +775,17 @@ def _build_quick_local_chat_response(
             **understanding_metrics,
             **answer_specificity_metrics,
         },
+        idempotency_key=idempotency_key,
     )
-    append_state_message(
-        services,
-        session_id=session_id,
-        role="assistant",
-        content=reply,
-        response_mode="quick",
-        metadata={"source": "local_fast", "message_id": assistant_message.get("id", ""), **project_metrics},
-    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="quick",
+            metadata={"source": "local_fast", "message_id": assistant_message.get("id", ""), **project_metrics},
+        )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -746,6 +817,7 @@ def _build_action_request_chat_response(
     memory_review_enqueue_metrics: dict[str, Any],
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
+    idempotency_key: str = "",
 ) -> ChatResponse:
     decision = extract_action_proposal_draft(text)
     proposal = None
@@ -796,22 +868,25 @@ def _build_action_request_chat_response(
         **understanding_metrics,
         **answer_specificity_metrics,
     }
-    assistant_message = services.chat_store.append_message(
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
         session_id,
         role="assistant",
         text=reply,
         source=source,
         latency_ms=0,
         metrics=response_metrics,
+        idempotency_key=idempotency_key,
     )
-    append_state_message(
-        services,
-        session_id=session_id,
-        role="assistant",
-        content=reply,
-        response_mode="action_request",
-        metadata={"source": source, "message_id": assistant_message.get("id", ""), **project_metrics},
-    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="action_request",
+            metadata={"source": source, "message_id": assistant_message.get("id", ""), **project_metrics},
+        )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -1188,6 +1263,7 @@ def _build_self_observation_chat_response(
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
     request_text: str = "",
+    idempotency_key: str = "",
 ) -> ChatResponse:
     summary = _build_self_observation_chat_summary(services)
     reply = _render_self_observation_chat_reply(
@@ -1196,7 +1272,8 @@ def _build_self_observation_chat_response(
     )
     repo_files_match = re.search(r"(?:with|:)\s*([0-9]+)\s*(?:files|dosya)", summary.repo_summary)
     repo_files_indexed = _safe_int(repo_files_match.group(1)) if repo_files_match else 0
-    assistant_message = services.chat_store.append_message(
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
         session_id,
         role="assistant",
         text=reply,
@@ -1210,15 +1287,17 @@ def _build_self_observation_chat_response(
             "read_only": True,
             **project_metrics,
         },
+        idempotency_key=idempotency_key,
     )
-    append_state_message(
-        services,
-        session_id=session_id,
-        role="assistant",
-        content=reply,
-        response_mode="self_observation",
-        metadata={"source": "self_observation", "message_id": assistant_message.get("id", ""), **project_metrics},
-    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="self_observation",
+            metadata={"source": "self_observation", "message_id": assistant_message.get("id", ""), **project_metrics},
+        )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -1274,13 +1353,15 @@ def _build_cockpit_chat_response(
     understanding_metrics: dict[str, Any],
     answer_specificity_metrics: dict[str, Any],
     request_text: str = "",
+    idempotency_key: str = "",
 ) -> ChatResponse:
     summary = _build_cockpit_chat_summary(services)
     reply = _render_cockpit_chat_reply(
         summary,
         compact=_prefers_compact_status_reply(request_text),
     )
-    assistant_message = services.chat_store.append_message(
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
         session_id,
         role="assistant",
         text=reply,
@@ -1298,15 +1379,17 @@ def _build_cockpit_chat_response(
             "low_risk_action_proposals": summary.low_risk_action_proposals,
             **project_metrics,
         },
+        idempotency_key=idempotency_key,
     )
-    append_state_message(
-        services,
-        session_id=session_id,
-        role="assistant",
-        content=reply,
-        response_mode="cockpit_status",
-        metadata={"source": "cockpit_status", "message_id": assistant_message.get("id", ""), **project_metrics},
-    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="cockpit_status",
+            metadata={"source": "cockpit_status", "message_id": assistant_message.get("id", ""), **project_metrics},
+        )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -1750,7 +1833,12 @@ def _build_grounded_reply(*, query_ctx: Any, decision: dict[str, Any] | None = N
     return "\n\n".join([line for line in lines if line]).strip()
 
 
-def _build_live_data_response(*, services: BackendServices, session_id: str) -> ChatResponse:
+def _build_live_data_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    idempotency_key: str = "",
+) -> ChatResponse:
     inventory_events: list[Any] = []
     store = getattr(getattr(services, "intel", None), "store", None)
     if store and hasattr(store, "get_all_events"):
@@ -1763,15 +1851,23 @@ def _build_live_data_response(*, services: BackendServices, session_id: str) -> 
 
     live_inventory = build_live_inventory(inventory_events)
     reply = render_live_inventory_reply(inventory_events)
-    assistant_message = services.chat_store.append_message(session_id, role="assistant", text=reply, source="live_inventory")
-    append_state_message(
-        services,
-        session_id=session_id,
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
+        session_id,
         role="assistant",
-        content=reply,
-        response_mode="inventory",
-        metadata={"source": "live_inventory", "message_id": assistant_message.get("id", "")},
+        text=reply,
+        source="live_inventory",
+        idempotency_key=idempotency_key,
     )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="inventory",
+            metadata={"source": "live_inventory", "message_id": assistant_message.get("id", "")},
+        )
     return ChatResponse(
         reply=reply,
         session_id=session_id,
@@ -1842,6 +1938,28 @@ async def _async_memory_summary(services: BackendServices, session_id: str) -> N
         logger.warning("MEMORY_SUMMARY_FAILED error=%s", str(exc))
 
 
+def _request_turn_timings(request: Request) -> ChatTurnTimings:
+    state = getattr(request, "state", None)
+    existing = getattr(state, "_ayex_chat_timings", None) if state is not None else None
+    if isinstance(existing, ChatTurnTimings):
+        return existing
+    timings = ChatTurnTimings()
+    if state is not None:
+        setattr(state, "_ayex_chat_timings", timings)
+    return timings
+
+
+def _request_provider_cancellation(request: Request) -> ProviderCancellation:
+    state = getattr(request, "state", None)
+    existing = getattr(state, "_ayex_provider_cancellation", None) if state is not None else None
+    if isinstance(existing, ProviderCancellation):
+        return existing
+    cancellation = ProviderCancellation()
+    if state is not None:
+        setattr(state, "_ayex_provider_cancellation", cancellation)
+    return cancellation
+
+
 def _request_cancel_event(request: Request) -> threading.Event:
     state = getattr(request, "state", None)
     existing = getattr(state, "_ayex_chat_cancel", None) if state is not None else None
@@ -1860,6 +1978,86 @@ def _raise_if_chat_cancelled(request: Request) -> None:
 
 def _cancel_chat_request(request: Request) -> None:
     _request_cancel_event(request).set()
+    _request_provider_cancellation(request).cancel()
+
+
+def _request_idempotency_binding(request: Request) -> str:
+    return str(getattr(getattr(request, "state", None), "_ayex_chat_idempotency_binding", "") or "")
+
+
+def _message_idempotency_key(request: Request, role: str) -> str:
+    binding = _request_idempotency_binding(request)
+    clean_role = str(role or "").strip().lower()
+    if not binding or clean_role not in {"user", "assistant"}:
+        return ""
+    return hashlib.sha256(f"{binding}|{clean_role}".encode("utf-8")).hexdigest()
+
+
+def _ensure_idempotent_session(
+    services: BackendServices,
+    payload: ChatRequest,
+    request: Request,
+    *,
+    title_hint: str,
+) -> Any:
+    idempotency_entry = getattr(getattr(request, "state", None), "_ayex_chat_idempotency_entry", None)
+    bound_session_id = str(getattr(idempotency_entry, "session_id", "") or "")
+    session = services.chat_store.ensure_session(payload.session_id or bound_session_id, title_hint=title_hint)
+    if isinstance(idempotency_entry, _ChatIdempotencyEntry):
+        idempotency_entry.session_id = session.id
+    return session
+
+
+def _find_idempotent_message(chat_store: Any, session_id: str, idempotency_key: str) -> dict[str, Any] | None:
+    if not idempotency_key:
+        return None
+    reader = getattr(chat_store, "messages", None)
+    if not callable(reader):
+        return None
+    try:
+        messages = reader(session_id, limit=500)
+    except (TypeError, ValueError, OSError):
+        return None
+    for message in reversed(list(messages or [])):
+        if str(message.get("idempotency_key") or "") == idempotency_key:
+            return dict(message)
+    return None
+
+
+def _append_idempotent_message(
+    chat_store: Any,
+    session_id: str,
+    *,
+    role: str,
+    text: str,
+    source: str,
+    latency_ms: int | None = None,
+    metrics: dict[str, Any] | None = None,
+    idempotency_key: str = "",
+) -> tuple[dict[str, Any], bool]:
+    existing = _find_idempotent_message(chat_store, session_id, idempotency_key)
+    if existing is not None:
+        return existing, False
+
+    kwargs: dict[str, Any] = {
+        "role": role,
+        "text": text,
+        "source": source,
+        "latency_ms": latency_ms,
+        "metrics": metrics,
+    }
+    if idempotency_key:
+        kwargs["idempotency_key"] = idempotency_key
+        kwargs["message_id"] = hashlib.sha256(f"message|{idempotency_key}".encode("utf-8")).hexdigest()[:16]
+    try:
+        message = chat_store.append_message(session_id, **kwargs)
+    except TypeError as exc:
+        if not idempotency_key or "unexpected keyword" not in str(exc):
+            raise
+        kwargs.pop("idempotency_key", None)
+        kwargs.pop("message_id", None)
+        message = chat_store.append_message(session_id, **kwargs)
+    return dict(message or {}), True
 
 
 def _chat_idempotency_identity(payload: ChatRequest, request: Request) -> tuple[str, float] | None:
@@ -1910,6 +2108,15 @@ def _claim_chat_idempotency(identity: tuple[str, float]) -> tuple[_ChatIdempoten
             _CHAT_IDEMPOTENCY.pop(item_key, None)
         existing = _CHAT_IDEMPOTENCY.get(key)
         if existing is not None:
+            if existing.completed.is_set() and existing.response is None:
+                retry_entry = _ChatIdempotencyEntry(
+                    created_at=now,
+                    ttl_sec=max(1.0, float(ttl_sec)),
+                    completed=threading.Event(),
+                    session_id=existing.session_id,
+                )
+                _CHAT_IDEMPOTENCY[key] = retry_entry
+                return retry_entry, True
             return existing, False
         if len(_CHAT_IDEMPOTENCY) >= CHAT_IDEMPOTENCY_MAX_ENTRIES:
             completed = sorted(
@@ -1941,7 +2148,7 @@ def _claim_chat_idempotency(identity: tuple[str, float]) -> tuple[_ChatIdempoten
 
 def _copy_chat_response(response: ChatResponse, *, idempotent_replay: bool) -> ChatResponse:
     metrics = dict(response.metrics or {})
-    metrics["idempotent_replay"] = bool(idempotent_replay)
+    metrics["idempotent_replay"] = bool(idempotent_replay or metrics.get("idempotent_replay"))
     return ChatResponse(reply=response.reply, session_id=response.session_id, metrics=metrics)
 
 
@@ -1949,24 +2156,41 @@ def _attach_turn_latency(
     response: ChatResponse,
     *,
     services: BackendServices,
+    request: Request,
     started_at: float,
 ) -> ChatResponse:
     turn_latency_ms = max(0, int((time.perf_counter() - started_at) * 1000))
     metrics = dict(response.metrics or {})
-    if "latency_ms" in metrics and (metrics.get("model") or metrics.get("used_model")):
-        metrics.setdefault("model_latency_ms", _safe_int(metrics.get("latency_ms")))
+    timing_metrics = _request_turn_timings(request).snapshot(turn_ms=turn_latency_ms)
+    if (
+        (metrics.get("model") or metrics.get("used_model"))
+        and _safe_int(timing_metrics.get("provider_ms")) == 0
+        and _safe_int(metrics.get("latency_ms")) > 0
+    ):
+        timing_metrics["provider_ms"] = _safe_int(metrics.get("latency_ms"))
+    metrics.update(timing_metrics)
+    if metrics.get("model") or metrics.get("used_model"):
+        metrics["model_latency_ms"] = _safe_int(metrics.get("provider_ms"))
     metrics["turn_latency_ms"] = turn_latency_ms
 
     message_id = str(metrics.get("message_id") or "").strip()
     updater = getattr(getattr(services, "chat_store", None), "update_message_metrics", None)
     if message_id and response.session_id and callable(updater):
         try:
-            updater(response.session_id, message_id, {"turn_latency_ms": turn_latency_ms})
+            updater(
+                response.session_id,
+                message_id,
+                {
+                    **timing_metrics,
+                    "model_latency_ms": metrics.get("model_latency_ms", 0),
+                    "turn_latency_ms": turn_latency_ms,
+                },
+            )
         except Exception:
             pass
     if metrics.get("model") or metrics.get("used_model"):
         try:
-            record_chat_latency(turn_latency_ms, str(metrics.get("source") or "chat_turn"))
+            record_chat_latency(metrics.get("provider_ms"), str(metrics.get("source") or "chat_turn"))
         except Exception:
             pass
     return ChatResponse(reply=response.reply, session_id=response.session_id, metrics=metrics)
@@ -1977,11 +2201,18 @@ async def _execute_chat_request(
     request: Request,
     services: BackendServices,
 ) -> ChatResponse:
+    _request_turn_timings(request)
     identity = _chat_idempotency_identity(payload, request)
     if identity is None:
         started_at = time.perf_counter()
         response = await asyncio.to_thread(_chat_sync, payload, request, services)
-        return await asyncio.to_thread(_attach_turn_latency, response, services=services, started_at=started_at)
+        return await asyncio.to_thread(
+            _attach_turn_latency,
+            response,
+            services=services,
+            request=request,
+            started_at=started_at,
+        )
 
     entry, owner = _claim_chat_idempotency(identity)
     if not owner:
@@ -1992,10 +2223,21 @@ async def _execute_chat_request(
             return _copy_chat_response(entry.response, idempotent_replay=True)
         raise RuntimeError("chat request did not complete")
 
+    state = getattr(request, "state", None)
+    if state is not None:
+        setattr(state, "_ayex_chat_idempotency_entry", entry)
+        if identity[0].startswith("explicit:"):
+            setattr(state, "_ayex_chat_idempotency_binding", identity[0])
     started_at = time.perf_counter()
     try:
         response = await asyncio.to_thread(_chat_sync, payload, request, services)
-        response = await asyncio.to_thread(_attach_turn_latency, response, services=services, started_at=started_at)
+        response = await asyncio.to_thread(
+            _attach_turn_latency,
+            response,
+            services=services,
+            request=request,
+            started_at=started_at,
+        )
         entry.response = _copy_chat_response(response, idempotent_replay=False)
         return _copy_chat_response(entry.response, idempotent_replay=False)
     except BaseException:
@@ -2014,8 +2256,11 @@ async def chat(payload: ChatRequest, request: Request, services: BackendServices
 
 def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices) -> ChatResponse:
     """Canonical synchronous chat implementation shared by request transports."""
+    timings = _request_turn_timings(request)
+    intent_started = time.perf_counter()
     text = (payload.text or "").strip()
     if not text:
+        timings.add_elapsed("intent", intent_started)
         return ChatResponse(reply="Bos mesaj gonderilemez.", session_id=payload.session_id or "", metrics={"ok": False})
 
     user_id = str(getattr(request.state, "user_id", "ayex"))
@@ -2041,6 +2286,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     log_event(logger, "chat_start", request_id=request_id, user_id=user_id, text_len=len(text))
 
     guard = services.cost_guard.check_and_track(text)
+    timings.add_elapsed("intent", intent_started)
     if not guard.ok:
         return ChatResponse(
             reply=guard.reason,
@@ -2060,68 +2306,111 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         memory_review_enqueue_metrics = _build_memory_review_enqueue_metrics(memory_candidate_batch, services.settings)
 
     _raise_if_chat_cancelled(request)
-    session = services.chat_store.ensure_session(payload.session_id, title_hint=text)
-    services.chat_store.append_message(session.id, role="user", text=text, source="user")
-    append_state_message(
-        services,
-        session_id=session.id,
-        role="user",
-        content=text,
-        metadata={"source": "chat", **project_metrics},
+    user_idempotency_key = _message_idempotency_key(request, "user")
+    assistant_idempotency_key = _message_idempotency_key(request, "assistant")
+    with timings.measure("persistence"):
+        session = _ensure_idempotent_session(services, payload, request, title_hint=text)
+        _, user_created = _append_idempotent_message(
+            services.chat_store,
+            session.id,
+            role="user",
+            text=text,
+            source="user",
+            idempotency_key=user_idempotency_key,
+        )
+        if user_created:
+            append_state_message(
+                services,
+                session_id=session.id,
+                role="user",
+                content=text,
+                metadata={"source": "chat", "idempotency_bound": bool(user_idempotency_key), **project_metrics},
+            )
+
+    completed_idempotent = _find_idempotent_message(
+        services.chat_store,
+        session.id,
+        assistant_idempotency_key,
     )
+    if completed_idempotent is not None:
+        completed_metrics = dict(completed_idempotent.get("metrics") or {})
+        return ChatResponse(
+            reply=str(completed_idempotent.get("text") or ""),
+            session_id=session.id,
+            metrics={
+                **completed_metrics,
+                "message_id": str(completed_idempotent.get("id") or ""),
+                "source": str(completed_idempotent.get("source") or completed_metrics.get("source") or ai_source),
+                "latency_ms": _safe_int(completed_idempotent.get("latency_ms")),
+                "idempotent_replay": True,
+            },
+        )
     if chat_mode == "action_request":
         _raise_if_chat_cancelled(request)
-        return _build_action_request_chat_response(
-            services=services,
-            session_id=session.id,
-            text=text,
-            user_id=user_id,
-            project_metrics=project_metrics,
-            memory_candidate_metrics=memory_candidate_metrics,
-            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
-            understanding_metrics=understanding_metrics,
-            answer_specificity_metrics=answer_specificity_metrics,
-        )
+        with timings.measure("persistence"):
+            return _build_action_request_chat_response(
+                services=services,
+                session_id=session.id,
+                text=text,
+                user_id=user_id,
+                project_metrics=project_metrics,
+                memory_candidate_metrics=memory_candidate_metrics,
+                memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+                understanding_metrics=understanding_metrics,
+                answer_specificity_metrics=answer_specificity_metrics,
+                idempotency_key=assistant_idempotency_key,
+            )
     quick_reply = "" if cockpit_status_query or self_observation_query else _quick_local_reply(text)
     if quick_reply:
         _raise_if_chat_cancelled(request)
-        return _build_quick_local_chat_response(
-            services=services,
-            session_id=session.id,
-            reply=quick_reply,
-            project_metrics=project_metrics,
-            memory_candidate_metrics=memory_candidate_metrics,
-            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
-            understanding_metrics=understanding_metrics,
-            answer_specificity_metrics=answer_specificity_metrics,
-        )
+        with timings.measure("persistence"):
+            return _build_quick_local_chat_response(
+                services=services,
+                session_id=session.id,
+                reply=quick_reply,
+                project_metrics=project_metrics,
+                memory_candidate_metrics=memory_candidate_metrics,
+                memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+                understanding_metrics=understanding_metrics,
+                answer_specificity_metrics=answer_specificity_metrics,
+                idempotency_key=assistant_idempotency_key,
+            )
     if CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text):
         _raise_if_chat_cancelled(request)
-        return _build_live_data_response(services=services, session_id=session.id)
+        with timings.measure("persistence"):
+            return _build_live_data_response(
+                services=services,
+                session_id=session.id,
+                idempotency_key=assistant_idempotency_key,
+            )
     if self_observation_query:
         _raise_if_chat_cancelled(request)
-        return _build_self_observation_chat_response(
-            services=services,
-            session_id=session.id,
-            project_metrics=project_metrics,
-            memory_candidate_metrics=memory_candidate_metrics,
-            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
-            understanding_metrics=understanding_metrics,
-            answer_specificity_metrics=answer_specificity_metrics,
-            request_text=text,
-        )
+        with timings.measure("persistence"):
+            return _build_self_observation_chat_response(
+                services=services,
+                session_id=session.id,
+                project_metrics=project_metrics,
+                memory_candidate_metrics=memory_candidate_metrics,
+                memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+                understanding_metrics=understanding_metrics,
+                answer_specificity_metrics=answer_specificity_metrics,
+                request_text=text,
+                idempotency_key=assistant_idempotency_key,
+            )
     if cockpit_status_query:
         _raise_if_chat_cancelled(request)
-        return _build_cockpit_chat_response(
-            services=services,
-            session_id=session.id,
-            project_metrics=project_metrics,
-            memory_candidate_metrics=memory_candidate_metrics,
-            memory_review_enqueue_metrics=memory_review_enqueue_metrics,
-            understanding_metrics=understanding_metrics,
-            answer_specificity_metrics=answer_specificity_metrics,
-            request_text=text,
-        )
+        with timings.measure("persistence"):
+            return _build_cockpit_chat_response(
+                services=services,
+                session_id=session.id,
+                project_metrics=project_metrics,
+                memory_candidate_metrics=memory_candidate_metrics,
+                memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+                understanding_metrics=understanding_metrics,
+                answer_specificity_metrics=answer_specificity_metrics,
+                request_text=text,
+                idempotency_key=assistant_idempotency_key,
+            )
 
     dedup = None
     if not (CHAT_EXTERNAL_INTEL_ENABLED and _is_live_data_query(text)):
@@ -2138,14 +2427,17 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         prev_ok = bool(prev_metrics.get("ok", True))
 
         _raise_if_chat_cancelled(request)
-        assistant_message = services.chat_store.append_message(
-            session.id,
-            role="assistant",
-            text=reply,
-            source=ai_source,
-            latency_ms=0,
-            metrics={"cache_hit": True, "duplicate": True, "ok": prev_ok},
-        )
+        with timings.measure("persistence"):
+            assistant_message, _ = _append_idempotent_message(
+                services.chat_store,
+                session.id,
+                role="assistant",
+                text=reply,
+                source=ai_source,
+                latency_ms=0,
+                metrics={"cache_hit": True, "duplicate": True, "ok": prev_ok},
+                idempotency_key=assistant_idempotency_key,
+            )
         return ChatResponse(
             reply=reply,
             session_id=session.id,
@@ -2162,6 +2454,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
                 **understanding_metrics,
             },
         )
+    context_started = time.perf_counter()
     history = services.chat_store.model_context(session.id, turns=services.settings.model_context_turns)
     query_ctx = build_query_context(
         _CanonicalIntentServices(services, initial_intent_decision),
@@ -2370,30 +2663,45 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         isinstance(typed_intent_decision, ChatIntentDecision)
         and typed_intent_decision.mode in {"project_work", "operator_status", "action_request"}
     )
-    execution = _run_chat_model_execution(
-        services=services,
-        text=text,
-        workspace=payload.workspace,
-        explicit_model=explicit_model,
-        history=provider_history,
-        model_selection=model_selection,
-        model_input=model_input,
-        combined_profile_context=provider_profile_context,
-        combined_memory_context=provider_memory_context,
-        response_style=query_ctx.response_style,
-        power_preflight_allowed=power_preflight_allowed,
-    )
+    timings.add_elapsed("context", context_started)
+    stream_callback = getattr(getattr(request, "state", None), "_ayex_stream_delta_callback", None)
+    with timings.measure("provider"):
+        execution = _run_chat_model_execution(
+            services=services,
+            text=text,
+            workspace=payload.workspace,
+            explicit_model=explicit_model,
+            history=provider_history,
+            model_selection=model_selection,
+            model_input=model_input,
+            combined_profile_context=provider_profile_context,
+            combined_memory_context=provider_memory_context,
+            response_style=query_ctx.response_style,
+            power_preflight_allowed=power_preflight_allowed,
+            stream_callback=stream_callback,
+            stream_cancellation=_request_provider_cancellation(request),
+            timings=timings,
+        )
     result = execution.result
     reply = execution.reply
     model_input = execution.model_input
     used_model_for_reply = execution.used_model_for_reply
 
-    if not reply or len(reply) < 10:
+    postprocess_started = time.perf_counter()
+    native_streamed = execution.transport_mode == "native"
+    if not reply.strip() or (not native_streamed and len(reply) < 10):
         reply = "Bir sorun olustu, tekrar dene."
-    reply = enforce_decision_reply(decision=decision, reply=reply, strict=False if project_work_turn else is_market_decision_query(text))
-    if CHAT_EXTERNAL_INTEL_ENABLED:
-        reply = _enforce_grounded_intel_reply(reply=reply, query_ctx=query_ctx, decision=decision)
-    reply, reply_naturalize_metrics = _naturalize_reply_text(reply, response_mode=query_ctx.response_mode)
+    if native_streamed:
+        reply_naturalize_metrics = {"reply_naturalized": False, "reply_naturalized_rules": []}
+    else:
+        reply = enforce_decision_reply(
+            decision=decision,
+            reply=reply,
+            strict=False if project_work_turn else is_market_decision_query(text),
+        )
+        if CHAT_EXTERNAL_INTEL_ENABLED:
+            reply = _enforce_grounded_intel_reply(reply=reply, query_ctx=query_ctx, decision=decision)
+        reply, reply_naturalize_metrics = _naturalize_reply_text(reply, response_mode=query_ctx.response_mode)
 
     latency_ms = int(getattr(result, "latency_ms", 0) or 0)
     source = str(getattr(result, "source", "") or "openai_direct")
@@ -2415,9 +2723,13 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             "intent": str(getattr(query_ctx, "intent_category", "") or "")[:80],
             "response_mode": str(getattr(query_ctx, "response_mode", "") or "")[:80],
         }
+    timings.add_elapsed("postprocess", postprocess_started)
+    stage_metrics = timings.snapshot()
 
     _raise_if_chat_cancelled(request)
-    assistant_message = services.chat_store.append_message(
+    persistence_started = time.perf_counter()
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
         session.id,
         role="assistant",
         text=reply,
@@ -2442,6 +2754,8 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             "source": source,
             "mode": response_style,
             "response_style": response_style,
+            "transport_mode": execution.transport_mode,
+            **stage_metrics,
             **project_metrics,
             **memory_relevance_metrics,
             **context_engine_metrics,
@@ -2452,50 +2766,56 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             **reply_naturalize_metrics,
             **cognition_metrics,
         },
+        idempotency_key=assistant_idempotency_key,
     )
-    append_state_message(
-        services,
-        session_id=session.id,
-        role="assistant",
-        content=reply,
-        response_mode=query_ctx.response_mode,
-        metadata={
-            "source": source,
-            "message_id": assistant_message.get("id", ""),
-            "intent": query_ctx.intent_category,
-            **project_metrics,
-        },
-    )
-    record_state_decision(
-        services,
-        session_id=session.id,
-        session_title=getattr(session, "title", "Oturum"),
-        message_id=str(assistant_message.get("id", "") or ""),
-        decision=decision,
-        source="chat",
-    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session.id,
+            role="assistant",
+            content=reply,
+            response_mode=query_ctx.response_mode,
+            metadata={
+                "source": source,
+                "message_id": assistant_message.get("id", ""),
+                "intent": query_ctx.intent_category,
+                "idempotency_bound": bool(assistant_idempotency_key),
+                **project_metrics,
+            },
+        )
+        record_state_decision(
+            services,
+            session_id=session.id,
+            session_title=getattr(session, "title", "Oturum"),
+            message_id=str(assistant_message.get("id", "") or ""),
+            decision=decision,
+            source="chat",
+        )
 
-    try:
-        if tool_evidence.has_data:
-            services.long_memory.append_event(
-                event_type=f"tool:{tool_evidence.selected_tool or query_ctx.intent_category}",
-                payload={"query": text, "evidence": tool_evidence.text[:3000]},
-                source="tool_router",
+    if assistant_created:
+        try:
+            if tool_evidence.has_data:
+                services.long_memory.append_event(
+                    event_type=f"tool:{tool_evidence.selected_tool or query_ctx.intent_category}",
+                    payload={"query": text, "evidence": tool_evidence.text[:3000]},
+                    source="tool_router",
+                    user_id=user_id,
+                )
+            services.long_memory.sync_profile(query_ctx.profile_data, user_id=user_id)
+            services.long_memory.append_conversation(
+                session_id=session.id,
+                user_text=text,
+                assistant_text=reply,
+                intent=query_ctx.intent_category,
+                style=query_ctx.response_style,
                 user_id=user_id,
             )
-        services.long_memory.sync_profile(query_ctx.profile_data, user_id=user_id)
-        services.long_memory.append_conversation(
-            session_id=session.id,
-            user_text=text,
-            assistant_text=reply,
-            intent=query_ctx.intent_category,
-            style=query_ctx.response_style,
-            user_id=user_id,
-        )
-    except Exception as exc:
-        logger.info("CHAT_LONG_MEMORY_FAIL error=%s", exc)
+        except Exception as exc:
+            logger.info("CHAT_LONG_MEMORY_FAIL error=%s", exc)
 
-    _maybe_trigger_memory_summary(services, session.id)
+        _maybe_trigger_memory_summary(services, session.id)
+    timings.add_elapsed("persistence", persistence_started)
+    completed_stage_metrics = timings.snapshot()
     log_event(
         logger,
         "chat_result",
@@ -2504,7 +2824,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
         session_id=session.id,
         model=used_model,
         source=source,
-        latency_ms=latency_ms,
+        provider_ms=completed_stage_metrics.get("provider_ms", latency_ms),
         event_count=event_count,
         intent=query_ctx.intent_category,
     )
@@ -2520,6 +2840,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             "source": source,
             "mode": response_style,
             "response_style": response_style,
+            "transport_mode": execution.transport_mode,
             "route": model_selection.route,
             "route_reason": model_selection.reason,
             "route_confidence": float(getattr(model_selection, "confidence", 0.0) or 0.0),
@@ -2531,6 +2852,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             "decision": decision,
             "proactive_brief": proactive_brief,
             "explainability": explainability,
+            **completed_stage_metrics,
             **project_metrics,
             **memory_relevance_metrics,
             **context_engine_metrics,
@@ -2550,16 +2872,31 @@ async def chat_stream(
     request: Request,
     services: BackendServices = Depends(get_services),
 ) -> StreamingResponse:
-    """Emit an honest buffered NDJSON transport with heartbeat and cancellation."""
+    """Emit provider-native deltas with buffered compatibility fallback."""
 
     async def events():
         transport_request_id = _transport_request_id(payload, request)
+        model_service = getattr(services, "model", None)
+        native_capable = callable(getattr(model_service, "stream_action", None))
+        announced_mode = "native" if native_capable else "buffered"
+        delta_queue: asyncio.Queue[str] = asyncio.Queue()
+        event_loop = asyncio.get_running_loop()
+        state = getattr(request, "state", None)
+
+        def emit_provider_delta(delta: str) -> None:
+            if not delta or _request_cancel_event(request).is_set():
+                return
+            event_loop.call_soon_threadsafe(delta_queue.put_nowait, delta)
+
+        if state is not None:
+            setattr(state, "_ayex_stream_transport", True)
+            setattr(state, "_ayex_stream_delta_callback", emit_provider_delta)
         yield _stream_event(
             {
                 "type": "status",
                 "status": "processing",
                 "session_id": str(payload.session_id or ""),
-                "mode": "buffered",
+                "mode": announced_mode,
                 "request_id": transport_request_id,
             }
         )
@@ -2567,18 +2904,16 @@ async def chat_stream(
             _cancel_chat_request(request)
             return
 
-        state = getattr(request, "state", None)
-        if state is not None:
-            setattr(state, "_ayex_stream_transport", True)
         task = asyncio.create_task(chat(payload, request, services))
         started = time.monotonic()
+        streamed_provider_content = False
         try:
-            response: ChatResponse | None = None
-            while response is None:
+            while not task.done():
                 elapsed = time.monotonic() - started
                 remaining = max(0.0, CHAT_STREAM_TIMEOUT_SEC - elapsed)
                 if remaining <= 0:
                     _cancel_chat_request(request)
+                    task.cancel()
                     yield _stream_event(
                         {
                             "type": "error",
@@ -2588,14 +2923,32 @@ async def chat_stream(
                         }
                     )
                     return
-                try:
-                    response = await asyncio.wait_for(
-                        asyncio.shield(task),
-                        timeout=min(max(0.01, CHAT_STREAM_HEARTBEAT_SEC), remaining),
+                delta_task = asyncio.create_task(delta_queue.get())
+                done, _ = await asyncio.wait(
+                    {task, delta_task},
+                    timeout=min(max(0.01, CHAT_STREAM_HEARTBEAT_SEC), remaining),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if delta_task in done:
+                    delta = delta_task.result()
+                    streamed_provider_content = True
+                    yield _stream_event(
+                        {
+                            "type": "delta",
+                            "delta": delta,
+                            "session_id": str(payload.session_id or ""),
+                        }
                     )
-                except asyncio.TimeoutError:
                     if await _request_is_disconnected(request):
                         _cancel_chat_request(request)
+                        task.cancel()
+                        return
+                else:
+                    delta_task.cancel()
+                if task not in done and delta_task not in done:
+                    if await _request_is_disconnected(request):
+                        _cancel_chat_request(request)
+                        task.cancel()
                         return
                     yield _stream_event(
                         {
@@ -2603,15 +2956,27 @@ async def chat_stream(
                             "status": "processing",
                             "phase": "waiting_for_model",
                             "heartbeat": True,
-                            "mode": "buffered",
+                            "mode": announced_mode,
                             "session_id": str(payload.session_id or ""),
                             "request_id": transport_request_id,
                         }
                     )
 
+            response = await task
+            await asyncio.sleep(0)
+            while not delta_queue.empty():
+                delta = delta_queue.get_nowait()
+                streamed_provider_content = True
+                yield _stream_event(
+                    {
+                        "type": "delta",
+                        "delta": delta,
+                        "session_id": response.session_id,
+                    }
+                )
             if await _request_is_disconnected(request):
                 return
-            if response.reply:
+            if response.reply and not streamed_provider_content:
                 yield _stream_event(
                     {
                         "type": "delta",
@@ -2620,9 +2985,12 @@ async def chat_stream(
                     }
                 )
             metrics = _safe_stream_metrics(response.metrics)
+            transport_mode = str(response.metrics.get("transport_mode") or "")
+            if not transport_mode:
+                transport_mode = "native" if streamed_provider_content else "buffered"
             metrics.update(
                 {
-                    "transport_mode": "buffered",
+                    "transport_mode": transport_mode,
                     "request_id": transport_request_id,
                 }
             )
@@ -2648,7 +3016,11 @@ async def chat_stream(
                 }
             )
         finally:
+            if state is not None:
+                setattr(state, "_ayex_stream_delta_callback", None)
             if not task.done():
+                _cancel_chat_request(request)
+                task.cancel()
                 task.add_done_callback(_consume_background_chat_result)
 
     return StreamingResponse(
@@ -2698,12 +3070,21 @@ def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "latency_ms",
         "model_latency_ms",
         "turn_latency_ms",
+        "intent_ms",
+        "context_ms",
+        "provider_ms",
+        "first_token_ms",
+        "postprocess_ms",
+        "persistence_ms",
+        "total_ms",
+        "turn_ms",
         "source",
         "response_mode",
         "intent",
         "project_id",
         "route",
         "idempotent_replay",
+        "transport_mode",
     )
     return {key: metrics[key] for key in allowed if key in metrics}
 

@@ -10,11 +10,20 @@ import pytest
 from starlette.requests import Request
 
 import backend.src.routes.chat as chat_route
+from backend.src.memory.sqlite_state import SQLiteStateStore
 from backend.src.schemas import ChatRequest, ChatResponse
+from backend.src.services.chat_streaming import ProviderStreamInterrupted
+from backend.src.services.model_router import ModelSelection
+from backend.src.services.model_service import ModelResult
+from backend.src.services.session_repository import SessionRepository
 
 
-def _request(*, path: str = "/chat/stream", request_id: str = "") -> Request:
-    headers = [(b"x-request-id", request_id.encode("ascii"))] if request_id else []
+def _request(*, path: str = "/chat/stream", request_id: str = "", idempotency_key: str = "") -> Request:
+    headers = []
+    if request_id:
+        headers.append((b"x-request-id", request_id.encode("ascii")))
+    if idempotency_key:
+        headers.append((b"x-idempotency-key", idempotency_key.encode("ascii")))
     return Request({"type": "http", "method": "POST", "path": path, "headers": headers})
 
 
@@ -89,6 +98,111 @@ def test_chat_stream_fails_soft_without_exposing_exception(monkeypatch):
     assert [event["type"] for event in events] == ["status", "error"]
     assert events[-1]["session_id"] == "session-2"
     assert "private failure detail" not in events[-1]["error"]
+
+
+def test_chat_stream_emits_native_provider_deltas_in_order(monkeypatch):
+    async def native_chat(payload, request, services):
+        _ = (payload, services)
+        callback = request.state._ayex_stream_delta_callback
+        callback("ilk ")
+        await asyncio.sleep(0.005)
+        callback("ikinci")
+        return ChatResponse(
+            reply="ilk ikinci",
+            session_id="session-native",
+            metrics={
+                "model": "fake-native",
+                "source": "openai_direct",
+                "transport_mode": "native",
+                "intent_ms": 2,
+                "context_ms": 3,
+                "provider_ms": 11,
+                "first_token_ms": 4,
+                "postprocess_ms": 1,
+                "persistence_ms": 2,
+                "total_ms": 19,
+                "turn_ms": 19,
+            },
+        )
+
+    services = SimpleNamespace(model=SimpleNamespace(stream_action=lambda: None))
+    monkeypatch.setattr(chat_route, "chat", native_chat)
+
+    async def run():
+        response = await chat_route.chat_stream(ChatRequest(text="Native"), _request(), services=services)
+        return await _events(response)
+
+    events = asyncio.run(run())
+
+    assert [event["type"] for event in events] == ["status", "delta", "delta", "done"]
+    assert events[0]["mode"] == "native"
+    assert [event["delta"] for event in events[1:3]] == ["ilk ", "ikinci"]
+    assert events[-1]["metrics"]["provider_ms"] == 11
+    assert events[-1]["metrics"]["first_token_ms"] == 4
+    assert events[-1]["metrics"]["transport_mode"] == "native"
+
+
+def test_chat_stream_partial_provider_failure_emits_error_without_done(monkeypatch):
+    async def partial_chat(payload, request, services):
+        _ = (payload, services)
+        request.state._ayex_stream_delta_callback("partial")
+        await asyncio.sleep(0)
+        raise ProviderStreamInterrupted("private provider detail")
+
+    services = SimpleNamespace(model=SimpleNamespace(stream_action=lambda: None))
+    monkeypatch.setattr(chat_route, "chat", partial_chat)
+
+    async def run():
+        response = await chat_route.chat_stream(ChatRequest(text="Partial"), _request(), services=services)
+        return await _events(response)
+
+    events = asyncio.run(run())
+
+    assert [event["type"] for event in events] == ["status", "delta", "error"]
+    assert events[1]["delta"] == "partial"
+    assert "private provider detail" not in events[-1]["error"]
+
+
+def test_missing_native_provider_uses_buffered_fallback_without_first_token():
+    model = SimpleNamespace(
+        run_action=lambda *args, **kwargs: ModelResult(
+            ok=True,
+            text="Buffered fallback tamamlandi.",
+            raw={},
+            used_model="fake-buffered",
+            latency_ms=8,
+        )
+    )
+    services = SimpleNamespace(model=model, settings=SimpleNamespace(ayex_reasoning_model=""))
+    selection = ModelSelection(
+        model="fake-buffered",
+        provider="openai",
+        reason="test",
+        route="chat",
+        fallback_chain=("fake-buffered",),
+    )
+    deltas = []
+    timings = chat_route.ChatTurnTimings()
+
+    execution = chat_route._run_chat_model_execution(
+        services=services,
+        text="fallback",
+        workspace=None,
+        explicit_model="",
+        history=[],
+        model_selection=selection,
+        model_input="fallback",
+        combined_profile_context="",
+        combined_memory_context="",
+        response_style="normal",
+        stream_callback=deltas.append,
+        timings=timings,
+    )
+
+    assert execution.reply == "Buffered fallback tamamlandi."
+    assert execution.transport_mode == "buffered_fallback"
+    assert deltas == []
+    assert timings.snapshot()["first_token_ms"] is None
 
 
 def test_chat_stream_heartbeat_preserves_event_order(monkeypatch):
@@ -166,6 +280,41 @@ def test_chat_stream_disconnect_marks_request_cancelled(monkeypatch):
 
     assert [event["type"] for event in events] == ["status"]
     assert chat_route._request_cancel_event(request).is_set() is True
+
+
+def test_chat_stream_disconnect_closes_active_provider(monkeypatch):
+    class DisconnectingRequest:
+        def __init__(self):
+            self.state = SimpleNamespace(user_id="ayex")
+            self.headers = {}
+            self.url = SimpleNamespace(path="/chat/stream")
+            self.calls = 0
+
+        async def is_disconnected(self):
+            self.calls += 1
+            return self.calls >= 2
+
+    provider_closed = threading.Event()
+
+    async def slow_native_chat(payload, request, services):
+        _ = (payload, services)
+        chat_route._request_provider_cancellation(request).register(provider_closed.set)
+        await asyncio.sleep(0.2)
+        return ChatResponse(reply="late", session_id="disconnect-native", metrics={})
+
+    request = DisconnectingRequest()
+    services = SimpleNamespace(model=SimpleNamespace(stream_action=lambda: None))
+    monkeypatch.setattr(chat_route, "chat", slow_native_chat)
+    monkeypatch.setattr(chat_route, "CHAT_STREAM_HEARTBEAT_SEC", 0.005)
+
+    async def run():
+        response = await chat_route.chat_stream(ChatRequest(text="Disconnect native"), request, services=services)
+        return await _events(response)
+
+    events = asyncio.run(run())
+
+    assert [event["type"] for event in events] == ["status"]
+    assert provider_closed.is_set() is True
 
 
 def test_chat_disconnect_stops_post_model_persistence(monkeypatch):
@@ -268,3 +417,80 @@ def test_normal_chat_offloads_sync_work_and_keeps_total_turn_latency(monkeypatch
     assert event_loop_progressed is True
     assert response.metrics["model_latency_ms"] == 17
     assert response.metrics["turn_latency_ms"] >= 30
+
+
+def test_failed_turn_retry_reuses_idempotent_user_and_persists_assistant_once(tmp_path, monkeypatch):
+    state = SQLiteStateStore(tmp_path / "state.db")
+    chat_store = SessionRepository(state)
+    services = SimpleNamespace(chat_store=chat_store)
+    calls = 0
+
+    def fake_sync(payload, request, current_services):
+        nonlocal calls
+        calls += 1
+        session = chat_route._ensure_idempotent_session(
+            current_services,
+            payload,
+            request,
+            title_hint=payload.text,
+        )
+        user_key = chat_route._message_idempotency_key(request, "user")
+        assistant_key = chat_route._message_idempotency_key(request, "assistant")
+        chat_route._append_idempotent_message(
+            current_services.chat_store,
+            session.id,
+            role="user",
+            text=payload.text,
+            source="user",
+            idempotency_key=user_key,
+        )
+        if calls == 1:
+            raise ProviderStreamInterrupted("partial stream")
+        assistant, _ = chat_route._append_idempotent_message(
+            current_services.chat_store,
+            session.id,
+            role="assistant",
+            text="Tamamlanan yanit",
+            source="openai_direct",
+            latency_ms=7,
+            metrics={"model": "fake", "provider_ms": 7},
+            idempotency_key=assistant_key,
+        )
+        return ChatResponse(
+            reply="Tamamlanan yanit",
+            session_id=session.id,
+            metrics={"message_id": assistant["id"], "model": "fake", "provider_ms": 7},
+        )
+
+    monkeypatch.setattr(chat_route, "_chat_sync", fake_sync)
+    payload = ChatRequest(text="Ayni turn")
+
+    async def run():
+        with pytest.raises(ProviderStreamInterrupted):
+            await chat_route.chat(
+                payload,
+                _request(path="/chat", idempotency_key="retry-key-001"),
+                services=services,
+            )
+        completed = await chat_route.chat(
+            payload,
+            _request(path="/chat", idempotency_key="retry-key-001"),
+            services=services,
+        )
+        replay = await chat_route.chat(
+            payload,
+            _request(path="/chat", idempotency_key="retry-key-001"),
+            services=services,
+        )
+        return completed, replay
+
+    completed, replay = asyncio.run(run())
+    sessions = chat_store.list_sessions()
+    rows = chat_store.messages(completed.session_id)
+
+    assert calls == 2
+    assert len(sessions) == 1
+    assert completed.session_id == replay.session_id == sessions[0]["id"]
+    assert [row["role"] for row in rows] == ["user", "assistant"]
+    assert completed.reply == replay.reply == "Tamamlanan yanit"
+    assert replay.metrics["idempotent_replay"] is True

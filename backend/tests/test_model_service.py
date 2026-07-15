@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from backend.src.services.anthropic_client import ClaudeChatResult
+from backend.src.services.chat_streaming import ProviderCancellation
 from backend.src.services.model_service import ModelService
 from backend.src.services.openai_client import OpenAIChatResult
 
@@ -36,6 +37,48 @@ class _AnthropicRecorder:
             output_tokens=3,
             latency_ms=7,
         )
+
+
+@dataclass
+class _OpenAIStreamRecorder:
+    last_kwargs: dict | None = None
+
+    def stream_responses(self, **kwargs):
+        self.last_kwargs = dict(kwargs)
+        yield "ilk "
+        yield "ikinci"
+        return OpenAIChatResult(
+            text="ilk ikinci",
+            used_model=str(kwargs.get("model") or ""),
+            latency_ms=13,
+            raw={"usage": {"input_tokens": 5, "output_tokens": 2}},
+        )
+
+
+@dataclass
+class _AnthropicStreamRecorder:
+    last_kwargs: dict | None = None
+
+    def stream_chat(self, **kwargs):
+        self.last_kwargs = dict(kwargs)
+        yield "claude "
+        yield "delta"
+        return ClaudeChatResult(
+            text="claude delta",
+            model=str(kwargs.get("model") or ""),
+            input_tokens=6,
+            output_tokens=2,
+            latency_ms=9,
+        )
+
+
+def _consume_stream(stream):
+    chunks = []
+    while True:
+        try:
+            chunks.append(next(stream))
+        except StopIteration as stopped:
+            return chunks, stopped.value
 
 
 def test_model_service_omits_temperature_for_gpt5(tmp_path):
@@ -92,3 +135,47 @@ def test_anthropic_receives_canonical_user_prompt_exactly_once(tmp_path):
         {"role": "user", "content": "canonical prompt"},
     ]
     assert sum(item["content"] == "canonical prompt" for item in messages) == 1
+
+
+def test_model_service_yields_openai_native_deltas_and_final_result(tmp_path):
+    settings = make_settings(tmp_path)
+    service = ModelService(settings)
+    recorder = _OpenAIStreamRecorder()
+    service.openai = recorder  # type: ignore[assignment]
+
+    chunks, result = _consume_stream(
+        service.stream_action(
+            text="native stream kontrolu",
+            model="gpt-4o",
+            route_name="test_stream",
+            cancellation=ProviderCancellation(),
+        )
+    )
+
+    assert chunks == ["ilk ", "ikinci"]
+    assert result.text == "ilk ikinci"
+    assert result.latency_ms == 13
+    assert result.raw["_mode"] == "native_stream"
+    assert recorder.last_kwargs is not None
+    assert recorder.last_kwargs["route_name"] == "test_stream"
+
+
+def test_model_service_yields_anthropic_native_deltas(tmp_path):
+    settings = make_settings(tmp_path)
+    recorder = _AnthropicStreamRecorder()
+    service = ModelService(settings, anthropic_client=recorder)  # type: ignore[arg-type]
+
+    chunks, result = _consume_stream(
+        service.stream_action(
+            text="claude native stream",
+            model="claude-sonnet-4-6",
+            route_name="test_stream",
+            cancellation=ProviderCancellation(),
+        )
+    )
+
+    assert chunks == ["claude ", "delta"]
+    assert result.text == "claude delta"
+    assert result.source == "anthropic_direct"
+    assert recorder.last_kwargs is not None
+    assert recorder.last_kwargs["messages"][-1] == {"role": "user", "content": "claude native stream"}

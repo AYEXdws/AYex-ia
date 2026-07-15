@@ -42,7 +42,12 @@ def build_chat_performance_summary(chat_dir: str | Path | None = None) -> dict[s
         for event in _tail_events(path):
             if str(event.get("role") or "").strip().lower() != "assistant":
                 continue
-            latency = _positive_int(event.get("latency_ms"))
+            metrics = event.get("metrics") if isinstance(event.get("metrics"), dict) else {}
+            latency = _positive_int(event.get("provider_ms"))
+            if latency is None:
+                latency = _positive_int(metrics.get("provider_ms"))
+            if latency is None:
+                latency = _positive_int(event.get("latency_ms"))
             if latency is not None:
                 samples.append(latency)
             source = str(event.get("source") or "").strip().lower()
