@@ -246,6 +246,24 @@ def test_chat_returns_guard_reason_when_blocked():
     assert out.metrics.get("source") == "guard"
 
 
+def test_chat_personal_state_discussion_uses_normal_model_path():
+    services = _FakeServices(model_text="Bunu planlama açısından konuşabiliriz.")
+    services.personal_state = SimpleNamespace(
+        create_proposal=lambda payload: (_ for _ in ()).throw(AssertionError(f"unexpected proposal: {payload}"))
+    )
+
+    out = asyncio.run(
+        chat(
+            ChatRequest(text="Yeni bir görev eklemeyi düşünüyorum."),
+            _FakeRequest(),
+            services=services,
+        )
+    )
+
+    assert out.reply == "Bunu planlama açısından konuşabiliriz."
+    assert services.model.calls == 1
+
+
 def test_chat_explicit_document_request_creates_proposal_without_execution():
     services = _FakeServices()
     services.low_risk_actions = _FakeLowRiskActions()

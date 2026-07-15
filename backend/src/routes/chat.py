@@ -59,6 +59,14 @@ from backend.src.services.market_decision import (
 )
 from backend.src.services.memory_relevance import MemoryRelevanceInput, build_memory_relevance
 from backend.src.services.model_router import ModelSelection, select_model
+from backend.src.services.personal_state_chat import (
+    PersonalStateChatIntent,
+    create_personal_state_chat_proposal,
+    detect_personal_state_chat_intent,
+    personal_state_chat_failure_reply,
+    personal_state_chat_rejection_reply,
+    personal_state_chat_success_reply,
+)
 from backend.src.services.proactive_briefing import build_proactive_briefing
 from backend.src.services.query_context import (
     build_answer_specificity_policy,
@@ -804,6 +812,83 @@ def _build_quick_local_chat_response(
             **memory_review_enqueue_metrics,
             **understanding_metrics,
             **answer_specificity_metrics,
+        },
+    )
+
+
+def _build_personal_state_chat_response(
+    *,
+    services: BackendServices,
+    session_id: str,
+    intent: PersonalStateChatIntent,
+    project_metrics: dict[str, Any],
+    memory_candidate_metrics: dict[str, Any],
+    memory_review_enqueue_metrics: dict[str, Any],
+    understanding_metrics: dict[str, Any],
+    answer_specificity_metrics: dict[str, Any],
+    idempotency_key: str = "",
+) -> ChatResponse:
+    proposal_metrics: dict[str, Any] = {}
+    if not intent.accepted:
+        reply = personal_state_chat_rejection_reply()
+        source = "personal_state_guard"
+        ok = False
+    else:
+        result = create_personal_state_chat_proposal(getattr(services, "personal_state", None), intent)
+        if result.created:
+            reply = personal_state_chat_success_reply(intent)
+            source = "personal_state_proposal"
+            ok = True
+            proposal_metrics = {
+                "personal_state_proposal_id": result.proposal_id,
+                "personal_state_proposal_type": result.item_type,
+                "personal_state_proposal_status": result.status,
+            }
+        else:
+            reply = personal_state_chat_failure_reply(intent)
+            source = "personal_state_proposal"
+            ok = False
+
+    response_metrics = {
+        "ok": ok,
+        "source": source,
+        "intent": "personal_state_create",
+        "response_mode": "personal_state_proposal",
+        **proposal_metrics,
+        **project_metrics,
+        **memory_candidate_metrics,
+        **memory_review_enqueue_metrics,
+        **understanding_metrics,
+        **answer_specificity_metrics,
+    }
+    assistant_message, assistant_created = _append_idempotent_message(
+        services.chat_store,
+        session_id,
+        role="assistant",
+        text=reply,
+        source=source,
+        latency_ms=0,
+        metrics=response_metrics,
+        idempotency_key=idempotency_key,
+    )
+    if assistant_created:
+        append_state_message(
+            services,
+            session_id=session_id,
+            role="assistant",
+            content=reply,
+            response_mode="personal_state_proposal",
+            metadata={"source": source, "message_id": assistant_message.get("id", ""), **project_metrics},
+        )
+    return ChatResponse(
+        reply=reply,
+        session_id=session_id,
+        metrics={
+            "message_id": assistant_message.get("id", ""),
+            "latency_ms": 0,
+            "response_style": "personal_state_guarded",
+            "route": "local_personal_state_proposal",
+            **response_metrics,
         },
     )
 
@@ -1646,6 +1731,19 @@ def _extract_memory_candidate_preview(text: str) -> tuple[Any | None, dict[str, 
         return None, metrics
 
 
+def _personal_state_memory_suppression_metrics() -> dict[str, Any]:
+    return {
+        "memory_candidate_extraction_used": False,
+        "memory_candidate_extraction_ok": False,
+        "memory_candidate_count": 0,
+        "memory_candidate_review_required_count": 0,
+        "memory_candidate_session_only_count": 0,
+        "memory_candidate_disposition_counts": {},
+        "memory_candidate_type_counts": {},
+        "memory_candidate_suppressed_reason": "personal_state_command",
+    }
+
+
 def _build_memory_candidate_preview(text: str) -> dict[str, Any]:
     _batch, metrics = _extract_memory_candidate_preview(text)
     return metrics
@@ -2269,6 +2367,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     request_id = str(getattr(request.state, "request_id", ""))
     project_id = str(payload.project_id or "").strip()
     initial_intent_decision = classify_chat_intent(text)
+    personal_state_intent = detect_personal_state_chat_intent(text)
     project_metrics = {
         "project_id": project_id,
         "project_context_attached": bool(project_id)
@@ -2279,8 +2378,14 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
     understanding_metrics = _message_understanding_metrics(message_understanding)
     answer_specificity_policy = build_answer_specificity_policy(message_understanding)
     answer_specificity_metrics = {"answer_specificity": "project_v0"} if answer_specificity_policy else {}
-    memory_candidate_batch, memory_candidate_metrics = _extract_memory_candidate_preview(text)
+    if personal_state_intent.matched:
+        memory_candidate_batch = None
+        memory_candidate_metrics = _personal_state_memory_suppression_metrics()
+    else:
+        memory_candidate_batch, memory_candidate_metrics = _extract_memory_candidate_preview(text)
     memory_review_enqueue_metrics = _memory_review_enqueue_base_metrics(services.settings)
+    if personal_state_intent.matched:
+        memory_review_enqueue_metrics["memory_review_enqueue_suppressed_reason"] = "personal_state_command"
     self_observation_query = _is_self_observation_query(text)
     cockpit_status_query = _is_cockpit_status_query(text, intent_decision=initial_intent_decision)
     chat_mode = initial_intent_decision.mode
@@ -2304,7 +2409,7 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
             },
         )
 
-    if not cockpit_status_query and not self_observation_query:
+    if not personal_state_intent.matched and not cockpit_status_query and not self_observation_query:
         memory_review_enqueue_metrics = _build_memory_review_enqueue_metrics(memory_candidate_batch, services.settings)
 
     _raise_if_chat_cancelled(request)
@@ -2347,6 +2452,20 @@ def _chat_sync(payload: ChatRequest, request: Request, services: BackendServices
                 "idempotent_replay": True,
             },
         )
+    if personal_state_intent.matched:
+        _raise_if_chat_cancelled(request)
+        with timings.measure("persistence"):
+            return _build_personal_state_chat_response(
+                services=services,
+                session_id=session.id,
+                intent=personal_state_intent,
+                project_metrics=project_metrics,
+                memory_candidate_metrics=memory_candidate_metrics,
+                memory_review_enqueue_metrics=memory_review_enqueue_metrics,
+                understanding_metrics=understanding_metrics,
+                answer_specificity_metrics=answer_specificity_metrics,
+                idempotency_key=assistant_idempotency_key,
+            )
     if chat_mode == "action_request":
         _raise_if_chat_cancelled(request)
         with timings.measure("persistence"):
@@ -3087,6 +3206,9 @@ def _safe_stream_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "route",
         "idempotent_replay",
         "transport_mode",
+        "personal_state_proposal_id",
+        "personal_state_proposal_type",
+        "personal_state_proposal_status",
     )
     return {key: metrics[key] for key in allowed if key in metrics}
 
