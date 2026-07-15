@@ -127,7 +127,7 @@ Bu rapor sırasında rollback yapılmadı; migration kabulü başarılıdır.
 
 - Backup retention süresi
 - Legacy JSONL ve `session_memory` retention süresi
-- Gerçek memory/action write lifecycle owner acceptance
+- Memory/action write lifecycle owner acceptance daha sonra tamamlandı; [ayrı kabul raporuna](ayex-ia-memory-action-owner-acceptance-2026-07-15.md) bakın.
 - Secret history ve push/release kararı
 - Release tag ve deployment kararı
 

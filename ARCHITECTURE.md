@@ -387,9 +387,9 @@ Yerel teknik gate:
 - secret history kararını çözmez
 - commit, push veya deployment yapmaz
 
-Release için ayrıca latest memory/action acceptance, backup/legacy retention ve secret/history kararı gerekir.
+Memory/action lifecycle kabulü 2026-07-15 tarihinde gerçek local runtime üzerinde tamamlandı. Release için ayrıca backup/legacy retention, secret/history ve nihai owner release kararı gerekir.
 
-Bu üç kapı kapanana kadar push ve release mimari olarak blocked kabul edilir.
+Bu kapılar kapanana kadar push ve release mimari olarak blocked kabul edilir.
 
 ## 15. Post-V1 Genişleme
 

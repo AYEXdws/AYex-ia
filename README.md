@@ -122,10 +122,11 @@ Script compile, backend testleri, frontend testleri, production build ve scoped 
 
 1. Gerçek provider streaming/cancel/retry ve gerçek canonical session API/browser restore kabulü geçti.
 2. Session migration tamamlandı; backup ve legacy kaynakların retention süresi kararlaştırılmalı.
-3. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
-4. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
+3. Memory ve `document.create` action lifecycle gerçek local runtime üzerinde apply/execute, reload ve undo kabulünü geçti.
+4. Secret history ve remote release/push kararı ayrı güvenlik incelemesiyle kapanmalı.
+5. Local model, physical device ve public publishing entegrasyonları post-V1 fazlarıdır.
 
-Memory/action owner acceptance, backup/legacy retention ve secret-history incelemesi kapanana kadar push ve release blocked durumdadır.
+Backup/legacy retention, secret-history incelemesi ve nihai owner release kararı kapanana kadar push ve release blocked durumdadır.
 
 ## Doküman Haritası
 
@@ -136,6 +137,7 @@ Memory/action owner acceptance, backup/legacy retention ve secret-history incele
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md): entegre teknik teslim ve doğrulama kaydı
 - [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md): geçici kopyada apply, idempotency ve backup/restore kabulü
 - [Session migration apply](docs/ayex-ia-session-migration-apply-2026-07-15.md): gerçek `95/402` apply, kalıcı backup ve API/browser kabulü
+- [Memory and Action owner acceptance](docs/ayex-ia-memory-action-owner-acceptance-2026-07-15.md): gerçek lifecycle confirmation, reload ve undo kabulü
 
 ## Kural
 

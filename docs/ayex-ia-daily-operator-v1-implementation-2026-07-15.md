@@ -607,24 +607,24 @@ Geçen izole browser smoke:
 - gerçek session values-free dry-run: `95` legacy session, `402` migration candidate message ve `0` issue
 - gerçek memory values-free dry-run: `1` legacy row, `1` linked active/applied canonical record, `0` orphan
 
-Kalan gerçek-data owner acceptance:
+Kalan full-release owner sign-off senaryoları:
 
 - mobile navigation/composer ve overflow
 - Plan create proposal, apply/reject/undo
 - Daily Operator personal-first focus
 - focus pin/clear
-- memory review/apply/undo
-- `document.create` approve/execute/reload/undo
 - explicit repo observation ve proposal-only boundary
 - browser console error/warn kontrolü
 
+Gerçek local runtime Memory ve `document.create` action lifecycle kabulü ayrıca tamamlandı: onaysız mutation `409` ile reddedildi; onaylı apply/execute, reload ve undo senkron kaldı; geçici belge bırakılmadı.
+
 ## 16. Riskler ve Açık Kararlar
 
-Push ve release; memory/action owner acceptance, backup/legacy retention ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
+Push ve release; backup/legacy retention, secret-history güvenlik kararı ve nihai owner release sign-off kapanana kadar blocked durumdadır.
 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
-| Owner browser acceptance | Kısmi | Temel desktop/mobile ve izole gerçek-provider/session/cancel smoke geçti; gerçek-data memory/action senaryoları kalıyor |
+| Owner browser acceptance | İleri kabul | Temel desktop/mobile, provider/session/cancel ve gerçek Memory/Action lifecycle geçti; kalan ürün senaryoları ile nihai sign-off ayrı |
 | Actual session migration | Geçti | Canonical `95` session/`402` message; integrity/API/browser kabulü temiz |
 | Actual memory inventory | Geçti | `1` legacy row canonical kayda bağlı, orphan yok; seed kaynağı istenmedi |
 | Real data migration | Session tamamlandı | Repo dışı valid backup mevcut; memory migration yapılmadı |
@@ -642,7 +642,7 @@ Push ve release; memory/action owner acceptance, backup/legacy retention ve secr
 Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak, fakat izinsiz data mutation yapmamak.
 
 - kod değişirse integrated release gate'i tekrar çalıştır
-- kalan gerçek-data memory/action owner acceptance
+- tamamlanan Memory/Action kabul raporunu release kararına bağla
 - Plan ve Daily Operator kabulü
 - backup ve legacy retention kararının kapatılması
 - no additional data apply, no push, no deployment
@@ -652,7 +652,7 @@ Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak,
 Hedef: yalnız owner onayıyla data ve release kararlarını kapatmak.
 
 - session backup/legacy retention ve rollback penceresi
-- memory/action owner acceptance sonuçları
+- Memory/Action owner acceptance sonucu
 - secret/history kararı
 - clean gate ve owner release sign-off
 - push/tag/deploy için ayrıca explicit karar

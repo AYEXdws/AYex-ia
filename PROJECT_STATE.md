@@ -18,9 +18,9 @@ AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değ
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Gerçek-provider streaming/cancel/retry ve gerçek canonical session migration/API/browser kabulü tamamlandı; memory/action owner acceptance ile secret-history/release kararları hâlâ açıktır.
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Gerçek-provider streaming/cancel/retry, canonical session migration/API/browser kabulü ve gerçek Memory/Action lifecycle owner acceptance tamamlandı; retention ile secret-history/release kararları hâlâ açıktır.
 
-Push ve release; memory/action owner acceptance, backup/legacy retention ve secret-history güvenlik kararı kapanana kadar blocked durumdadır.
+Push ve release; backup/legacy retention, secret-history güvenlik kararı ve nihai owner release kararı kapanana kadar blocked durumdadır.
 
 ## 2. Ürün Tanımı ve Sınırı
 
@@ -235,11 +235,11 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 - Session migration geçici özel kopyada prova edildi: ilk apply `95` session/`402` message, ikinci apply `0/0`, integrity `ok`, orphan/duplicate `0`; backup restore başlangıç durumunu geri verdi.
 - Gerçek session migration tamamlandı: canonical `95/402`, integrity `ok`, orphan/duplicate/turn mismatch `0`; API bütün session/message kayıtlarını okudu ve browser reload smoke geçti.
 
-İzole smoke'lara ek olarak gerçek session state migration ve read-only API/browser acceptance tamamlandı. Credential veya private session içeriği rapora yazdırılmadı. Gerçek memory/action write lifecycle owner acceptance'ı hâlâ ayrı kapıdır.
+İzole smoke'lara ek olarak gerçek session state migration, read-only API/browser acceptance ve gerçek Memory/Action write lifecycle owner acceptance tamamlandı. Credential, private session içeriği, raw memory evidence veya action payload rapora yazdırılmadı.
 
 ## 12. Açık Riskler ve Kararlar
 
-1. Kalan owner acceptance: gerçek memory ve action write lifecycle kullanıcı verisi üzerinde henüz kabul edilmedi.
+1. Owner acceptance: Memory ve `document.create` action lifecycle gerçek local runtime üzerinde apply/execute, reload ve undo kapılarını geçti.
 2. Actual data dry-run: session ve memory count-only dry-run tamamlandı; private payload basılmadı.
 3. Data migration: session apply tamamlandı; backup ve legacy retention süresi ile rollback penceresi kararlaştırılmalı.
 4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
@@ -253,7 +253,7 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 
 - Geçen local release gate'i kod değişirse yeniden çalıştır.
 - Desktop/mobile, gerçek-provider stream/cancel/retry ve gerçek canonical session restore tamamlandı.
-- Gerçek memory ve document lifecycle owner acceptance'ını tamamla.
+- Memory ve document lifecycle owner acceptance tamamlandı; yeni mutation açma.
 - Backup/legacy retention süresini belirle; push veya deployment yapma.
 
 ### Faz 2: Release ve Migration Kararı
@@ -273,7 +273,7 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 
 AYEX-IA kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
 
-Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; memory/action owner acceptance, retention ve secret-history kararlarını güvenli biçimde kapatmaktır.
+Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; retention, secret-history ve nihai release kararlarını güvenli biçimde kapatmaktır.
 
 İlgili belgeler:
 
@@ -282,3 +282,4 @@ Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; memory/act
 - [V1 implementation handoff](docs/ayex-ia-daily-operator-v1-implementation-2026-07-15.md)
 - [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md)
 - [Session migration apply](docs/ayex-ia-session-migration-apply-2026-07-15.md)
+- [Memory and Action owner acceptance](docs/ayex-ia-memory-action-owner-acceptance-2026-07-15.md)
