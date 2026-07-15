@@ -387,7 +387,7 @@ Yerel teknik gate:
 - secret history kararını çözmez
 - commit, push veya deployment yapmaz
 
-Memory/action lifecycle kabulü 2026-07-15 tarihinde gerçek local runtime üzerinde tamamlandı. Release için ayrıca backup/legacy retention, secret/history ve nihai owner release kararı gerekir.
+Memory/action lifecycle kabulü 2026-07-15 tarihinde gerçek local runtime üzerinde tamamlandı. Backup/legacy için `2026-08-14` review tarihli 30 günlük retention seçildi; otomatik deletion yoktur. Current local Git history ve geçici mirror ile taranan live remote history bilinen `.env.example` maruziyetinden temizdir. Release için artık nihai owner push/release kararı gerekir.
 
 Bu kapılar kapanana kadar push ve release mimari olarak blocked kabul edilir.
 

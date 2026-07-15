@@ -18,9 +18,9 @@ AYEX-IA'nın V1 omurgası artık yalnız chat veya project-state etrafında değ
 - yalnız `document.create` için write-capable action lifecycle
 - working-tree read-only repo/self observation
 
-Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Gerçek-provider streaming/cancel/retry, canonical session migration/API/browser kabulü ve gerçek Memory/Action lifecycle owner acceptance tamamlandı; retention ile secret-history/release kararları hâlâ açıktır.
+Bu durum teknik olarak anlamlı bir yerel sürüm adayıdır, fakat release değildir. Gerçek-provider streaming/cancel/retry, canonical session migration/API/browser kabulü ve gerçek Memory/Action lifecycle owner acceptance tamamlandı. Retention `2026-08-14` review tarihine bağlandı; current local ve live remote secret history temizdir. Nihai push/release kararı hâlâ açıktır.
 
-Push ve release; backup/legacy retention, secret-history güvenlik kararı ve nihai owner release kararı kapanana kadar blocked durumdadır.
+Push ve release yalnız nihai owner kararıyla yapılacaktır. Retention penceresi otomatik deletion yetkisi vermez.
 
 ## 2. Ürün Tanımı ve Sınırı
 
@@ -241,8 +241,8 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 
 1. Owner acceptance: Memory ve `document.create` action lifecycle gerçek local runtime üzerinde apply/execute, reload ve undo kapılarını geçti.
 2. Actual data dry-run: session ve memory count-only dry-run tamamlandı; private payload basılmadı.
-3. Data migration: session apply tamamlandı; backup ve legacy retention süresi ile rollback penceresi kararlaştırılmalı.
-4. Secret history: release/push öncesi geçmiş ve remote paylaşım kararı açık.
+3. Data migration: session apply tamamlandı; backup ve legacy kaynaklar `2026-08-14` review tarihine kadar korunacak.
+4. Secret history: current local branch/ref/reflog/object ve geçici mirror live remote taraması temiz; ek history rewrite gerekmiyor.
 5. Single-user model: mevcut SQLite domain'leri multi-tenant isolation sağlamaz.
 6. Compatibility debt: legacy JSONL, `session_memory` ve frozen core dosyaları fiziksel olarak hâlâ mevcut olabilir.
 7. Post-V1 scope: local model, physical device ve public publishing için ayrı contract ve acceptance gerekir.
@@ -254,12 +254,12 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 - Geçen local release gate'i kod değişirse yeniden çalıştır.
 - Desktop/mobile, gerçek-provider stream/cancel/retry ve gerçek canonical session restore tamamlandı.
 - Memory ve document lifecycle owner acceptance tamamlandı; yeni mutation açma.
-- Backup/legacy retention süresini belirle; push veya deployment yapma.
+- `2026-08-14` retention review tarihine kadar backup/legacy kaynaklara dokunma.
 
 ### Faz 2: Release ve Migration Kararı
 
-- Tamamlanan session migration'ın retention ve rollback penceresini kapat.
-- Secret/history güvenlik kararını kapat.
+- Retention review tarihinde valuesız integrity ve fallback kullanımını yeniden doğrula.
+- Live remote history güvenlik kararı temiz sonuçla kapandı.
 - Tüm gate'ler temizse local release commit/tag ve push/deploy için ayrı owner kararı al.
 
 ### Faz 3: Post-V1 Genişleme
@@ -273,7 +273,7 @@ Kökte `firmware/` dizini yoktur. `automation/n8n`, eski PublicPage, HeroSection
 
 AYEX-IA kanonik state, kontrollü kişisel plan, personal-first günlük odak, native stream ve dar aksiyon sınırı olan güçlü bir local candidate'tır.
 
-Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; retention, secret-history ve nihai release kararlarını güvenli biçimde kapatmaktır.
+Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; nihai push/release kararını açıkça vermektir. Retention review `2026-08-14` tarihindedir.
 
 İlgili belgeler:
 
@@ -283,3 +283,4 @@ Henüz release değildir. Sıradaki iş yeni özellik eklemek değil; retention,
 - [Session migration rehearsal](docs/ayex-ia-session-migration-rehearsal-2026-07-15.md)
 - [Session migration apply](docs/ayex-ia-session-migration-apply-2026-07-15.md)
 - [Memory and Action owner acceptance](docs/ayex-ia-memory-action-owner-acceptance-2026-07-15.md)
+- [Retention and secret-history verification](docs/ayex-ia-retention-secret-history-verification-2026-07-15.md)

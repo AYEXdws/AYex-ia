@@ -620,7 +620,7 @@ Gerçek local runtime Memory ve `document.create` action lifecycle kabulü ayrı
 
 ## 16. Riskler ve Açık Kararlar
 
-Push ve release; backup/legacy retention, secret-history güvenlik kararı ve nihai owner release sign-off kapanana kadar blocked durumdadır.
+Push ve release yalnız nihai owner sign-off ile yapılacaktır. Local ve live remote secret-history taraması temizdir. Backup/legacy retention review tarihi `2026-08-14`; otomatik deletion yoktur.
 
 | Risk / karar | Durum | Kapanış koşulu |
 | --- | --- | --- |
@@ -628,7 +628,7 @@ Push ve release; backup/legacy retention, secret-history güvenlik kararı ve ni
 | Actual session migration | Geçti | Canonical `95` session/`402` message; integrity/API/browser kabulü temiz |
 | Actual memory inventory | Geçti | `1` legacy row canonical kayda bağlı, orphan yok; seed kaynağı istenmedi |
 | Real data migration | Session tamamlandı | Repo dışı valid backup mevcut; memory migration yapılmadı |
-| Secret history / remote release | Açık | History exposure ve push/deploy kararı güvenlik incelemesiyle kapanır |
+| Secret history / remote release | Local ve remote temiz | Current branch/ref/reflog/object ile live remote mirror valuesız tarandı; affected ref/commit yok |
 | Single-user state model | Bilinçli sınır | Multi-user istenirse tenant-aware schema/auth redesign |
 | Provider native support | İzole kabul geçti | OpenAI native kısa stream yaklaşık `2.5 s` içinde geçti; cancel yarım cevabı persist etmedi ve aynı-key retry duplicate üretmedi |
 | Plan update/archive UX | Kısmi | Backend contract mevcut; first-class UI akışı ayrı ürün kararı |
@@ -644,14 +644,14 @@ Hedef: kalan gerçek provider ve kullanıcı-verisi senaryolarını doğrulamak,
 - kod değişirse integrated release gate'i tekrar çalıştır
 - tamamlanan Memory/Action kabul raporunu release kararına bağla
 - Plan ve Daily Operator kabulü
-- backup ve legacy retention kararının kapatılması
+- `2026-08-14` retention review tarihine kadar backup/legacy kaynakların korunması
 - no additional data apply, no push, no deployment
 
 ### Faz 2: Migration ve Release Kararı
 
 Hedef: yalnız owner onayıyla data ve release kararlarını kapatmak.
 
-- session backup/legacy retention ve rollback penceresi
+- session backup/legacy retention review sonucu
 - Memory/Action owner acceptance sonucu
 - secret/history kararı
 - clean gate ve owner release sign-off
