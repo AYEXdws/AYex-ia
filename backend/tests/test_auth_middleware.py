@@ -59,6 +59,7 @@ def test_auth_middleware_rejects_missing_bearer_on_chat(monkeypatch):
         "/operator/snapshot",
         "/memory/review/example/apply",
         "/actions/proposals",
+        "/personal/state",
         "/self/observations",
         "/self/change-proposals",
     ),

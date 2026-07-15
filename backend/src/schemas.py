@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatRequest(BaseModel):
@@ -270,6 +270,117 @@ class ProjectStateProposalDecisionResponse(BaseModel):
     reviewed_at: str
     undone_at: Optional[str] = None
     canonical_state: Optional[ProjectStateResponse] = None
+
+
+class PersonalStateChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[str] = Field(default=None, max_length=240)
+    status: Optional[str] = Field(default=None, max_length=40)
+    priority: Optional[int] = Field(default=None, ge=1, le=5)
+    summary: Optional[str] = Field(default=None, max_length=1000)
+    project_id: Optional[str] = Field(default=None, max_length=160)
+    goal_id: Optional[str] = Field(default=None, max_length=160)
+    horizon: Optional[str] = Field(default=None, max_length=240)
+    success_criteria: Optional[str] = Field(default=None, max_length=1000)
+    due_at: Optional[str] = Field(default=None, max_length=80)
+    blocker: Optional[str] = Field(default=None, max_length=500)
+    cadence: Optional[str] = Field(default=None, max_length=240)
+    next_occurrence: Optional[str] = Field(default=None, max_length=80)
+    completion_count: Optional[int] = Field(default=None, ge=0, le=1_000_000_000)
+
+
+class PersonalStateProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_type: Literal["goal", "task", "routine"]
+    operation: Literal["create", "update", "archive"]
+    target_id: Optional[str] = Field(default=None, max_length=160)
+    expected_version: Optional[int] = Field(default=None, ge=1)
+    changes: PersonalStateChanges = Field(default_factory=PersonalStateChanges)
+    reason: str = Field(min_length=3, max_length=500)
+    source: Literal["user", "chat"]
+
+
+class PersonalStateProposalApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
+    expected_version: int = Field(ge=0)
+
+
+class PersonalStateProposalRejectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
+
+
+class PersonalStateProposalUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PersonalStateItemResponse(BaseModel):
+    id: str
+    item_type: Literal["goal", "task", "routine"]
+    title: str
+    status: str
+    priority: int = Field(ge=1, le=5)
+    summary: str = ""
+    project_id: str = ""
+    goal_id: str = ""
+    horizon: str = ""
+    success_criteria: str = ""
+    due_at: str = ""
+    blocker: str = ""
+    cadence: str = ""
+    next_occurrence: str = ""
+    completion_count: int = Field(default=0, ge=0)
+    version: int = Field(ge=1)
+    created_at: str
+    updated_at: str
+
+
+class PersonalStateCountsResponse(BaseModel):
+    goal: int = 0
+    task: int = 0
+    routine: int = 0
+    due_tasks: int = 0
+    due_routines: int = 0
+
+
+class PersonalStateListResponse(BaseModel):
+    ok: bool = True
+    items: list[PersonalStateItemResponse] = Field(default_factory=list)
+    counts: PersonalStateCountsResponse = Field(default_factory=PersonalStateCountsResponse)
+
+
+class PersonalStateProposalResponse(BaseModel):
+    id: str
+    status: Literal["pending_review", "applied", "rejected", "undone"]
+    item_type: Literal["goal", "task", "routine"]
+    operation: Literal["create", "update", "archive"]
+    target_id: Optional[str] = None
+    expected_version: Optional[int] = None
+    changed_fields: list[str] = Field(default_factory=list)
+    changes: Dict[str, Any] = Field(default_factory=dict)
+    redacted_summary: str
+    risk_level: Literal["low", "medium", "high"]
+    reason: str
+    source: Literal["user", "chat"]
+    created_at: str
+    reviewed_at: str = ""
+    applied_version: Optional[int] = None
+    undo_available: bool = False
+    undone_at: str = ""
+
+
+class PersonalStateProposalListResponse(BaseModel):
+    ok: bool = True
+    proposals: list[PersonalStateProposalResponse] = Field(default_factory=list)
 
 
 class ProjectCockpitItemResponse(BaseModel):

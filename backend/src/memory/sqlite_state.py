@@ -10,6 +10,17 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from backend.src.personal_state.service import (
+    PERSONAL_STATE_CHANGE_FIELDS,
+    PERSONAL_STATE_DEFAULT_STATUS,
+    PERSONAL_STATE_ITEM_TYPES,
+    PERSONAL_STATE_STRING_LIMITS,
+    PersonalStateError,
+    normalize_personal_state_proposal,
+    personal_state_has_sensitive_value,
+    validate_personal_state_undo_reason,
+)
+
 
 PROJECT_STATE_TEXT_FIELDS = ("purpose", "current_phase", "current_focus")
 PROJECT_STATE_LIST_FIELDS = ("open_loops", "decisions", "risks", "next_actions", "source_refs")
@@ -284,6 +295,76 @@ class SQLiteStateStore:
                     CREATE INDEX IF NOT EXISTS idx_project_state_audit_project
                     ON project_state_audit(project_id, created_at DESC);
 
+                    CREATE TABLE IF NOT EXISTS personal_state_items (
+                        id TEXT PRIMARY KEY,
+                        item_type TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        priority INTEGER NOT NULL DEFAULT 3,
+                        summary TEXT DEFAULT '',
+                        project_id TEXT DEFAULT '',
+                        goal_id TEXT DEFAULT '',
+                        horizon TEXT DEFAULT '',
+                        success_criteria TEXT DEFAULT '',
+                        due_at TEXT DEFAULT '',
+                        blocker TEXT DEFAULT '',
+                        cadence TEXT DEFAULT '',
+                        next_occurrence TEXT DEFAULT '',
+                        completion_count INTEGER NOT NULL DEFAULT 0,
+                        version INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_items_type_status
+                    ON personal_state_items(item_type, status, priority DESC, updated_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_items_task_due
+                    ON personal_state_items(item_type, due_at, status);
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_items_routine_due
+                    ON personal_state_items(item_type, next_occurrence, status);
+
+                    CREATE TABLE IF NOT EXISTS personal_state_proposals (
+                        id TEXT PRIMARY KEY,
+                        status TEXT NOT NULL DEFAULT 'pending_review',
+                        item_type TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        target_id TEXT DEFAULT '',
+                        expected_version INTEGER,
+                        changed_fields_json TEXT NOT NULL DEFAULT '[]',
+                        changes_json TEXT NOT NULL DEFAULT '{}',
+                        redacted_summary TEXT NOT NULL,
+                        risk_level TEXT NOT NULL DEFAULT 'low',
+                        reason TEXT NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'user',
+                        created_at TEXT NOT NULL,
+                        reviewed_at TEXT DEFAULT '',
+                        before_state_json TEXT NOT NULL DEFAULT '',
+                        before_state_hash TEXT NOT NULL DEFAULT '',
+                        applied_version INTEGER NOT NULL DEFAULT 0,
+                        undone_at TEXT DEFAULT '',
+                        undo_reason TEXT DEFAULT ''
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_proposals_status
+                    ON personal_state_proposals(status, created_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_proposals_target
+                    ON personal_state_proposals(target_id, created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS personal_state_audit (
+                        id TEXT PRIMARY KEY,
+                        proposal_id TEXT NOT NULL,
+                        item_id TEXT DEFAULT '',
+                        event_type TEXT NOT NULL,
+                        before_hash TEXT DEFAULT '',
+                        after_hash TEXT DEFAULT '',
+                        summary TEXT NOT NULL,
+                        actor TEXT NOT NULL DEFAULT 'system',
+                        metadata_json TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_audit_proposal
+                    ON personal_state_audit(proposal_id, created_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_personal_state_audit_item
+                    ON personal_state_audit(item_id, created_at DESC);
+
                     CREATE TABLE IF NOT EXISTS memory_records (
                         id TEXT PRIMARY KEY,
                         long_term_memory_id TEXT NOT NULL UNIQUE,
@@ -407,6 +488,10 @@ class SQLiteStateStore:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                     ("0007_canonical_chat_sessions_v1", _utc_now()),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                    ("0008_personal_state_v1", _utc_now()),
                 )
                 conn.commit()
             finally:
@@ -2550,6 +2635,880 @@ class SQLiteStateStore:
             "reviewed_at": now,
         }
 
+    def list_personal_state_items(
+        self,
+        *,
+        item_type: str = "",
+        status: str = "",
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        normalized_type = str(item_type or "").strip().lower()
+        normalized_status = str(status or "").strip().lower()
+        if normalized_type:
+            clauses.append("item_type = ?")
+            params.append(normalized_type)
+        if normalized_status:
+            clauses.append("status = ?")
+            params.append(normalized_status)
+        else:
+            clauses.append("status != 'archived'")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(100, int(limit or 50))))
+
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"""
+                    SELECT * FROM personal_state_items
+                    {where}
+                    ORDER BY priority DESC,
+                        CASE WHEN due_at = '' THEN 1 ELSE 0 END,
+                        due_at ASC,
+                        CASE WHEN next_occurrence = '' THEN 1 ELSE 0 END,
+                        next_occurrence ASC,
+                        updated_at DESC,
+                        id DESC
+                    LIMIT ?
+                    """,
+                    tuple(params),
+                ).fetchall()
+                counts = self._personal_state_counts_conn(conn)
+            finally:
+                conn.close()
+        return {
+            "items": [self._personal_state_item_row_to_dict(row) for row in rows],
+            "counts": counts,
+        }
+
+    def get_personal_state_item(self, item_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM personal_state_items WHERE id = ?",
+                    (str(item_id or "").strip(),),
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._personal_state_item_row_to_dict(row) if row else None
+
+    def create_personal_state_proposal(
+        self,
+        *,
+        item_type: str,
+        operation: str,
+        target_id: str = "",
+        expected_version: int | None = None,
+        changes: dict[str, Any],
+        reason: str,
+        source: str,
+    ) -> dict[str, Any]:
+        proposal = normalize_personal_state_proposal(
+            item_type=item_type,
+            operation=operation,
+            target_id=target_id,
+            expected_version=expected_version,
+            changes=changes,
+            reason=reason,
+            source=source,
+        )
+        now = _utc_now()
+        proposal_id = f"psprop_{uuid4().hex[:16]}"
+        changed_fields = sorted(proposal["changes"])
+        risk_level = "medium" if proposal["operation"] == "archive" else "low"
+        redacted_summary = (
+            f"Pending {proposal['item_type']} {proposal['operation']} proposal "
+            f"affecting {len(changed_fields)} field(s)."
+        )
+
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                target = None
+                if proposal["operation"] != "create":
+                    target = self._get_personal_state_item_conn(conn, proposal["target_id"])
+                    if not target:
+                        raise PersonalStateError("personal_state_item_not_found")
+                    if target["item_type"] != proposal["item_type"]:
+                        raise PersonalStateError("personal_state_item_type_conflict")
+                    if int(target["version"]) != int(proposal["expected_version"]):
+                        raise PersonalStateError("personal_state_version_conflict")
+
+                prospective = self._prospective_personal_state_item(proposal, target=target, now=now)
+                self._validate_personal_state_references(conn, prospective)
+                conn.execute(
+                    """
+                    INSERT INTO personal_state_proposals(
+                        id, status, item_type, operation, target_id, expected_version,
+                        changed_fields_json, changes_json, redacted_summary, risk_level,
+                        reason, source, created_at, reviewed_at
+                    ) VALUES(?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+                    """,
+                    (
+                        proposal_id,
+                        proposal["item_type"],
+                        proposal["operation"],
+                        proposal["target_id"],
+                        proposal["expected_version"],
+                        _json_dump(changed_fields),
+                        _json_dump(proposal["changes"]),
+                        redacted_summary,
+                        risk_level,
+                        proposal["reason"],
+                        proposal["source"],
+                        now,
+                    ),
+                )
+                self._append_personal_state_audit(
+                    conn,
+                    proposal_id=proposal_id,
+                    item_id=proposal["target_id"],
+                    event_type="personal_state_proposal_created",
+                    before=None,
+                    after={
+                        "status": "pending_review",
+                        "item_type": proposal["item_type"],
+                        "operation": proposal["operation"],
+                        "changed_fields": changed_fields,
+                    },
+                    summary="Personal state proposal created; canonical state was not changed.",
+                    actor=proposal["source"],
+                    metadata={
+                        "item_type": proposal["item_type"],
+                        "operation": proposal["operation"],
+                        "changed_fields": changed_fields,
+                        "expected_version": proposal["expected_version"],
+                    },
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return {
+            **self._personal_state_proposal_row_to_dict(row),
+            "undo_available": False,
+        }
+
+    def list_personal_state_proposals(
+        self,
+        *,
+        status: str = "",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        normalized_status = str(status or "").strip().lower()
+        where = "WHERE status = ?" if normalized_status else ""
+        params: tuple[Any, ...]
+        safe_limit = max(1, min(100, int(limit or 50)))
+        if normalized_status:
+            params = (normalized_status, safe_limit)
+        else:
+            params = (safe_limit,)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"""
+                    SELECT * FROM personal_state_proposals
+                    {where}
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    params,
+                ).fetchall()
+                proposals = [
+                    {
+                        **self._personal_state_proposal_row_to_dict(row),
+                        "undo_available": self._personal_state_proposal_undo_available(conn, row),
+                    }
+                    for row in rows
+                ]
+            finally:
+                conn.close()
+        return proposals
+
+    def apply_personal_state_proposal(
+        self,
+        *,
+        proposal_id: str,
+        expected_version: int,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        if isinstance(expected_version, bool):
+            raise PersonalStateError("personal_state_expected_version_invalid")
+        try:
+            requested_version = int(expected_version)
+        except (TypeError, ValueError) as exc:
+            raise PersonalStateError("personal_state_expected_version_invalid") from exc
+
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row:
+                    raise PersonalStateError("personal_state_proposal_not_found")
+                if str(proposal_row["status"]) != "pending_review":
+                    raise PersonalStateError("personal_state_proposal_not_pending")
+
+                proposal = normalize_personal_state_proposal(
+                    item_type=proposal_row["item_type"],
+                    operation=proposal_row["operation"],
+                    target_id=proposal_row["target_id"],
+                    expected_version=proposal_row["expected_version"],
+                    changes=_json_load(proposal_row["changes_json"], {}),
+                    reason=proposal_row["reason"],
+                    source=proposal_row["source"],
+                )
+                changed_fields = sorted(proposal["changes"])
+                target = None
+                if proposal["operation"] == "create":
+                    if requested_version != 0:
+                        raise PersonalStateError("personal_state_version_conflict")
+                    item_id = f"psitem_{uuid4().hex[:16]}"
+                    before_snapshot = {
+                        "kind": "absent",
+                        "item_id": item_id,
+                        "item_type": proposal["item_type"],
+                        "version": 0,
+                    }
+                    after = self._prospective_personal_state_item(
+                        proposal,
+                        target=None,
+                        now=now,
+                        item_id=item_id,
+                    )
+                    self._validate_personal_state_references(conn, after)
+                    conn.execute(
+                        """
+                        INSERT INTO personal_state_items(
+                            id, item_type, title, status, priority, summary, project_id, goal_id,
+                            horizon, success_criteria, due_at, blocker, cadence, next_occurrence,
+                            completion_count, version, created_at, updated_at
+                        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        self._personal_state_item_values(after),
+                    )
+                    previous_version = 0
+                    applied_version = 1
+                else:
+                    target = self._get_personal_state_item_conn(conn, proposal["target_id"])
+                    if not target:
+                        raise PersonalStateError("personal_state_item_not_found")
+                    if target["item_type"] != proposal["item_type"]:
+                        raise PersonalStateError("personal_state_item_type_conflict")
+                    current_version = int(target["version"])
+                    proposal_version = int(proposal["expected_version"])
+                    if requested_version != proposal_version or current_version != proposal_version:
+                        raise PersonalStateError("personal_state_version_conflict")
+                    if personal_state_has_sensitive_value(target):
+                        raise PersonalStateError("personal_state_snapshot_sensitive")
+                    item_id = target["id"]
+                    before_snapshot = {"kind": "item", "item": dict(target)}
+                    after = self._prospective_personal_state_item(proposal, target=target, now=now)
+                    self._validate_personal_state_references(conn, after)
+                    item_update = conn.execute(
+                        """
+                        UPDATE personal_state_items
+                        SET title = ?, status = ?, priority = ?, summary = ?, project_id = ?,
+                            goal_id = ?, horizon = ?, success_criteria = ?, due_at = ?, blocker = ?,
+                            cadence = ?, next_occurrence = ?, completion_count = ?, version = ?,
+                            updated_at = ?
+                        WHERE id = ? AND version = ?
+                        """,
+                        (
+                            after["title"],
+                            after["status"],
+                            after["priority"],
+                            after["summary"],
+                            after["project_id"],
+                            after["goal_id"],
+                            after["horizon"],
+                            after["success_criteria"],
+                            after["due_at"],
+                            after["blocker"],
+                            after["cadence"],
+                            after["next_occurrence"],
+                            after["completion_count"],
+                            after["version"],
+                            after["updated_at"],
+                            item_id,
+                            current_version,
+                        ),
+                    )
+                    if item_update.rowcount != 1:
+                        raise PersonalStateError("personal_state_apply_conflict")
+                    previous_version = current_version
+                    applied_version = current_version + 1
+
+                snapshot_hash = self._state_hash(before_snapshot)
+                proposal_update = conn.execute(
+                    """
+                    UPDATE personal_state_proposals
+                    SET status = 'applied', target_id = ?, reviewed_at = ?,
+                        before_state_json = ?, before_state_hash = ?, applied_version = ?,
+                        undone_at = '', undo_reason = ''
+                    WHERE id = ? AND status = 'pending_review'
+                    """,
+                    (
+                        item_id,
+                        now,
+                        _json_dump(before_snapshot),
+                        snapshot_hash,
+                        applied_version,
+                        proposal_id,
+                    ),
+                )
+                if proposal_update.rowcount != 1:
+                    raise PersonalStateError("personal_state_apply_conflict")
+
+                self._append_personal_state_audit(
+                    conn,
+                    proposal_id=proposal_id,
+                    item_id=item_id,
+                    event_type="personal_state_proposal_applied",
+                    before=target,
+                    after=after,
+                    summary="Reviewed personal state proposal applied to canonical state.",
+                    actor=actor,
+                    metadata={
+                        "item_type": proposal["item_type"],
+                        "operation": proposal["operation"],
+                        "changed_fields": changed_fields,
+                        "previous_version": previous_version,
+                        "version": applied_version,
+                    },
+                )
+                conn.commit()
+                updated_proposal = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return {
+            **self._personal_state_proposal_row_to_dict(updated_proposal),
+            "undo_available": True,
+        }
+
+    def reject_personal_state_proposal(
+        self,
+        *,
+        proposal_id: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row:
+                    raise PersonalStateError("personal_state_proposal_not_found")
+                if str(proposal_row["status"]) != "pending_review":
+                    raise PersonalStateError("personal_state_proposal_not_pending")
+                changed_fields = self._personal_state_changed_fields(
+                    proposal_row["changed_fields_json"]
+                )
+                proposal_update = conn.execute(
+                    """
+                    UPDATE personal_state_proposals
+                    SET status = 'rejected', reviewed_at = ?
+                    WHERE id = ? AND status = 'pending_review'
+                    """,
+                    (now, proposal_id),
+                )
+                if proposal_update.rowcount != 1:
+                    raise PersonalStateError("personal_state_reject_conflict")
+                self._append_personal_state_audit(
+                    conn,
+                    proposal_id=proposal_id,
+                    item_id=str(proposal_row["target_id"] or ""),
+                    event_type="personal_state_proposal_rejected",
+                    before={"status": "pending_review", "changed_fields": changed_fields},
+                    after={"status": "rejected", "changed_fields": changed_fields},
+                    summary="Reviewed personal state proposal rejected; canonical state was not changed.",
+                    actor=actor,
+                    metadata={
+                        "item_type": str(proposal_row["item_type"]),
+                        "operation": str(proposal_row["operation"]),
+                        "changed_fields": changed_fields,
+                    },
+                )
+                conn.commit()
+                updated_proposal = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return {
+            **self._personal_state_proposal_row_to_dict(updated_proposal),
+            "undo_available": False,
+        }
+
+    def undo_personal_state_proposal(
+        self,
+        *,
+        proposal_id: str,
+        expected_version: int,
+        reason: str,
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        normalized_reason = validate_personal_state_undo_reason(reason)
+        if isinstance(expected_version, bool):
+            raise PersonalStateError("personal_state_expected_version_invalid")
+        try:
+            requested_version = int(expected_version)
+        except (TypeError, ValueError) as exc:
+            raise PersonalStateError("personal_state_expected_version_invalid") from exc
+        if requested_version < 1:
+            raise PersonalStateError("personal_state_expected_version_invalid")
+
+        now = _utc_now()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                proposal_row = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if not proposal_row:
+                    raise PersonalStateError("personal_state_proposal_not_found")
+                proposal_status = str(proposal_row["status"] or "")
+                if proposal_status == "undone":
+                    raise PersonalStateError("personal_state_proposal_already_undone")
+                if proposal_status != "applied":
+                    raise PersonalStateError("personal_state_proposal_not_applied")
+
+                item_id = str(proposal_row["target_id"] or "")
+                current = self._get_personal_state_item_conn(conn, item_id)
+                if not current:
+                    raise PersonalStateError("personal_state_item_not_found")
+                current_version = int(current["version"])
+                applied_version = int(proposal_row["applied_version"] or 0)
+                if requested_version != current_version:
+                    raise PersonalStateError("personal_state_version_conflict")
+                if current_version != applied_version:
+                    raise PersonalStateError("personal_state_undo_stale")
+
+                snapshot_raw = str(proposal_row["before_state_json"] or "")
+                snapshot_hash = str(proposal_row["before_state_hash"] or "")
+                if not snapshot_raw or not snapshot_hash or applied_version < 1:
+                    raise PersonalStateError("personal_state_undo_unavailable")
+                snapshot = self._load_personal_state_undo_snapshot(
+                    snapshot_raw,
+                    item_id=item_id,
+                    item_type=str(proposal_row["item_type"]),
+                    applied_version=applied_version,
+                )
+                if self._state_hash(snapshot) != snapshot_hash:
+                    raise PersonalStateError("personal_state_snapshot_integrity")
+
+                if snapshot["kind"] == "absent":
+                    restored = dict(current)
+                    restored.update(
+                        {
+                            "status": "archived",
+                            "version": current_version + 1,
+                            "updated_at": now,
+                        }
+                    )
+                else:
+                    restored = dict(snapshot["item"])
+                    restored.update(
+                        {
+                            "version": current_version + 1,
+                            "updated_at": now,
+                        }
+                    )
+                self._validate_personal_state_references(conn, restored)
+                item_update = conn.execute(
+                    """
+                    UPDATE personal_state_items
+                    SET title = ?, status = ?, priority = ?, summary = ?, project_id = ?,
+                        goal_id = ?, horizon = ?, success_criteria = ?, due_at = ?, blocker = ?,
+                        cadence = ?, next_occurrence = ?, completion_count = ?, version = ?,
+                        updated_at = ?
+                    WHERE id = ? AND version = ?
+                    """,
+                    (
+                        restored["title"],
+                        restored["status"],
+                        restored["priority"],
+                        restored["summary"],
+                        restored["project_id"],
+                        restored["goal_id"],
+                        restored["horizon"],
+                        restored["success_criteria"],
+                        restored["due_at"],
+                        restored["blocker"],
+                        restored["cadence"],
+                        restored["next_occurrence"],
+                        restored["completion_count"],
+                        restored["version"],
+                        restored["updated_at"],
+                        item_id,
+                        current_version,
+                    ),
+                )
+                proposal_update = conn.execute(
+                    """
+                    UPDATE personal_state_proposals
+                    SET status = 'undone', undone_at = ?, undo_reason = ?
+                    WHERE id = ? AND status = 'applied' AND applied_version = ?
+                    """,
+                    (now, normalized_reason, proposal_id, current_version),
+                )
+                if item_update.rowcount != 1 or proposal_update.rowcount != 1:
+                    raise PersonalStateError("personal_state_undo_conflict")
+
+                changed_fields = self._personal_state_changed_fields(
+                    proposal_row["changed_fields_json"]
+                )
+                self._append_personal_state_audit(
+                    conn,
+                    proposal_id=proposal_id,
+                    item_id=item_id,
+                    event_type="personal_state_proposal_undone",
+                    before=current,
+                    after=restored,
+                    summary="Applied personal state proposal was undone through explicit review.",
+                    actor=actor,
+                    metadata={
+                        "item_type": str(proposal_row["item_type"]),
+                        "operation": str(proposal_row["operation"]),
+                        "changed_fields": changed_fields,
+                        "applied_version": applied_version,
+                        "previous_version": current_version,
+                        "version": current_version + 1,
+                        "reason_recorded": True,
+                    },
+                )
+                conn.commit()
+                updated_proposal = conn.execute(
+                    "SELECT * FROM personal_state_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return {
+            **self._personal_state_proposal_row_to_dict(updated_proposal),
+            "undo_available": False,
+        }
+
+    def _prospective_personal_state_item(
+        self,
+        proposal: dict[str, Any],
+        *,
+        target: dict[str, Any] | None,
+        now: str,
+        item_id: str = "",
+    ) -> dict[str, Any]:
+        if target is None:
+            item = {
+                "id": item_id,
+                "item_type": proposal["item_type"],
+                "title": "",
+                "status": PERSONAL_STATE_DEFAULT_STATUS[proposal["item_type"]],
+                "priority": 3,
+                "summary": "",
+                "project_id": "",
+                "goal_id": "",
+                "horizon": "",
+                "success_criteria": "",
+                "due_at": "",
+                "blocker": "",
+                "cadence": "",
+                "next_occurrence": "",
+                "completion_count": 0,
+                "version": 1,
+                "created_at": now,
+                "updated_at": now,
+            }
+        else:
+            item = dict(target)
+            item["version"] = int(target["version"]) + 1
+            item["updated_at"] = now
+
+        if proposal["operation"] in {"create", "update"}:
+            for field, value in proposal["changes"].items():
+                if field in PERSONAL_STATE_CHANGE_FIELDS:
+                    item[field] = value
+        elif proposal["operation"] == "archive":
+            item["status"] = "archived"
+        return item
+
+    def _validate_personal_state_references(
+        self,
+        conn: sqlite3.Connection,
+        item: dict[str, Any],
+    ) -> None:
+        project_id = str(item.get("project_id") or "").strip()
+        if project_id:
+            project = conn.execute(
+                "SELECT id FROM projects WHERE id = ?",
+                (project_id,),
+            ).fetchone()
+            if not project:
+                raise PersonalStateError("personal_state_project_not_found")
+
+        goal_id = str(item.get("goal_id") or "").strip()
+        if goal_id:
+            if goal_id == str(item.get("id") or ""):
+                raise PersonalStateError("personal_state_goal_reference_invalid")
+            goal = conn.execute(
+                "SELECT id, item_type FROM personal_state_items WHERE id = ?",
+                (goal_id,),
+            ).fetchone()
+            if not goal or str(goal["item_type"]) != "goal":
+                raise PersonalStateError("personal_state_goal_not_found")
+
+    def _get_personal_state_item_conn(
+        self,
+        conn: sqlite3.Connection,
+        item_id: str,
+    ) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT * FROM personal_state_items WHERE id = ?",
+            (str(item_id or "").strip(),),
+        ).fetchone()
+        return self._personal_state_item_row_to_dict(row) if row else None
+
+    def _personal_state_item_values(self, item: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            item["id"],
+            item["item_type"],
+            item["title"],
+            item["status"],
+            max(1, min(5, int(item.get("priority") or 3))),
+            item.get("summary", ""),
+            item.get("project_id", ""),
+            item.get("goal_id", ""),
+            item.get("horizon", ""),
+            item.get("success_criteria", ""),
+            item.get("due_at", ""),
+            item.get("blocker", ""),
+            item.get("cadence", ""),
+            item.get("next_occurrence", ""),
+            max(0, int(item.get("completion_count") or 0)),
+            max(1, int(item.get("version") or 1)),
+            item.get("created_at") or _utc_now(),
+            item.get("updated_at") or _utc_now(),
+        )
+
+    def _personal_state_counts_conn(self, conn: sqlite3.Connection) -> dict[str, int]:
+        counts = {
+            "goal": 0,
+            "task": 0,
+            "routine": 0,
+            "due_tasks": 0,
+            "due_routines": 0,
+        }
+        rows = conn.execute(
+            """
+            SELECT item_type, COUNT(*) AS count
+            FROM personal_state_items
+            WHERE status != 'archived'
+            GROUP BY item_type
+            """
+        ).fetchall()
+        for row in rows:
+            item_type = str(row["item_type"] or "")
+            if item_type in PERSONAL_STATE_ITEM_TYPES:
+                counts[item_type] = int(row["count"] or 0)
+        due_tasks = conn.execute(
+            """
+            SELECT COUNT(*) AS count FROM personal_state_items
+            WHERE item_type = 'task'
+              AND due_at != ''
+              AND datetime(due_at) <= datetime('now')
+              AND status NOT IN ('archived', 'completed', 'done', 'cancelled')
+            """
+        ).fetchone()
+        due_routines = conn.execute(
+            """
+            SELECT COUNT(*) AS count FROM personal_state_items
+            WHERE item_type = 'routine'
+              AND next_occurrence != ''
+              AND datetime(next_occurrence) <= datetime('now')
+              AND status NOT IN ('archived', 'completed', 'done', 'cancelled', 'paused')
+            """
+        ).fetchone()
+        counts["due_tasks"] = int(due_tasks["count"] if due_tasks else 0)
+        counts["due_routines"] = int(due_routines["count"] if due_routines else 0)
+        return counts
+
+    def _load_personal_state_undo_snapshot(
+        self,
+        raw: str,
+        *,
+        item_id: str,
+        item_type: str,
+        applied_version: int,
+    ) -> dict[str, Any]:
+        try:
+            snapshot = json.loads(raw)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise PersonalStateError("personal_state_snapshot_invalid") from exc
+        if not isinstance(snapshot, dict) or personal_state_has_sensitive_value(snapshot):
+            raise PersonalStateError("personal_state_snapshot_invalid")
+
+        kind = str(snapshot.get("kind") or "")
+        if kind == "absent":
+            if set(snapshot) != {"kind", "item_id", "item_type", "version"}:
+                raise PersonalStateError("personal_state_snapshot_invalid")
+            if (
+                str(snapshot.get("item_id") or "") != item_id
+                or str(snapshot.get("item_type") or "") != item_type
+                or snapshot.get("version") != 0
+                or applied_version != 1
+            ):
+                raise PersonalStateError("personal_state_snapshot_version_conflict")
+            return snapshot
+
+        if kind != "item" or set(snapshot) != {"kind", "item"}:
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        item = snapshot.get("item")
+        required = {
+            "id",
+            "item_type",
+            "title",
+            "status",
+            "priority",
+            "summary",
+            "project_id",
+            "goal_id",
+            "horizon",
+            "success_criteria",
+            "due_at",
+            "blocker",
+            "cadence",
+            "next_occurrence",
+            "completion_count",
+            "version",
+            "created_at",
+            "updated_at",
+        }
+        if not isinstance(item, dict) or set(item) != required:
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        if str(item.get("id") or "") != item_id or str(item.get("item_type") or "") != item_type:
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        if any(not isinstance(item.get(field), str) for field in PERSONAL_STATE_STRING_LIMITS):
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        if any(not isinstance(item.get(field), str) for field in ("id", "item_type", "created_at", "updated_at")):
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        if isinstance(item.get("priority"), bool) or isinstance(item.get("completion_count"), bool):
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        try:
+            snapshot_version = int(item["version"])
+            priority = int(item["priority"])
+            completion_count = int(item["completion_count"])
+        except (TypeError, ValueError) as exc:
+            raise PersonalStateError("personal_state_snapshot_invalid") from exc
+        if snapshot_version != applied_version - 1:
+            raise PersonalStateError("personal_state_snapshot_version_conflict")
+        if not 1 <= priority <= 5 or completion_count < 0:
+            raise PersonalStateError("personal_state_snapshot_invalid")
+        return {"kind": "item", "item": dict(item)}
+
+    @staticmethod
+    def _personal_state_changed_fields(raw: object) -> list[str]:
+        parsed = _json_load(str(raw or ""), [])
+        if not isinstance(parsed, list):
+            return []
+        return sorted(
+            {
+                str(field)
+                for field in parsed
+                if str(field) in PERSONAL_STATE_CHANGE_FIELDS
+            }
+        )
+
+    def _append_personal_state_audit(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        proposal_id: str,
+        item_id: str,
+        event_type: str,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        summary: str,
+        actor: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO personal_state_audit(
+                id, proposal_id, item_id, event_type, before_hash, after_hash,
+                summary, actor, metadata_json, created_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"psaudit_{uuid4().hex[:16]}",
+                proposal_id,
+                item_id,
+                event_type,
+                self._state_hash(before),
+                self._state_hash(after),
+                summary,
+                actor,
+                _json_dump(dict(metadata or {})),
+                _utc_now(),
+            ),
+        )
+
+    def _personal_state_proposal_undo_available(
+        self,
+        conn: sqlite3.Connection,
+        row: sqlite3.Row,
+    ) -> bool:
+        if str(row["status"] or "") != "applied":
+            return False
+        item_id = str(row["target_id"] or "")
+        item = self._get_personal_state_item_conn(conn, item_id)
+        applied_version = int(row["applied_version"] or 0)
+        snapshot_hash = str(row["before_state_hash"] or "")
+        if not item or int(item["version"]) != applied_version or not snapshot_hash:
+            return False
+        try:
+            snapshot = self._load_personal_state_undo_snapshot(
+                str(row["before_state_json"] or ""),
+                item_id=item_id,
+                item_type=str(row["item_type"] or ""),
+                applied_version=applied_version,
+            )
+        except PersonalStateError:
+            return False
+        return self._state_hash(snapshot) == snapshot_hash
+
     def _migrate_project_state_v1(self, conn: sqlite3.Connection) -> None:
         migration_version = "0001_project_state_v1"
         exists = conn.execute(
@@ -3169,6 +4128,9 @@ class SQLiteStateStore:
             "project_state",
             "project_state_proposals",
             "project_state_audit",
+            "personal_state_items",
+            "personal_state_proposals",
+            "personal_state_audit",
             "memory_records",
             "memory_record_audit",
             "low_risk_action_proposals",
@@ -3323,6 +4285,54 @@ class SQLiteStateStore:
         except ProjectStateProposalError:
             return False
         return self._state_hash(snapshot) == snapshot_hash
+
+    def _personal_state_item_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "item_type": str(row["item_type"]),
+            "title": str(row["title"] or ""),
+            "status": str(row["status"] or ""),
+            "priority": max(1, min(5, int(row["priority"] or 3))),
+            "summary": str(row["summary"] or ""),
+            "project_id": str(row["project_id"] or ""),
+            "goal_id": str(row["goal_id"] or ""),
+            "horizon": str(row["horizon"] or ""),
+            "success_criteria": str(row["success_criteria"] or ""),
+            "due_at": str(row["due_at"] or ""),
+            "blocker": str(row["blocker"] or ""),
+            "cadence": str(row["cadence"] or ""),
+            "next_occurrence": str(row["next_occurrence"] or ""),
+            "completion_count": max(0, int(row["completion_count"] or 0)),
+            "version": max(1, int(row["version"] or 1)),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def _personal_state_proposal_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        expected_version = row["expected_version"]
+        changes = _json_load(row["changes_json"], {})
+        return {
+            "id": str(row["id"]),
+            "status": str(row["status"]),
+            "item_type": str(row["item_type"]),
+            "operation": str(row["operation"]),
+            "target_id": str(row["target_id"] or ""),
+            "expected_version": int(expected_version) if expected_version is not None else None,
+            "changed_fields": self._personal_state_changed_fields(row["changed_fields_json"]),
+            "changes": dict(changes) if isinstance(changes, dict) else {},
+            "redacted_summary": str(row["redacted_summary"] or ""),
+            "risk_level": str(row["risk_level"] or "low"),
+            "reason": str(row["reason"] or ""),
+            "source": str(row["source"] or ""),
+            "created_at": str(row["created_at"]),
+            "reviewed_at": str(row["reviewed_at"] or ""),
+            "applied_version": (
+                int(row["applied_version"])
+                if int(row["applied_version"] or 0) > 0
+                else None
+            ),
+            "undone_at": str(row["undone_at"] or ""),
+        }
 
     def _memory_record_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {

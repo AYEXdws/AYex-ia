@@ -10,6 +10,7 @@ from backend.src.intel.intel_archive import IntelArchive
 from backend.src.intel.intel_service import IntelService
 from backend.src.intel.intel_store import IntelStore
 from backend.src.memory.sqlite_state import SQLiteStateStore
+from backend.src.personal_state.service import PersonalStateService
 from backend.src.projects.service import ProjectService
 from backend.src.actions.policy import ActionPolicyService
 from backend.src.actions.low_risk import LowRiskActionService
@@ -65,6 +66,7 @@ class BackendServices:
     core_context: CoreContextBuilder
     decision_engine: DecisionEngine
     projects: ProjectService
+    personal_state: PersonalStateService
     action_policy: ActionPolicyService
     low_risk_actions: LowRiskActionService
     self_model: SelfModelService
@@ -109,6 +111,7 @@ def build_services() -> BackendServices:
     core_context = CoreContextBuilder(state_store=state)
     decision_engine = DecisionEngine()
     projects = ProjectService(state)
+    personal_state = PersonalStateService(state)
     action_policy = ActionPolicyService(state_store=state, tools=tools)
     low_risk_actions = LowRiskActionService(
         state_store=state,
@@ -173,6 +176,7 @@ def build_services() -> BackendServices:
         core_context=core_context,
         decision_engine=decision_engine,
         projects=projects,
+        personal_state=personal_state,
         action_policy=action_policy,
         low_risk_actions=low_risk_actions,
         self_model=self_model,

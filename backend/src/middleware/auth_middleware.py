@@ -26,6 +26,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             "/profile",
             "/public",
             "/projects",
+            "/personal",
             "/self",
             "/operator",
             "/memory",
