@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass
 from typing import Any, Generator
 
@@ -77,7 +78,7 @@ class OpenAIDirectClient:
             response = client.responses.create(
                 **call_params,
             )
-            raw = response.model_dump() if hasattr(response, "model_dump") else {}
+            raw = self._model_dump(response)
             text = self._extract_text(raw).strip()
             if not text:
                 raise RuntimeError("Empty model text")
@@ -157,12 +158,18 @@ class OpenAIDirectClient:
                             yield delta
                     if cancellation is not None and cancellation.is_set():
                         raise ProviderStreamCancelled("OpenAI stream cancelled")
-                    final_response = stream.get_final_response()
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings(
+                            "ignore",
+                            message=r"Pydantic serializer warnings:.*",
+                            category=UserWarning,
+                        )
+                        final_response = stream.get_final_response()
                 finally:
                     if cancellation is not None:
                         cancellation.clear()
 
-            raw = final_response.model_dump() if hasattr(final_response, "model_dump") else {}
+            raw = self._model_dump(final_response)
             text = "".join(chunks)
             if not text.strip():
                 text = self._extract_text(raw)
@@ -198,13 +205,22 @@ class OpenAIDirectClient:
             return model.strip()
         return fallback
 
+    def _model_dump(self, value: Any) -> dict[str, Any]:
+        if not hasattr(value, "model_dump"):
+            return {}
+        try:
+            raw = value.model_dump(warnings=False)
+        except TypeError:
+            raw = value.model_dump()
+        return raw if isinstance(raw, dict) else {}
+
     def _extract_stream_delta(self, event: Any) -> str:
         event_type = str(getattr(event, "type", "") or "")
         if event_type == "response.output_text.delta":
             delta = getattr(event, "delta", "")
             return delta if isinstance(delta, str) else ""
         if hasattr(event, "model_dump"):
-            raw = event.model_dump()
+            raw = self._model_dump(event)
             if isinstance(raw, dict) and str(raw.get("type") or "") == "response.output_text.delta":
                 delta = raw.get("delta")
                 return delta if isinstance(delta, str) else ""

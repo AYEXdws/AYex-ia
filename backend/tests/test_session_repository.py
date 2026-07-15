@@ -85,6 +85,38 @@ def test_state_only_session_id_is_preserved_when_listed_and_continued(tmp_path):
     assert [row["id"] for row in repository.list_sessions()].count("state-only") == 1
 
 
+def test_runtime_state_mirrors_do_not_duplicate_canonical_messages(tmp_path):
+    settings = make_settings(tmp_path)
+    state = SQLiteStateStore(settings.state_db_path)
+    repository = SessionRepository(state_store=state)
+    session = repository.create_session(title="Mirror test")
+
+    canonical_user = repository.append_message(session.id, role="user", text="Hazır mısın?", source="user")
+    state.append_session_memory(
+        session_id=session.id,
+        role="user",
+        content="Hazır mısın?",
+        metadata={"source": "chat"},
+    )
+    canonical_assistant = repository.append_message(
+        session.id,
+        role="assistant",
+        text="Hazırım.",
+        source="openai_direct",
+    )
+    state.append_session_memory(
+        session_id=session.id,
+        role="assistant",
+        content="Hazırım.",
+        metadata={"source": "openai_direct", "message_id": canonical_assistant["id"]},
+    )
+
+    messages = repository.messages(session.id)
+
+    assert [row["id"] for row in messages] == [canonical_user["id"], canonical_assistant["id"]]
+    assert [row["text"] for row in messages] == ["Hazır mısın?", "Hazırım."]
+
+
 def test_soft_delete_tombstone_prevents_legacy_resurrection(tmp_path):
     settings = make_settings(tmp_path)
     legacy = ChatStore(settings)

@@ -161,6 +161,7 @@ class SessionRepository:
         if not legacy_messages:
             legacy_messages = self._state_memory_messages(session_id, limit=safe_limit)
         canonical_messages = self.state.list_chat_messages(session_id=session_id, limit=safe_limit)
+        legacy_messages = self._without_canonical_mirrors(legacy_messages, canonical_messages)
 
         merged: dict[str, tuple[int, dict[str, Any]]] = {}
         for order, message in enumerate([*legacy_messages, *canonical_messages]):
@@ -179,6 +180,61 @@ class SessionRepository:
             key=lambda item: (str(item[1].get("ts") or ""), item[0]),
         )
         return [row for _, row in rows[-safe_limit:]]
+
+    @classmethod
+    def _without_canonical_mirrors(
+        cls,
+        legacy_messages: list[dict[str, Any]],
+        canonical_messages: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        available = list(canonical_messages)
+        kept: list[dict[str, Any]] = []
+        for legacy in legacy_messages:
+            legacy_message_id = str(dict(legacy.get("metrics") or {}).get("message_id") or "").strip()
+            match_index = next(
+                (
+                    index
+                    for index, canonical in enumerate(available)
+                    if legacy_message_id
+                    and legacy_message_id == str(canonical.get("id") or "").strip()
+                ),
+                None,
+            )
+            if match_index is None:
+                match_index = next(
+                    (
+                        index
+                        for index, canonical in enumerate(available)
+                        if cls._messages_are_near_mirrors(legacy, canonical)
+                    ),
+                    None,
+                )
+            if match_index is None:
+                kept.append(legacy)
+                continue
+            available.pop(match_index)
+        return kept
+
+    @classmethod
+    def _messages_are_near_mirrors(cls, left: dict[str, Any], right: dict[str, Any]) -> bool:
+        if str(left.get("role") or "").strip().lower() != str(right.get("role") or "").strip().lower():
+            return False
+        if str(left.get("text") or "").strip() != str(right.get("text") or "").strip():
+            return False
+        left_ts = cls._message_timestamp(left.get("ts"))
+        right_ts = cls._message_timestamp(right.get("ts"))
+        return left_ts is not None and right_ts is not None and abs((left_ts - right_ts).total_seconds()) <= 5.0
+
+    @staticmethod
+    def _message_timestamp(value: Any) -> datetime | None:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
     def model_context(self, session_id: str, turns: int = 6) -> list[dict[str, str]]:
         safe_turns = max(1, min(12, int(turns or 6)))

@@ -499,7 +499,7 @@ def _run_chat_model_execution(
             candidate_reply = raw_candidate_reply if attempt_streamed else raw_candidate_reply.strip()
             result_ok = bool(getattr(result, "ok", False))
             candidate_used_model = str(getattr(result, "used_model", "") or candidate_model)
-            if result_ok and len(candidate_reply.strip()) >= 10:
+            if result_ok and candidate_reply.strip():
                 reply = candidate_reply
                 used_model_for_reply = candidate_used_model
                 if idx > 0:

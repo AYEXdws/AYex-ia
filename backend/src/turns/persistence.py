@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.src.services.container import BackendServices
+from backend.src.services.session_repository import SessionRepository
 
 
 def append_state_message(
@@ -14,6 +15,8 @@ def append_state_message(
     response_mode: str = "",
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    if isinstance(getattr(services, "chat_store", None), SessionRepository):
+        return
     state = getattr(services, "state", None)
     if not state:
         return

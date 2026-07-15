@@ -247,6 +247,46 @@ def test_invalid_completed_stream_never_falls_through_to_a_second_provider():
     assert buffered_calls == []
 
 
+def test_completed_stream_accepts_a_valid_short_reply():
+    def stream_action(*args, **kwargs):
+        _ = (args, kwargs)
+        yield "Hazırım."
+        return ModelResult(ok=True, text="Hazırım.", raw={}, used_model="first-provider")
+
+    services = SimpleNamespace(
+        model=SimpleNamespace(stream_action=stream_action),
+        settings=SimpleNamespace(ayex_reasoning_model=""),
+    )
+    selection = ModelSelection(
+        model="first-provider",
+        provider="openai",
+        reason="test",
+        route="chat",
+        fallback_chain=("first-provider", "second-provider"),
+    )
+    deltas = []
+
+    execution = chat_route._run_chat_model_execution(
+        services=services,
+        text="short reply",
+        workspace=None,
+        explicit_model="",
+        history=[],
+        model_selection=selection,
+        model_input="short reply",
+        combined_profile_context="",
+        combined_memory_context="",
+        response_style="normal",
+        stream_callback=deltas.append,
+        timings=chat_route.ChatTurnTimings(),
+    )
+
+    assert execution.reply == "Hazırım."
+    assert execution.used_model_for_reply == "first-provider"
+    assert execution.transport_mode == "native"
+    assert deltas == ["Hazırım."]
+
+
 def test_chat_stream_heartbeat_preserves_event_order(monkeypatch):
     async def slow_chat(payload, request, services):
         _ = (payload, request, services)
