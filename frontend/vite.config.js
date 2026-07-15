@@ -3,6 +3,17 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          animation: ['framer-motion'],
+          framework: ['react', 'react-dom'],
+          markdown: ['react-markdown']
+        }
+      }
+    }
+  },
   server: {
     port: 5173,
     host: true,
