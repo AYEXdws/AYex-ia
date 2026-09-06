@@ -1,118 +1,103 @@
 # AYEX-IA
 
-AYEX-IA, Ahmet Cemal Kurulay için geliştirilen local-first kişisel IA işletim sistemidir.
+Sohbet, proje durumu, gözden geçirilmiş hafıza ve kontrollü aksiyonları bir araya getiren, yerel veri kullanımına öncelik veren kişisel yapay zekâ asistanı.
 
-Repo artık reset hazırlığında değil; Günlük Operator v1 yol haritasının aktif geliştirme aşamasındadır.
+**Durum:** Günlük Operator V1 geliştirme hattı. Bu README, deponun `main` dalındaki kaynakları anlatır; diğer geliştirme dallarındaki yetenekler bu sürümün parçası kabul edilmemelidir.
 
-## Durum
+## Neler yapar?
 
-Ürün yönü:
-- public intel urunu degil
-- n8n feed merkezi degil
-- dashboard-first urun degil
-- Ahmet icin personal cognitive core
+- Normal ve NDJSON sohbet uçları: `POST /chat`, `POST /chat/stream`.
+- Tek bir operator özeti: `GET /operator/snapshot`.
+- Proje durumunu okuma ve değişiklikleri önce teklif olarak hazırlama.
+- Hafıza adaylarını gözden geçirme, onaylama/reddetme, ayrı uygulama ve geri alma.
+- Düşük riskli belge oluşturma için teklif, bağlı onay ve ayrı yürütme.
+- İsteğe bağlı, sınırlandırılmış ve salt okunur repo gözlemi.
+- Yapılandırılmış model rolleri ve kullanım/maliyet kontrolleri.
 
-Başarı ölçütü uzun cevap değil; Ahmet'in projeleri, kararları ve günlük odağı için güvenilir netlik üretmektir.
+Sohbet bağlamı; güncel mesaj, yakın oturum, aktif proje, onaylanmış hafıza ve profil sırasıyla oluşturulur. Kalıcı durum değişiklikleri inceleme ve açık uygulama adımlarından geçer.
 
-## Current Runtime
+## Mimari
 
-- FastAPI entrypoint: `backend/src/index.py`
-- React operator surface: `frontend/src`
-- Canonical operator truth: `GET /operator/snapshot`
-- State store: SQLite through `backend/src/memory/sqlite_state.py`
-- Primary interaction surfaces: `/chat` and `/action`
-- Self-observation: bounded, read-only repo metadata and proposal previews
+| Katman | Yol / teknoloji |
+| --- | --- |
+| API | `backend/src/index.py`; Python, FastAPI, Uvicorn |
+| Operator arayüzü | `frontend/src/`; React, Vite, Tailwind |
+| Durum deposu | `backend/src/memory/sqlite_state.py`; SQLite |
+| Model ve bağlam servisleri | `backend/src/services/`, `backend/src/context_engine/` |
+| Proje ve hafıza akışları | `backend/src/projects/`, `backend/src/memory/` |
+| Kontrollü aksiyonlar | `backend/src/actions/` |
+| Repo gözlemi | `backend/src/self_observation/` |
+| Backend testleri | `backend/tests/` |
 
-Current release line: `v1.0 local operator candidate`.
+OpenAI ve Anthropic istemcileri bulunur. Yerel veri kullanımı, model çağrılarının çevrimdışı olduğu anlamına gelmez; seçilen provider için ağ erişimi gerekir.
 
-## V1 Capability Map
+## Yerel kurulum
 
-- Operator truth: `GET /operator/snapshot`
-- Canonical project state: `GET /projects/{id}/state`
-- Proposal-only project updates: `POST /projects/{id}/state-proposals`
-- Normal and NDJSON chat: `POST /chat`, `POST /chat/stream`
-- Reviewed memory lifecycle: approve, reject, apply and undo
-- Approval-bound low-risk actions: proposal, exact approval, execute and undo
-- Repo Intelligence: bounded observation and proposal-only architecture direction
+Python 3.11, Node.js ve npm kullanın. Backend CI tanımı Python 3.11 ile çalışır.
 
-Chat context precedence is fixed: current message, recent session, active project, approved memory, profile, then optional repo/intel metadata. Project state and approved memory are canonical; old conversation similarity cannot override them.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+```
 
-Repo observation is on demand. Normal login does not scan the repository. Model-assisted Reader/Architect reasoning is optional through `use_model=true`; deterministic bounded metadata is the default and fallback.
+`.env` dosyasını kendi geliştirme ayarlarınızla düzenleyin. Temel değişken grupları:
 
-## Bu Repo Simdi Ne Iceriyor
+| Değişkenler | Amaç |
+| --- | --- |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Model sağlayıcıları |
+| `AYEX_USER`, `AYEX_PASS`, `AYEX_JWT_SECRET` | Tek kullanıcılı giriş ve oturum |
+| `AYEX_CHAT_MODEL`, `AYEX_REASONING_MODEL`, `AYEX_POWER_MODEL`, `AYEX_FAST_MODEL` | Model rolleri |
+| `AYEX_DATA_DIR`, `AYEX_PROFILE_PATH`, `AYEX_CHAT_DIR` | Yerel veri konumları |
+| `AYEX_HOST`, `AYEX_PORT`, `AYEX_WEB_MVP_ONLY` | Çalışma arayüzü ve modu |
 
-Kalan kanonik alanlar:
-- `backend/src`
-- `frontend/src`
-- `esp32-client`
+Tüm seçenekler için `.env.example` dosyasına bakın. Anahtar ve parolaları depoya eklemeyin. Yerel kullanımda `AYEX_HOST` ayarını loopback adresiyle sınırlandırın.
 
-## Migration Boundary
+```bash
+./run_mvp.sh
+```
 
-Kanonik runtime alanları:
-- `backend/src`
-- `frontend/src`
-- `esp32-client`
+Başlatıcı `.env` dosyasını yükler ve sanal ortamdan backend'i çalıştırır. Mevcut başlatıcı OpenAI anahtarını kontrol eder; Anthropic rollerini kullanacaksanız ilgili anahtarı da yapılandırın.
 
-Asagidaki alanlar legacy/frozen kabul edilir; acikca migrate edilmeden yeni davranis, yeni sorumluluk veya refactor eklenmez:
-- `src/ayex_core`
-- `src/ayex_api` compatibility wrapper olarak kalir
-- `backend/src/routes/web.py`
-- `frontend/src/components/HeroSection.jsx` içindeki eski public/feed davranışları
-- `arduino/*`
-- `automation/n8n`
+İkinci terminalde arayüzü başlatın:
 
-Aktif v1 odağı:
-- kimlik
-- hafiza
-- karar
-- operator akisi
-- action sistemi
-- canonical project state
-- güvenli memory lifecycle
-- approval-bound action sistemi
-- repo intelligence
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
 
-## Simdilik Ne Yok
+Arayüz [localhost:5173](http://localhost:5173) adresinde açılır. Vite proxy ayarları varsayılan backend portu 8000'i hedefler.
 
-Bu reset sonrasinda cekirdek disi sayilan alanlar:
-- n8n workflow katmani
-- public feed sitesi
-- public intel endpointleri
-- feed-first urun anlatisi
+## Doğrulama
 
-## V1 Sırası
+GitHub Actions'daki backend kontrol akışına karşılık gelen komutlar:
 
-1. Truth Baseline ve tek operator snapshot
-2. Project State v1
-3. Chat Quality v1
-4. Memory approve/apply/audit/undo
-5. Safe Actions v1
-6. Repo Reader ve Architect proposal katmanı
-7. v1 hardening
+```bash
+python -m pip install pytest ruff
+ruff check backend/src backend/tests --select E9,F63,F7,F82
+pytest backend/tests -q
+npm --prefix frontend run build
+```
 
-All seven v1 steps are implemented on the local integration branch. Release/push is a separate owner decision.
+Testler geliştirme ortamında çalıştırılmalıdır. Bu liste güncel bir test başarı raporu değildir; sonuçlar ilgili commit ve çalıştırma çıktısıyla birlikte değerlendirilir.
 
-## Safety Boundary
+## Kullanım sınırları
 
-- Memory writes require reviewed state, explicit apply confirmation, audit and undo.
-- Low-risk document creation requires a persisted proposal, session-bound signed approval and separate execute confirmation.
-- The legacy generic filesystem write path is fail-closed.
-- Repo Intelligence never returns `.env*`, `.ayex`, raw file contents, private payloads or diffs.
-- Self-change output is proposal-only; patch apply, commit and push are not exposed.
+- Repo gözlemi istek üzerine çalışır; giriş yapmak otomatik repo taraması başlatmaz.
+- Repo değişikliği çıktıları teklif niteliğindedir; bu yüzey patch uygulamaz, commit veya push üretmez.
+- Hafıza onayı ve hafızaya uygulama ayrı işlemlerdir.
+- `main` dalındaki NDJSON akışı durum olayları ve parçalı taşıma sunar; provider'ın doğal token akışıyla aynı şey değildir.
+- Donanım entegrasyonları ve deneysel eski bileşenler, operator sürümünün fiziksel cihaz doğrulaması sayılmaz.
 
-## Known Limits
+`esp32-client/` ve `arduino/` prototip kaynaklarını içerir. `src/ayex_core/` eski çekirdektir; `src/ayex_api/` uyumluluk katmanıdır. Aktif backend giriş noktası `backend/src/index.py` olarak korunur.
 
-- `/chat/stream` provides immediate status events and streamed transport chunks; provider-native token streaming is not yet implemented.
-- Repo sanitization is deterministic allowlist/regex defense, not a complete DLP product.
-- Model-assisted repo reasoning is explicit and optional; runtime provider quality and timeout behavior depend on configured models.
-- Physical, goals/routines, sync/backup and public publishing expansion remain post-v1 work.
+## Yayın ve belgeler
 
-Üç ajanlı geliştirmede State & Trust, Cognition ve Product alanları ayrı worktree/branch sahiplikleriyle yürütülür. Hiçbir ajan kullanıcı onayı olmadan kalıcı memory, patch apply, commit push veya dış sistem mutation'ı yapmaz.
+`render.yaml` backend servisi için yapılandırma içerir. Arayüzün üretim çıktısı `npm --prefix frontend run build` ile oluşturulur. Yerel bir kurulumun çalışması, internete açık veya çok kullanıcılı bir yayına hazır olduğunu göstermez.
 
-## Kural
-
-Yeni is eklemeden once soru su:
-
-`Bu degisiklik AYEX-IA'yi Ahmet icin daha guclu bir personal cognitive OS yapiyor mu?`
-
-Eger cevap net degilse degisiklik yapilmamali.
+- [Ürün durumu](PROJECT_STATE.md)
+- [Mimari](ARCHITECTURE.md)
+- [Uygulama planı](IMPLEMENTATION_PLAN.md)
+- [Geliştirme fazları](PHASES.md)
+- [Teknik belgeler](docs/)
